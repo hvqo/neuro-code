@@ -22,6 +22,7 @@ from neuro_code.interfaces.cli.inspection import (
     run_version_command,
 )
 from neuro_code.interfaces.cli.parser import build_parser
+from neuro_code.interfaces.cli.sandbox import run_sandbox_command
 from neuro_code.interfaces.cli.session_io import export_session, import_session
 from neuro_code.interfaces.cli.sessions import run_sessions_command
 from neuro_code.interfaces.cli.settings import (
@@ -53,6 +54,8 @@ def run(argv: Sequence[str] | None, *, services: CliServices) -> int:
             return run_completions_command(args)
         if args.command == "providers":
             return run_providers_command(args, services)
+        if args.command == "sandbox":
+            return run_sandbox_command(args, services)
         if args.command == "sessions":
             return asyncio.run(run_sessions_command(args, services))
         if args.command == "export":

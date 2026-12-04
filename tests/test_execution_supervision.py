@@ -1175,6 +1175,39 @@ class ExecutionSupervisionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "moved backwards"):
             timed.evaluate()
 
+    def test_replan_in_multi_tool_batch_waits_for_next_model_step_before_mark_stuck(self) -> None:
+        supervisor = self.supervisor()
+        repeated = observation(
+            "read_file",
+            {"path": "README.md"},
+            "same-obs",
+        )
+        # First two single-call rounds establish the repeat history.
+        self.assertIs(execute_tool(supervisor, repeated), SupervisorDecisionKind.CONTINUE)
+        self.assertIs(execute_tool(supervisor, repeated), SupervisorDecisionKind.CONTINUE)
+
+        # Third round issues TWO repeated calls in the SAME batch:
+        # Tool 1 triggers REPLAN; tool 2 in the SAME batch must NOT prematurely MARK_STUCK
+        # because the model has not yet seen the REPLAN guidance.
+        supervisor.authorize_model_request()
+        supervisor.observe_model_completion(input_tokens=1, output_tokens=1)
+        supervisor.assess_tool_batch(("read_file", "read_file"))
+        first_in_batch = supervisor.observe_tool_outcome(repeated)
+        second_in_batch = supervisor.observe_tool_outcome(repeated)
+        self.assertIs(first_in_batch.kind, SupervisorDecisionKind.REPLAN)
+        self.assertIs(second_in_batch.kind, SupervisorDecisionKind.CONTINUE)
+
+        # Once the model takes its post-replan step and still makes no progress -> MARK_STUCK.
+        after_replan_step = execute_tool(supervisor, repeated)
+        self.assertIs(after_replan_step, SupervisorDecisionKind.MARK_STUCK)
+
+    def test_apply_budget_override_updates_budget_before_turn_start(self) -> None:
+        supervisor = AgentExecutionSupervisor(execution_budget(max_model_calls=10))
+        supervisor.apply_budget_override(execution_budget(max_model_calls=2))
+        supervisor.start_turn()
+        with self.assertRaisesRegex(RuntimeError, "after supervisor turn has started"):
+            supervisor.apply_budget_override(execution_budget(max_model_calls=1))
+
 
 if __name__ == "__main__":
     unittest.main()

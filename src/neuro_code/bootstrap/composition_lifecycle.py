@@ -118,20 +118,26 @@ class CompositionLifecycleMixin(CompositionRootMixin):
         if self._closed:
             return
         self._closed = True
-        await self.project_memory_extractions.shutdown()
-        binding_scopes = tuple(self._binding_scopes)
-        self._binding_scopes.clear()
-        await asyncio.gather(
-            *(scope.close() for scope in binding_scopes),
-            return_exceptions=True,
-        )
-        lsp_services = tuple(self._lsp_services)
-        self._lsp_services.clear()
-        await asyncio.gather(
-            *(service.close() for service in lsp_services),
-            return_exceptions=True,
-        )
-        await self.background_tasks.shutdown()
+        try:
+            await self.project_memory_extractions.shutdown()
+        finally:
+            try:
+                binding_scopes = tuple(self._binding_scopes)
+                self._binding_scopes.clear()
+                await asyncio.gather(
+                    *(scope.close() for scope in binding_scopes),
+                    return_exceptions=True,
+                )
+            finally:
+                try:
+                    lsp_services = tuple(self._lsp_services)
+                    self._lsp_services.clear()
+                    await asyncio.gather(
+                        *(service.close() for service in lsp_services),
+                        return_exceptions=True,
+                    )
+                finally:
+                    await self.background_tasks.shutdown()
 
 
 __all__ = ["CompositionLifecycleMixin"]

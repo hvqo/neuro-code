@@ -8,7 +8,7 @@ def windows_environment_block(environment: Mapping[str, str]) -> str:
 
     构建排序后的双空字符结尾 Unicode 环境块."""
 
-    entries: list[tuple[str, str]] = []
+    deduped: dict[str, tuple[str, str]] = {}
     for name, value in environment.items():
         if not isinstance(name, str) or not isinstance(value, str):
             raise TypeError("environment names and values must be strings")
@@ -20,8 +20,10 @@ def windows_environment_block(environment: Mapping[str, str]) -> str:
             or "\x00" in value
         ):
             raise ValueError("environment contains an invalid name or value")
-        entries.append((name, value))
-    entries.sort(key=lambda entry: entry[0].casefold())
+        deduped[name.casefold()] = (name, value)
+    entries = [entry for _, entry in sorted(deduped.items(), key=lambda item: item[0])]
+    if not entries:
+        return "\x00\x00"
     return "".join(f"{name}={value}\x00" for name, value in entries) + "\x00"
 
 

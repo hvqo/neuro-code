@@ -15,7 +15,10 @@ from neuro_code.application.permissions.scopes import (
     PermissionScopeCandidate,
     PermissionScopeContext,
 )
-from neuro_code.domain.permissions.bash_commands import analyze_bash_command
+from neuro_code.domain.permissions.bash_commands import (
+    analyze_bash_command,
+    default_command_shell,
+)
 
 _MAX_INTENT_CHARS = 400
 
@@ -209,7 +212,10 @@ def build_permission_request(
     if tool_name == "bash":
         command = arguments.get("command")
         summary = f"Run shell command:\n{_bounded_text(command, limit=2_000)}"
-        cacheable = isinstance(command, str) and analyze_bash_command(command).complete
+        cacheable = (
+            isinstance(command, str)
+            and analyze_bash_command(command, shell=default_command_shell()).complete
+        )
     elif tool_name == "create_terminal":
         command = _bounded_argv(arguments.get("command"), arguments.get("args", ()), limit=2_000)
         cwd = _bounded_text(arguments.get("cwd"), limit=500)

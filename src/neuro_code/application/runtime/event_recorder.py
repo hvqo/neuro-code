@@ -18,6 +18,7 @@ import asyncio
 import inspect
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from datetime import UTC, datetime
 from time import monotonic
 from typing import cast
@@ -177,7 +178,9 @@ class TurnEventRecorder:
         if self._sink is None:
             return
         try:
-            await self._deliver(self._create_event(kind, data))
+            # Diagnostics are ephemeral and never persisted; do not consume
+            # durable event sequence numbers.
+            await self._deliver(AgentEvent.create(self._sequence, kind, data))
         except asyncio.CancelledError:
             raise
         except Exception as error:
@@ -530,6 +533,8 @@ class TurnEventRecorder:
         await self._seal_workspace_undo()
         if committed_response_event is not None:
             await self._deliver(committed_response_event)
+        if task_event is not None:
+            await self._deliver(task_event)
         await self._deliver(completed_event)
 
     async def finalize_turn_from_compaction_projection(
@@ -596,10 +601,15 @@ class TurnEventRecorder:
 
         if self._workspace_undo_sealer is None:
             return
+        seal_task = asyncio.ensure_future(
+            self._workspace_undo_sealer(self._session_id, self._turn_id)
+        )
         try:
-            await asyncio.shield(self._workspace_undo_sealer(self._session_id, self._turn_id))
+            await asyncio.shield(seal_task)
         except asyncio.CancelledError:
-            return
+            with suppress(Exception):
+                await seal_task
+            raise
         except Exception:
             # A seal is safety metadata, not a reason to reclassify an already
             # durable turn.  If it cannot be written, the coordinator keeps

@@ -347,6 +347,27 @@ def build_parser() -> argparse.ArgumentParser:
     provider_inspect_parser.add_argument("profile", nargs="?")
     provider_inspect_parser.add_argument("--json", action="store_true")
     provider_inspect_parser.add_argument("--cwd", type=Path, help="working directory")
+
+    sandbox_parser = subparsers.add_parser(
+        "sandbox",
+        help="inspect, initialize, repair, or clean up OS sandbox prerequisites",
+    )
+    sandbox_subparsers = sandbox_parser.add_subparsers(dest="sandbox_command", required=True)
+    for action_name, action_help in (
+        ("status", "inspect OS sandbox readiness, privileges, and firewall status"),
+        ("setup", "initialize persistent OS sandbox prerequisites (administrator on Windows)"),
+        ("repair", "repair drifted OS sandbox prerequisites (administrator on Windows)"),
+        ("cleanup", "remove managed OS sandbox prerequisites (administrator on Windows)"),
+    ):
+        action_parser = sandbox_subparsers.add_parser(action_name, help=action_help)
+        action_parser.add_argument("--json", action="store_true")
+        action_parser.add_argument("--cwd", type=Path, help="working directory")
+        if action_name in {"status", "setup", "repair"}:
+            action_parser.add_argument(
+                "--read-only",
+                action="store_true",
+                help="prepare or inspect read-only workspace access instead of read-write",
+            )
     return parser
 
 

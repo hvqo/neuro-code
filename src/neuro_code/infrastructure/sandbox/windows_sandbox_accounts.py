@@ -331,7 +331,13 @@ class _NativeWindowsSandboxAccountApi:  # pragma: no cover - Windows native CI
         self._net_user_set_info = _native_function(
             self._netapi,
             "NetUserSetInfo",
-            [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)],
+            [
+                ctypes.c_wchar_p,
+                ctypes.c_wchar_p,
+                ctypes.c_uint32,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_uint32),
+            ],
             ctypes.c_uint32,
         )
         self._net_user_get_info = _native_function(

@@ -632,6 +632,90 @@ class TurnEventRecorderTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(events, [])
 
+    async def test_diagnostic_preserves_sequence_task_event_delivers_and_seal_propagates_cancel(
+        self,
+    ) -> None:
+        delivered: list[AgentEvent] = []
+
+        async def sink(event: AgentEvent) -> None:
+            delivered.append(event)
+
+        running_task = SessionTask(
+            "task-complete-1",
+            SessionTaskKind.PLAN_EXECUTION,
+            SessionTaskStatus.RUNNING,
+            datetime.now(UTC),
+        )
+        events: list[AgentEvent] = []
+        recorder = TurnEventRecorder(
+            sink=sink,
+            session_store=None,
+            session_id="sess-1",
+            turn_source=TurnSource.USER,
+            turn_started_at=0.0,
+            persist_turn_context=True,
+            turn_context_prefix=(),
+            context_items=[],
+            events=events,
+            sequence=0,
+            session_task=running_task,
+            pristine_cancel_eligible=False,
+        )
+        # Diagnostics must not consume durable sequence numbers.
+        await recorder.emit_diagnostic(AgentEventKind.RUNTIME_TRACE_CONTEXT_BUILD, {"ok": True})
+        first = await recorder.emit(AgentEventKind.USER_MESSAGE, {"content": "hi"})
+        self.assertEqual(first.sequence, 1)
+
+        # finalize_turn_completion must deliver SESSION_TASK_COMPLETED to live sink.
+        await recorder.finalize_turn_completion(
+            AgentExecutionOutcome(
+                AgentExecutionStatus.COMPLETED,
+                None,
+                finalized=False,
+                recoverable=False,
+            ),
+            {"step": 1},
+            (),
+        )
+        self.assertIn(
+            AgentEventKind.SESSION_TASK_COMPLETED,
+            [ev.kind for ev in delivered],
+        )
+
+        # _seal_workspace_undo must complete shielded seal and propagate CancelledError.
+        seal_started = asyncio.Event()
+        seal_release = asyncio.Event()
+        seal_finished = False
+
+        async def blocking_sealer(_sid: str | None, _tid: str | None) -> None:
+            nonlocal seal_finished
+            seal_started.set()
+            await seal_release.wait()
+            seal_finished = True
+
+        cancel_recorder = TurnEventRecorder(
+            sink=None,
+            session_store=None,
+            session_id="sess-1",
+            turn_source=TurnSource.USER,
+            turn_started_at=0.0,
+            persist_turn_context=True,
+            turn_context_prefix=(),
+            context_items=[],
+            events=[],
+            sequence=0,
+            session_task=None,
+            pristine_cancel_eligible=False,
+            workspace_undo_sealer=blocking_sealer,
+        )
+        seal_task = asyncio.create_task(cancel_recorder._seal_workspace_undo())
+        await seal_started.wait()
+        seal_task.cancel()
+        seal_release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await seal_task
+        self.assertTrue(seal_finished)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@ from neuro_code.application.ports.agent_preferences import (
 )
 from neuro_code.application.ports.configuration import AppConfig, override_provider
 from neuro_code.application.ports.git_inspection import GitInspectionApplication
+from neuro_code.application.ports.sandbox import SandboxAdminAction, SandboxAdminReport
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.web_search import WebSearchMode
 from neuro_code.application.providers.contracts import ProviderOption
@@ -91,6 +92,22 @@ class BootstrapCliServices:
 
     def discover_skills(self, cwd: Path) -> SkillDiscoveryResult:
         return ApplicationComposition.default_skill_discovery().discover(cwd)
+
+    def run_sandbox_admin(
+        self,
+        config: AppConfig,
+        *,
+        action: SandboxAdminAction,
+        read_only: bool = False,
+    ) -> SandboxAdminReport:
+        from neuro_code.infrastructure.sandbox.admin import run_sandbox_admin
+
+        return run_sandbox_admin(
+            action=action,
+            workspace=config.cwd,
+            state_dir=config.state_dir,
+            read_only=read_only,
+        )
 
     async def create_session_store(self, config: AppConfig) -> SessionStore:
         store = SqliteSessionStore(config.state_dir / "sessions.db")

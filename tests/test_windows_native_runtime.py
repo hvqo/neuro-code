@@ -50,6 +50,16 @@ from neuro_code.infrastructure.sandbox.windows_native_runner import (
     _RunnerChild,
     _valid_console_size,
 )
+from neuro_code.infrastructure.sandbox.windows_native_runtime_logic import (
+    WORLD_SID,
+    build_windows_child_command,
+    build_windows_child_sid_policy,
+    build_windows_environment_block_text,
+    build_windows_runner_environment,
+    format_cmd_shell_command_line,
+    normalize_windows_environment,
+    resolve_windows_application_name,
+)
 from neuro_code.infrastructure.sandbox.windows_native_runtime_protocol import (
     MAX_FRAME_PAYLOAD,
     RuntimeChannel,
@@ -951,6 +961,324 @@ class WindowsNativeRuntimeContractTests(unittest.IsolatedAsyncioTestCase):
             r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules",
         )
         self.assertEqual(values["PSHOME"], r"C:\Windows\System32\WindowsPowerShell\v1.0")
+
+
+class WindowsNativeRuntimeHardeningTests(unittest.TestCase):
+    def test_sid_policy_excludes_everyone_from_default_dacl_and_private_desktop(self) -> None:
+        write_sid = SyntheticWindowsSid.from_components((1, 2, 3, 4))
+        runner_sid = "S-1-5-21-100-200-300-2000"
+        logon_sid = "S-1-5-5-0-99999"
+        policy = build_windows_child_sid_policy(
+            write_sid=write_sid,
+            runner_sid=runner_sid,
+            runner_logon_sid=logon_sid,
+        )
+        self.assertEqual(
+            policy.restricting_sids,
+            (write_sid.value, runner_sid, logon_sid, WORLD_SID),
+        )
+        self.assertNotIn(WORLD_SID, policy.default_dacl_sids)
+        self.assertNotIn(WORLD_SID, policy.private_desktop_sids)
+        self.assertEqual(policy.default_dacl_sids, (runner_sid, logon_sid, write_sid.value))
+        self.assertEqual(policy.private_desktop_sids, (runner_sid, logon_sid, write_sid.value))
+        with self.assertRaises(TypeError):
+            build_windows_child_sid_policy(
+                write_sid="S-1-9-1",  # type: ignore[arg-type]
+                runner_sid=runner_sid,
+                runner_logon_sid=logon_sid,
+            )
+        with self.assertRaises(SandboxError):
+            build_windows_child_sid_policy(
+                write_sid=write_sid,
+                runner_sid="not-a-sid",
+                runner_logon_sid=logon_sid,
+            )
+        with self.assertRaises(SandboxError):
+            build_windows_child_sid_policy(
+                write_sid=write_sid,
+                runner_sid=runner_sid,
+                runner_logon_sid="not-a-sid",
+            )
+
+    def test_environment_block_deduplicates_case_insensitively(self) -> None:
+        normalized = normalize_windows_environment(
+            {"Path": r"C:\Old", "PATH": r"C:\New", "windir": r"C:\Win1", "WINDIR": r"C:\Win2"}
+        )
+        self.assertEqual(normalized, {"PATH": r"C:\New", "WINDIR": r"C:\Win2"})
+        block = build_windows_environment_block_text({"Path": r"C:\Old", "PATH": r"C:\New"})
+        self.assertEqual(block, "PATH=C:\\New\x00\x00")
+        self.assertEqual(build_windows_environment_block_text({}), "\x00\x00")
+        with self.assertRaises(ValueError):
+            normalize_windows_environment({"BAD=NAME": "1"})
+        with self.assertRaises(ValueError):
+            normalize_windows_environment({"GOOD": "bad\x00value"})
+        with self.assertRaises(TypeError):
+            normalize_windows_environment({"GOOD": 123})  # type: ignore[dict-item]
+        self.assertEqual(
+            normalize_windows_environment({"=C:": r"C:\work"}, allow_drive_entries=True),
+            {"=C:": r"C:\work"},
+        )
+
+    def test_cmd_shell_quoting_uses_cmd_s_rules_without_msvc_backslash_escaping(self) -> None:
+        cmd_line = format_cmd_shell_command_line(
+            r"C:\Windows\System32\cmd.exe",
+            'echo "hello world" && echo trailing\\',
+        )
+        self.assertEqual(
+            cmd_line,
+            r'"C:\Windows\System32\cmd.exe" /d /s /c "echo "hello world" && echo trailing\"',
+        )
+        self.assertNotIn(r"\"hello", cmd_line)
+        with self.assertRaises(SandboxError):
+            format_cmd_shell_command_line(r'C:\bad"cmd.exe', "echo ok")
+        with self.assertRaises(SandboxError):
+            format_cmd_shell_command_line(r"C:\Windows\System32\cmd.exe", "echo a\necho b")
+
+    def test_application_name_resolution_ignores_model_writable_cwd_decoy(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cwd = root / "workspace"
+            bin_dir = root / "trusted-bin"
+            cwd.mkdir()
+            bin_dir.mkdir()
+            (cwd / "tool.exe").write_text("evil", encoding="utf-8")
+            real_tool = bin_dir / "tool.exe"
+            real_tool.write_text("trusted", encoding="utf-8")
+
+            resolved = resolve_windows_application_name(
+                "tool",
+                {"PATH": f".;{cwd.name};{bin_dir}", "PATHEXT": ".EXE;.CMD"},
+                cwd=cwd,
+            )
+            self.assertEqual(Path(resolved).resolve(), real_tool.resolve())
+            app, cmdline = build_windows_child_command(
+                executable="tool",
+                arguments=["--version"],
+                shell_command=None,
+                environment={"PATH": str(bin_dir), "PATHEXT": ".EXE"},
+                system_root=r"C:\Windows",
+                cwd=cwd,
+            )
+            self.assertEqual(Path(app).resolve(), real_tool.resolve())
+            self.assertIn("--version", cmdline)
+
+            shell_app, shell_cmdline = build_windows_child_command(
+                executable=None,
+                arguments=[],
+                shell_command='echo "quoted"',
+                environment={},
+                system_root=r"C:\Windows",
+                cwd=cwd,
+            )
+            self.assertTrue(shell_app.endswith("cmd.exe"))
+            self.assertIn('/d /s /c "echo "quoted""', shell_cmdline)
+
+            with self.assertRaises(SandboxError):
+                resolve_windows_application_name("C:relative.exe", {}, cwd=cwd)
+            with self.assertRaises(SandboxError):
+                resolve_windows_application_name("missing_tool_xyz", {"PATH": str(bin_dir)})
+            with self.assertRaises(SandboxError):
+                resolve_windows_application_name("sub/tool.exe", {}, cwd=None)
+            self.assertEqual(
+                Path(resolve_windows_application_name("sub/tool.exe", {}, cwd=cwd)),
+                (cwd / "sub" / "tool.exe").resolve(strict=False),
+            )
+
+    def test_runner_environment_requires_system_root_and_strips_pythonpath(self) -> None:
+        env = build_windows_runner_environment(
+            {
+                "SYSTEMROOT": r"C:\Windows",
+                "PYTHONPATH": r"C:\attacker",
+                "PATH": r"C:\Windows\System32",
+            }
+        )
+        self.assertEqual(env["SystemRoot"], r"C:\Windows")
+        self.assertEqual(env["PYTHONNOUSERSITE"], "1")
+        self.assertEqual(env["PYTHONUTF8"], "1")
+        self.assertNotIn("PYTHONPATH", env)
+        with self.assertRaises(SandboxError):
+            build_windows_runner_environment({"PATH": r"C:\Windows\System32"})
+
+    def test_named_pipe_close_cancels_pending_io_before_closing_handle(self) -> None:
+        events: list[tuple[str, int]] = []
+
+        class _CancelTrackingApi(_FakeDirectionalPipeApi):
+            def cancel_io(self, handle: int) -> None:
+                events.append(("cancel", handle))
+
+            def close(self, handle: int) -> None:
+                events.append(("close", handle))
+                super().close(handle)
+
+        api = _CancelTrackingApi()
+        pipe = WindowsNamedPipeReader(777, api=api)  # type: ignore[arg-type]
+        pipe.close()
+        pipe.close()
+        self.assertEqual(events, [("cancel", 777), ("close", 777)])
+
+    def test_accept_runner_pipes_waits_cleanly_without_busy_spin_and_handles_timeout(self) -> None:
+        class _FakeServer:
+            def __init__(
+                self,
+                delay: float,
+                endpoint: object | None = None,
+                error: BaseException | None = None,
+            ) -> None:
+                self._delay = delay
+                self._endpoint = endpoint
+                self._error = error
+                self.closed = False
+
+            def accept_for_runner(self, runner_handle: int) -> object:
+                del runner_handle
+                if self._delay:
+                    time.sleep(self._delay)
+                if self._error is not None:
+                    raise self._error
+                return self._endpoint
+
+            def close(self) -> None:
+                self.closed = True
+
+        control_ep = object()
+        event_ep = object()
+        c_ep, e_ep = WindowsNativeLocalProcessSandbox._accept_runner_pipes(
+            _FakeServer(0.0, control_ep),  # type: ignore[arg-type]
+            _FakeServer(0.08, event_ep),  # type: ignore[arg-type]
+            runner_handle=1,
+        )
+        self.assertIs(c_ep, control_ep)
+        self.assertIs(e_ep, event_ep)
+
+        slow_a = _FakeServer(1.0, control_ep)
+        slow_b = _FakeServer(1.0, event_ep)
+        with self.assertRaisesRegex(SandboxError, "did not connect"):
+            WindowsNativeLocalProcessSandbox._accept_runner_pipes(
+                slow_a,  # type: ignore[arg-type]
+                slow_b,  # type: ignore[arg-type]
+                runner_handle=1,
+                timeout_seconds=0.05,
+            )
+        self.assertTrue(slow_a.closed)
+        self.assertTrue(slow_b.closed)
+
+        fail_a = _FakeServer(0.0, error=SandboxError("pipe broken"))
+        ok_b = _FakeServer(0.2, event_ep)
+        with self.assertRaisesRegex(SandboxError, "pipe broken"):
+            WindowsNativeLocalProcessSandbox._accept_runner_pipes(
+                fail_a,  # type: ignore[arg-type]
+                ok_b,  # type: ignore[arg-type]
+                runner_handle=1,
+            )
+        self.assertTrue(fail_a.closed)
+        self.assertTrue(ok_b.closed)
+
+    def test_runner_child_resize_is_serialized_against_conpty_close(self) -> None:
+        child = object.__new__(_RunnerChild)
+        child._conpty_lock = threading.RLock()
+        child._stdin_lock = threading.RLock()
+        child._handle_lock = threading.RLock()
+        child._pty_mode = True
+        child._pseudo_console_handle = 999
+        child._output_handles = {101, 102}
+        resized: list[tuple[int, int, int]] = []
+        closed: list[int] = []
+
+        class _FakeChildApi:
+            def resize_pseudo_console(self, handle: int, columns: int, rows: int) -> None:
+                resized.append((handle, columns, rows))
+
+            def close_handle(self, handle: int) -> None:
+                closed.append(handle)
+
+        child._api = _FakeChildApi()  # type: ignore[assignment]
+        frame = RuntimeFrame(
+            RuntimeFrameType.RESIZE,
+            encode_json({"version": 1, "columns": 100, "rows": 30}),
+        )
+        self.assertTrue(child.handle(frame))
+        self.assertEqual(resized, [(999, 100, 30)])
+        child._pseudo_console_handle = None
+        with self.assertRaisesRegex(SandboxError, "resize is not available"):
+            child.handle(frame)
+        child._close_output_handle(101)
+        child._close_output_handle(101)
+        self.assertEqual(closed, [101])
+
+    def test_token_attestation_and_lifecycle_diagnostics_validate_bounds(self) -> None:
+        from neuro_code.infrastructure.sandbox.windows_native_runtime_logic import (
+            _bounded_lifecycle_diagnostic,
+            validate_windows_setup_scope,
+        )
+
+        write_sid = SyntheticWindowsSid.from_components((1, 2, 3, 4))
+        user_sid = "S-1-5-21-10-20-30-40"
+        logon_sid = "S-1-5-5-0-12345"
+        valid = {
+            "user_sid": user_sid,
+            "restricted_sids": [write_sid.value, user_sid, logon_sid, WORLD_SID],
+            "is_restricted": True,
+            "change_notify_privilege_enabled": True,
+            "unexpected_enabled_privilege_count": 0,
+        }
+        attested = _validated_child_token_attestation(
+            valid,
+            expected_write_sid=write_sid,
+            expected_user_sid=user_sid,
+        )
+        self.assertEqual(attested["user_sid"], user_sid)
+        self.assertTrue(attested["is_restricted"])
+
+        for bad in (
+            None,
+            {**valid, "user_sid": "bad"},
+            {**valid, "user_sid": "S-1-5-21-1-2-3-999"},
+            {**valid, "restricted_sids": "bad"},
+            {**valid, "restricted_sids": [write_sid.value]},
+            {**valid, "is_restricted": "yes"},
+            {**valid, "unexpected_enabled_privilege_count": -1},
+        ):
+            with self.assertRaises(SandboxError):
+                _validated_child_token_attestation(
+                    bad,
+                    expected_write_sid=write_sid,
+                    expected_user_sid=user_sid,
+                )
+
+        self.assertIsNone(_bounded_lifecycle_diagnostic("not-a-dict"))
+        self.assertIsNone(_bounded_lifecycle_diagnostic({"unknown": 1}))
+        self.assertEqual(
+            _bounded_lifecycle_diagnostic(
+                {
+                    "job_active_processes_after_quiesce": 0,
+                    "relay_threads_after_join": 1,
+                    "job_active_processes_query_error": "OSError",
+                    "ignored_secret": "do-not-keep",
+                }
+            ),
+            {
+                "job_active_processes_after_quiesce": 0,
+                "relay_threads_after_join": 1,
+                "job_active_processes_query_error": "OSError",
+            },
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            readonly = root / "readonly"
+            workspace.mkdir()
+            readonly.mkdir()
+            setup = WindowsSandboxSetupRequest(
+                installation_root=root / "installation",
+                read_roots=(workspace, readonly),
+                writable_roots=(readonly,),
+                sensitive_read_paths=(),
+            )
+            with self.assertRaisesRegex(SandboxError, "prepared write authority"):
+                validate_windows_setup_scope(_request(workspace), setup)
+            with self.assertRaisesRegex(SandboxError, "not canonical"):
+                validate_windows_setup_scope(_request(workspace), object())  # type: ignore[arg-type]
 
 
 if __name__ == "__main__":

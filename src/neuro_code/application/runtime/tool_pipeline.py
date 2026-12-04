@@ -1055,16 +1055,7 @@ class ToolExecutor:
         after = await self.capture_workspace_snapshot()
         if after is None:
             return None
-        protected_names = {
-            name.casefold() for name in self._tool_context.protected_environment_variables
-        }
-        redactions = tuple(
-            dict.fromkeys(
-                value
-                for name, value in os.environ.items()
-                if name.casefold() in protected_names and value
-            )
-        )
+        redactions = self._journal_redaction_values()
         report = await run_blocking(
             self._workspace_change_observer.compare,
             before,

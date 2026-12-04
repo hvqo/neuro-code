@@ -43,6 +43,7 @@ from neuro_code.application.runtime.profile_tools import ProfileBoundToolCollect
 from neuro_code.application.runtime.supervision import (
     AgentExecutionSupervisor,
     ExecutionControlMode,
+    SupervisionMode,
     SupervisionObserver,
     create_observing_supervisor,
 )
@@ -242,12 +243,22 @@ class AgentRuntime:
             Callable[[ExecutionBudget], AgentExecutionSupervisor] | None
         )
         if supervisor_factory is None:
-            self._supervisor_factory = lambda: create_observing_supervisor(
-                budget=self._execution_budget
-            )
-            self._budgeted_supervisor_factory = lambda budget: create_observing_supervisor(
-                budget=budget
-            )
+            if execution_control_mode is ExecutionControlMode.FINALIZE_TERMINAL:
+                self._supervisor_factory = lambda: AgentExecutionSupervisor(
+                    self._execution_budget,
+                    mode=SupervisionMode.ENFORCE,
+                )
+                self._budgeted_supervisor_factory = lambda budget: AgentExecutionSupervisor(
+                    budget,
+                    mode=SupervisionMode.ENFORCE,
+                )
+            else:
+                self._supervisor_factory = lambda: create_observing_supervisor(
+                    budget=self._execution_budget
+                )
+                self._budgeted_supervisor_factory = lambda budget: create_observing_supervisor(
+                    budget=budget
+                )
         else:
             self._supervisor_factory = supervisor_factory
             self._budgeted_supervisor_factory = None

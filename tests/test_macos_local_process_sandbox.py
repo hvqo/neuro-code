@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -24,8 +25,11 @@ from neuro_code.bootstrap.factories import _default_local_process_sandbox_factor
 from neuro_code.domain.sandbox import SandboxProfile
 from neuro_code.domain.terminal import TerminalSize
 from neuro_code.infrastructure.sandbox.macos_local_process import (
+    _MACOS_PRIVATE_ALIAS_PAIRS,
+    _SYSTEM_READ_ROOTS,
     MacOSSeatbeltLocalProcessSandbox,
     _MacOSSeatbeltPolicyBuilder,
+    _path_spellings,
 )
 from neuro_code.infrastructure.sandbox.process_tree import ProcessTree
 from neuro_code.shared.errors import SandboxError
@@ -287,8 +291,11 @@ class MacOSSeatbeltLocalProcessSandboxTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertNotIn(str(state), policy)
                 self.assertEqual(
-                    "(allow network-outbound)" in policy, profile is SandboxProfile.WORKSPACE
+                    "(allow network-outbound (remote ip))" in policy,
+                    profile is SandboxProfile.WORKSPACE,
                 )
+                self.assertNotIn("(allow network-outbound)\n", policy)
+                self.assertFalse(policy.endswith("(allow network-outbound)"))
                 workspace_write = _MacOSSeatbeltPolicyBuilder._subpath_rule(
                     "file-write*", workspace.resolve()
                 )
@@ -383,6 +390,7 @@ class MacOSSeatbeltLocalProcessSandboxTests(unittest.IsolatedAsyncioTestCase):
             call = spawn.await_args
             self.assertEqual(call.args[0], "/usr/bin/sandbox-exec")
             self.assertEqual(call.args[1][0], "-p")
+            self.assertEqual(call.args[1][2], "--")
             self.assertEqual(call.args[1][-3:-1], ("/bin/sh", "-c"))
             self.assertNotIn("CONTROLLER_SECRET", call.kwargs["env"])
             self.assertTrue(_FakePrivateDirectories.instances[-1].closed)
@@ -544,6 +552,36 @@ class MacOSSeatbeltLocalProcessSandboxTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(_FakePrivateDirectories.instances[-1].closed)
                 session.close()
                 self.assertTrue(_FakePrivateDirectories.instances[-1].closed)
+
+    def test_seatbelt_aliases_tool_roots_and_readonly_overlay_denies(self) -> None:
+        self.assertIn(Path("/opt/homebrew"), _SYSTEM_READ_ROOTS)
+        self.assertIn(Path("/usr/local"), _SYSTEM_READ_ROOTS)
+        self.assertIn((Path("/private/tmp"), Path("/tmp")), _MACOS_PRIVATE_ALIAS_PAIRS)
+        self.assertIn((Path("/private/etc"), Path("/etc")), _MACOS_PRIVATE_ALIAS_PAIRS)
+        if os.name == "posix":
+            self.assertIn(Path("/tmp/demo"), _path_spellings(Path("/private/tmp/demo")))
+            self.assertIn(Path("/etc/ssl"), _path_spellings(Path("/private/etc/ssl")))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            workspace = root / "workspace"
+            venv_dir = workspace / ".venv"
+            state = root / "state"
+            private_home = root / "private-home"
+            private_tmp = root / "private-tmp"
+            for path in (workspace, venv_dir, state, private_home, private_tmp):
+                path.mkdir(parents=True, exist_ok=True)
+            adapter = self._adapter(SandboxProfile.WORKSPACE, workspace, state)
+            policy = adapter.build_policy(
+                self._request(workspace, SandboxProfile.WORKSPACE),
+                private_home=private_home,
+                private_temporary_directory=private_tmp,
+                readonly_overlay_dirs=(venv_dir.resolve(),),
+            )
+            self.assertIn(
+                _MacOSSeatbeltPolicyBuilder._deny_subpath_rule("file-write*", venv_dir.resolve()),
+                policy,
+            )
 
 
 if __name__ == "__main__":

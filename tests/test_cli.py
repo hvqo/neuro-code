@@ -1496,7 +1496,7 @@ api_key_env = "FIXTURE_KEY"
         self.assertEqual(output, "")
         self.assertIn("agent exceeded the maximum of 1 model steps", errors)
 
-    def test_finalizer_provider_error_keeps_a_failure_exit_code(self) -> None:
+    def test_finalizer_provider_error_falls_back_deterministically(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             exit_code, output, errors = self._run_finalizing_agent(
                 Path(directory),
@@ -1505,11 +1505,16 @@ api_key_env = "FIXTURE_KEY"
                 "summarize",
                 "--max-steps",
                 "1",
+                "--output-format",
+                "json",
             )
 
-        self.assertEqual(exit_code, 1)
-        self.assertEqual(output, "")
-        self.assertIn("finalizer provider failed", errors)
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(errors, "")
+        payload = json.loads(output)
+        self.assertEqual(payload["outcome"]["status"], "budget_limited")
+        self.assertTrue(payload["outcome"]["finalized"])
+        self.assertTrue(payload["response"].strip())
 
     def test_native_bash_permission_patterns_are_normalized(self) -> None:
         self.assertEqual(_normalize_rule("Bash"), "bash:*")
@@ -1771,7 +1776,15 @@ api_key_env = "FIXTURE_KEY"
                 if output_format == "json":
                     payload = json.loads(output.getvalue())
                     self.assertEqual(payload["steps"], 1)
-                    self.assertIsNone(payload["outcome"])
+                    self.assertEqual(
+                        payload["outcome"],
+                        {
+                            "status": "completed",
+                            "reason": None,
+                            "finalized": False,
+                            "recoverable": False,
+                        },
+                    )
                 if output_format == "jsonl":
                     records = [json.loads(line) for line in output.getvalue().splitlines()]
                     self.assertEqual(records[-1]["kind"], "turn_completed")

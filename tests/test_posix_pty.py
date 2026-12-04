@@ -431,5 +431,72 @@ while True:
         self.assertIsNotNone(operations.pid)
 
 
+class PosixPtyBoundaryContractTests(unittest.TestCase):
+    def test_send_signal_routes_through_pidfd_when_owned(self) -> None:
+        class _RecordingPidfdOps:
+            def __init__(self) -> None:
+                self.signals: list[tuple[int, int]] = []
+
+            def send_signal(self, pidfd: int, native_signal: int) -> None:
+                self.signals.append((pidfd, int(native_signal)))
+
+        session = object.__new__(PosixPtySession)
+        session._master_fd = 11
+        session._process = _FakeProcess()  # type: ignore[assignment]
+        session._boundary_pidfd = 55
+        ops = _RecordingPidfdOps()
+        session._pidfd_ops = ops  # type: ignore[assignment]
+        session._closed = False
+        session._closing = threading.Event()
+        session._lock = threading.RLock()
+
+        with (
+            mock.patch(
+                "neuro_code.infrastructure.sandbox.posix_pty.signal.SIGKILL",
+                9,
+                create=True,
+            ),
+            mock.patch(
+                "neuro_code.infrastructure.sandbox.posix_pty.os.killpg",
+                create=True,
+            ) as killpg,
+        ):
+            session.send_signal(TerminalSignal.TERMINATE)
+        self.assertEqual(ops.signals, [(55, int(signal.SIGTERM))])
+        killpg.assert_not_called()
+
+    def test_close_joins_reader_before_closing_master_fd(self) -> None:
+        events: list[str] = []
+
+        class _OrderThread:
+            def join(self, timeout: float | None = None) -> None:
+                del timeout
+                events.append("join")
+
+            def is_alive(self) -> bool:
+                return False
+
+        session = object.__new__(PosixPtySession)
+        session._master_fd = 77
+        session._process = _FakeProcess(returncode=0)  # type: ignore[assignment]
+        session._boundary_pidfd = None
+        session._pidfd_ops = None
+        session._closed = False
+        session._closing = threading.Event()
+        session._lock = threading.RLock()
+        session._reader = _OrderThread()  # type: ignore[assignment]
+        session._waiter = _StoppedThread()  # type: ignore[assignment]
+
+        with (
+            mock.patch.object(session, "_close_process_boundary"),
+            mock.patch(
+                "neuro_code.infrastructure.sandbox.posix_pty.os.close",
+                side_effect=lambda fd: events.append(f"close:{fd}"),
+            ),
+        ):
+            session.close()
+        self.assertEqual(events, ["join", "close:77"])
+
+
 if __name__ == "__main__":
     unittest.main()

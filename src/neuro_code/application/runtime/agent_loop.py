@@ -900,10 +900,21 @@ class AgentLoopRunner:
                     record.decision.progress_since_replan,
                 )
                 if self._supervision_observer is not None:
-                    self._supervision_observer(record)
+                    try:
+                        self._supervision_observer(record)
+                    except Exception as observer_error:
+                        LOGGER.warning(
+                            "supervision observer failed checkpoint=%s error_type=%s",
+                            checkpoint.value,
+                            type(observer_error).__name__,
+                        )
                 return decision
             except Exception as error:
-                disable_supervision("checkpoint", error)
+                LOGGER.warning(
+                    "supervision checkpoint error checkpoint=%s error_type=%s",
+                    checkpoint.value,
+                    type(error).__name__,
+                )
                 return None
 
         def controlled_terminal_decision(
@@ -1110,6 +1121,7 @@ class AgentLoopRunner:
             additional_items: Sequence[SessionItem] = (),
             *,
             projected: ModelContext | None = None,
+            preview: bool = False,
         ) -> ModelContext:
             nonlocal latest_working_set_snapshot, working_set_snapshot_known
             context_started_at = monotonic()
@@ -1119,8 +1131,9 @@ class AgentLoopRunner:
                 working_set_snapshot = await self._working_set.read_working_set(
                     ReadWorkingSetRequest(session_id)
                 )
-                latest_working_set_snapshot = working_set_snapshot
-                working_set_snapshot_known = True
+                if not preview:
+                    latest_working_set_snapshot = working_set_snapshot
+                    working_set_snapshot_known = True
                 if self._include_working_set_context:
                     working_set_message = working_set_snapshot.context_message(
                         self._tool_context.redaction_values
@@ -1129,6 +1142,7 @@ class AgentLoopRunner:
                 self._context_builder.build,
                 (*projected.items, *additional_items),
                 working_set_message=working_set_message,
+                preview=preview,
             )
             context = annotate_request_context(
                 ModelContext(
@@ -1269,6 +1283,7 @@ class AgentLoopRunner:
             prospective = await build_request_context(
                 additional_items,
                 projected=fresh_context_projection(next_generation),
+                preview=True,
             )
             prospective_preflight = assess_context_preflight(
                 context=prospective,
@@ -1709,8 +1724,13 @@ class AgentLoopRunner:
             deterministic_fallback_only = deterministic_fallback_only or (
                 decision.reason_code is SupervisorReasonCode.CONTEXT_WINDOW_BUDGET
             )
+            should_acquire_verification = decision.kind not in {
+                SupervisorDecisionKind.MARK_BUDGET_LIMITED,
+                SupervisorDecisionKind.MARK_STUCK,
+            }
             try:
-                await maybe_acquire_explicit_verification(model_step=step)
+                if should_acquire_verification:
+                    await maybe_acquire_explicit_verification(model_step=step)
             finally:
                 (
                     plan_complete,
@@ -1760,11 +1780,40 @@ class AgentLoopRunner:
                     self._finalizer_max_attempts,
                     self._tool_context.redaction_values,
                 )
-                finalizer_started_at = monotonic()
-                finalization = await finalizer.finalize(
+                finalizer_context = self._microcompaction_state.project_cached(
                     projected_model_context(),
-                    evidence,
-                )
+                    session_id=session_id,
+                    context_generation=context_rollover_generation,
+                    compaction_id=(
+                        active_compaction_item.compaction_id
+                        if active_compaction_item is not None
+                        else None
+                    ),
+                ).context
+                finalizer_started_at = monotonic()
+                finalizer_error_type: str | None = None
+                finalizer_provider_request_count = 0
+                try:
+                    finalization = await finalizer.finalize(
+                        finalizer_context,
+                        evidence,
+                    )
+                    if isinstance(finalization, FinalizationResult):
+                        finalizer_provider_request_count = len(finalization.attempts)
+                    if (
+                        not isinstance(finalization, FinalizationResult)
+                        or not finalization.response.strip()
+                    ):
+                        raise ValueError("finalizer returned an invalid response")
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    finalizer_error_type = type(error).__name__
+                    LOGGER.warning(
+                        "execution finalizer failed; using deterministic fallback error_type=%s",
+                        finalizer_error_type,
+                    )
+                    finalization = deterministic_fallback_result(evidence)
                 await recorder.emit_diagnostic(
                     AgentEventKind.RUNTIME_TRACE_FINALIZER,
                     {
@@ -1774,7 +1823,8 @@ class AgentLoopRunner:
                         "output_tokens": finalization.total_output_tokens,
                         "duration_ms": max(0.0, (monotonic() - finalizer_started_at) * 1000),
                         "source": "execution_finalizer",
-                        "provider_request_count": len(finalization.attempts),
+                        "provider_request_count": finalizer_provider_request_count,
+                        "error_type": finalizer_error_type or "",
                         "execution_phase": execution_efficiency.phase.value,
                     },
                 )
@@ -1826,8 +1876,18 @@ class AgentLoopRunner:
                     self._finalizer_max_attempts,
                     self._tool_context.redaction_values,
                 )
-                finalization = await finalizer.finalize(
+                finalizer_context = self._microcompaction_state.project_cached(
                     projected_model_context(),
+                    session_id=session_id,
+                    context_generation=context_rollover_generation,
+                    compaction_id=(
+                        active_compaction_item.compaction_id
+                        if active_compaction_item is not None
+                        else None
+                    ),
+                ).context
+                finalization = await finalizer.finalize(
+                    finalizer_context,
                     evidence,
                 )
                 if isinstance(finalization, FinalizationResult):
@@ -1951,7 +2011,7 @@ class AgentLoopRunner:
                 tuple(events),
                 step,
                 self._context_builder.plan,
-                result_outcome,
+                completion_outcome,
                 turn_id,
                 verification=verification,
                 response_contract=response_contract,
@@ -1975,6 +2035,10 @@ class AgentLoopRunner:
                     supervisor = self._budgeted_supervisor_factory(effective_budget)
                 elif self._supervisor_factory is not None:
                     supervisor = self._supervisor_factory()
+                    if execution_budget_override is not None and isinstance(
+                        supervisor, AgentExecutionSupervisor
+                    ):
+                        supervisor.apply_budget_override(effective_budget)
                 else:
                     raise TypeError("an execution supervisor factory is required")
                 if not isinstance(supervisor, AgentExecutionSupervisor):
@@ -2410,6 +2474,17 @@ class AgentLoopRunner:
 
                 provider_stream = self._provider.stream(context, tool_definitions)
                 provider_request_started_at = monotonic()
+                model_trace_emitted = False
+
+                async def emit_step_model_trace(
+                    kind: AgentEventKind,
+                    data: dict[str, object],
+                ) -> None:
+                    nonlocal model_trace_emitted
+                    if kind is AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST:
+                        model_trace_emitted = True
+                    await emit_model_trace(kind, data)
+
                 try:
                     step_result = await ModelStepProcessor(
                         session_store=self._session_store
@@ -2431,7 +2506,7 @@ class AgentLoopRunner:
                             if request_budget_window is not None
                             else None
                         ),
-                        diagnostic_sink=(emit_model_trace if sink is not None else None),
+                        diagnostic_sink=(emit_step_model_trace if sink is not None else None),
                         on_output_started=record_output_started,
                         buffer_text=gate_active,
                     )
@@ -2463,32 +2538,33 @@ class AgentLoopRunner:
                     )
                     raise
                 except Exception as error:
-                    await recorder.emit_diagnostic(
-                        AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST,
-                        {
-                            "request_id": request_id,
-                            "step": step,
-                            "execution_phase": execution_efficiency.phase.value,
-                            "source": context.request_source.value,
-                            "status": "failed",
-                            "error_type": type(error).__name__,
-                            "duration_ms": max(
-                                0.0, (monotonic() - provider_request_started_at) * 1000
-                            ),
-                            "context_generation": context.context_generation,
-                            "cache_epoch": context.cache_epoch,
-                            "cache_boundary_reason": (
-                                context.cache_boundary_reason.value
-                                if context.cache_boundary_reason is not None
-                                else "none"
-                            ),
-                            "capacity_tokens": (
-                                request_budget_window.capacity_tokens
-                                if request_budget_window is not None
-                                else None
-                            ),
-                        },
-                    )
+                    if not model_trace_emitted:
+                        await recorder.emit_diagnostic(
+                            AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST,
+                            {
+                                "request_id": request_id,
+                                "step": step,
+                                "execution_phase": execution_efficiency.phase.value,
+                                "source": context.request_source.value,
+                                "status": "failed",
+                                "error_type": type(error).__name__,
+                                "duration_ms": max(
+                                    0.0, (monotonic() - provider_request_started_at) * 1000
+                                ),
+                                "context_generation": context.context_generation,
+                                "cache_epoch": context.cache_epoch,
+                                "cache_boundary_reason": (
+                                    context.cache_boundary_reason.value
+                                    if context.cache_boundary_reason is not None
+                                    else "none"
+                                ),
+                                "capacity_tokens": (
+                                    request_budget_window.capacity_tokens
+                                    if request_budget_window is not None
+                                    else None
+                                ),
+                            },
+                        )
                     raise
                 step_text = step_result.text
                 step_reasoning = step_result.reasoning
@@ -2663,13 +2739,14 @@ class AgentLoopRunner:
                         "output_tokens": completion.output_tokens,
                         "duration_seconds": monotonic() - turn_started_at,
                     }
+                    completion_outcome = AgentExecutionOutcome(
+                        AgentExecutionStatus.COMPLETED,
+                        None,
+                        finalized=False,
+                        recoverable=False,
+                    )
                     await finalize_turn_completion(
-                        AgentExecutionOutcome(
-                            AgentExecutionStatus.COMPLETED,
-                            None,
-                            finalized=False,
-                            recoverable=False,
-                        ),
+                        completion_outcome,
                         completion_data,
                         result_items,
                         response_contract=response_contract,
@@ -2682,6 +2759,7 @@ class AgentLoopRunner:
                         tuple(events),
                         step,
                         self._context_builder.plan,
+                        completion_outcome,
                         turn_id=turn_id,
                         verification=verification,
                         response_contract=response_contract,
@@ -2709,6 +2787,18 @@ class AgentLoopRunner:
                     after_tool_batch_decision,
                 )
                 await emit_budget_usage()
+                if (
+                    pending_terminal_decision is not None
+                    and self._execution_control_mode is ExecutionControlMode.FINALIZE_TERMINAL
+                ):
+                    await self._tool_executor.record_rejected_tool_calls(
+                        tool_calls,
+                        messages,
+                        context_items,
+                        emit,
+                        reason=f"tool batch skipped: {pending_terminal_decision.reason}",
+                    )
+                    return await complete_finalized_turn(pending_terminal_decision, step=step)
 
                 def record_tool_outcome(
                     observation: ToolExecutionObservation,
@@ -2840,8 +2930,20 @@ class AgentLoopRunner:
                         execute_scheduled_tool,
                     )
                 except ToolBatchExecutionError as batch_error:
+                    for outcome in batch_error.completed:
+                        if isinstance(outcome, _ScheduledToolOutcome):
+                            messages.extend(outcome.messages)
+                            context_items.extend(outcome.context_items)
+                    recorded_ids = {
+                        message.tool_call_id
+                        for message in messages
+                        if message.role is Role.TOOL and message.tool_call_id is not None
+                    }
+                    missing_failed = tuple(
+                        call for call in batch_error.failed_calls if call.id not in recorded_ids
+                    )
                     await self._tool_executor.record_unstarted_tool_calls(
-                        batch_error.not_started,
+                        (*missing_failed, *batch_error.not_started),
                         messages,
                         context_items,
                         emit,

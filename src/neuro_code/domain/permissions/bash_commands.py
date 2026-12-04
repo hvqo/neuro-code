@@ -4,26 +4,77 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import PureWindowsPath
 
 _ENV_ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 _SENSITIVE_ENV = frozenset(
     {
         "BASH_ENV",
+        "CDPATH",
+        "COMSPEC",
         "ENV",
+        "GCONV_PATH",
+        "GIT_ASKPASS",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
         "GIT_EXEC_PATH",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "GLOBIGNORE",
+        "HOSTALIASES",
+        "IFS",
+        "JAVA_TOOL_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "LD_AUDIT",
+        "LD_DEBUG",
+        "LD_DEBUG_OUTPUT",
         "LD_LIBRARY_PATH",
         "LD_PRELOAD",
         "NODE_OPTIONS",
         "PATH",
+        "PATHEXT",
+        "PERL5LIB",
+        "PERL5OPT",
+        "PROMPT_COMMAND",
+        "PS4",
+        "PYTHONHOME",
+        "PYTHONINSPECT",
         "PYTHONPATH",
+        "PYTHONSTARTUP",
+        "PYTHONUSERBASE",
+        "RUBYLIB",
+        "RUBYOPT",
         "SHELLOPTS",
+        "SSLKEYLOGFILE",
+        "ZDOTDIR",
+        "_JAVA_OPTIONS",
     }
 )
+_SENSITIVE_ENV_PREFIXES = ("DYLD_", "BASH_FUNC_")
 _SEPARATORS = frozenset({"&&", "||", ";", "|"})
-_WRAPPERS = frozenset({"timeout", "nice", "ionice", "chrt", "stdbuf", "env"})
+_WRAPPERS = frozenset(
+    {
+        "chrt",
+        "command",
+        "env",
+        "exec",
+        "ionice",
+        "ltrace",
+        "nice",
+        "nohup",
+        "setsid",
+        "stdbuf",
+        "strace",
+        "sudo",
+        "time",
+        "timeout",
+        "xargs",
+    }
+)
 MAX_VERIFICATION_COMMAND_BYTES = 4 * 1024
 
 __all__ = [
@@ -33,8 +84,22 @@ __all__ = [
     "BashCommandSegment",
     "analyze_bash_command",
     "classify_bash_command_family",
+    "default_command_shell",
     "validate_verification_command",
 ]
+
+
+def default_command_shell() -> str:
+    """Return the active platform shell dialect used by BashTool."""
+
+    return "cmd" if os.name == "nt" else "posix"
+
+
+def _is_sensitive_env_name(name: str) -> bool:
+    upper = name.upper()
+    return upper in _SENSITIVE_ENV or any(
+        upper.startswith(prefix) for prefix in _SENSITIVE_ENV_PREFIXES
+    )
 
 
 class BashCommandFamily(StrEnum):
@@ -54,6 +119,7 @@ class BashCommandSegment:
     forms: tuple[str, ...]
     words: tuple[str, ...] = ()
     contains_assignment: bool = False
+    raw_form: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +213,77 @@ def _tokenize(script: str) -> list[str] | None:
     return tokens
 
 
+def _tokenize_cmd(script: str) -> list[str] | None:
+    """Conservative Windows cmd.exe tokenizer.
+
+    Unlike POSIX sh, single quotes do NOT quote metacharacters in cmd.exe;
+    only double quotes do.  Variable expansion (%VAR%, !VAR!), caret escapes
+    (^), redirection, subshells, and single '&' command chaining fail closed.
+    """
+
+    if "\n" in script or "\r" in script:
+        return None
+    tokens: list[str] = []
+    current: list[str] = []
+    in_double = False
+    word_started = False
+    index = 0
+
+    def flush() -> None:
+        nonlocal current, word_started
+        if word_started:
+            tokens.append("".join(current))
+            current = []
+            word_started = False
+
+    while index < len(script):
+        char = script[index]
+        if char in {"%", "!"}:
+            return None
+        if in_double:
+            if char == '"':
+                in_double = False
+            elif char in {"$", "`"}:
+                return None
+            else:
+                current.append(char)
+            word_started = True
+            index += 1
+            continue
+        if char.isspace():
+            flush()
+            index += 1
+            continue
+        if char == '"':
+            in_double = True
+            word_started = True
+            index += 1
+            continue
+        if char in {"^", "$", "`", "(", ")", "<", ">"}:
+            return None
+        if char in {"&", "|"}:
+            flush()
+            pair = script[index : index + 2]
+            if pair in {"&&", "||"}:
+                tokens.append(pair)
+                index += 2
+                continue
+            if char == "|":
+                tokens.append(char)
+                index += 1
+                continue
+            # Single '&' is an unconditional command separator in cmd.exe; fail closed.
+            return None
+        current.append(char)
+        word_started = True
+        index += 1
+
+    if in_double:
+        return None
+    flush()
+    return tokens
+
+
 def _split_segments(tokens: list[str]) -> list[list[str]] | None:
     segments: list[list[str]] = []
     current: list[str] = []
@@ -174,7 +311,7 @@ def _strip_assignments(words: list[str]) -> list[str] | None:
         matched = _ENV_ASSIGNMENT.fullmatch(words[index])
         if matched is None:
             break
-        if matched.group(1) in _SENSITIVE_ENV or matched.group(1).startswith("DYLD_"):
+        if _is_sensitive_env_name(matched.group(1)):
             return None
         index += 1
     stripped = words[index:]
@@ -195,7 +332,10 @@ def _env_inner_index(words: list[str]) -> int | None:
             options_ended = True
             break
         if token != "-" and token.startswith("-"):
-            if token in {"-C", "--chdir", "-u", "--unset", "-S", "--split-string"}:
+            # -S / --split-string re-parses an arbitrary command/option string.
+            if token in {"-S", "--split-string"} or token.startswith(("-S", "--split-string=")):
+                return None
+            if token in {"-C", "--chdir", "-u", "--unset"}:
                 index += 2
             else:
                 index += 1
@@ -203,7 +343,7 @@ def _env_inner_index(words: list[str]) -> int | None:
         if _ENV_ASSIGNMENT.fullmatch(token):
             matched = _ENV_ASSIGNMENT.fullmatch(token)
             assert matched is not None
-            if matched.group(1) in _SENSITIVE_ENV or matched.group(1).startswith("DYLD_"):
+            if _is_sensitive_env_name(matched.group(1)):
                 return None
             index += 1
             continue
@@ -213,7 +353,7 @@ def _env_inner_index(words: list[str]) -> int | None:
             matched = _ENV_ASSIGNMENT.fullmatch(words[index])
             if matched is None:
                 break
-            if matched.group(1) in _SENSITIVE_ENV or matched.group(1).startswith("DYLD_"):
+            if _is_sensitive_env_name(matched.group(1)):
                 return None
             index += 1
     return index if index < len(words) else None
@@ -224,6 +364,8 @@ def _unwrap_once(words: list[str]) -> tuple[bool, list[str] | None]:
         return False, None
     wrapper = _basename(words[0])
     index = 1
+    if wrapper in {"strace", "ltrace", "xargs"}:
+        return True, None
     if wrapper == "env":
         inner_index = _env_inner_index(words)
         return True, words[inner_index:] if inner_index is not None else None
@@ -260,6 +402,58 @@ def _unwrap_once(words: list[str]) -> tuple[bool, list[str] | None]:
     elif wrapper == "stdbuf":
         while index < len(words) and words[index].startswith("-"):
             index += 2 if words[index] in {"-i", "-o", "-e"} else 1
+    elif wrapper == "command":
+        while index < len(words) and words[index].startswith("-"):
+            if words[index] == "--":
+                index += 1
+                break
+            if words[index] in {"-v", "-V"}:
+                return False, None
+            index += 1
+    elif wrapper == "exec":
+        while index < len(words) and words[index].startswith("-"):
+            if words[index] == "--":
+                index += 1
+                break
+            index += 2 if words[index] == "-a" else 1
+    elif wrapper in {"nohup", "setsid"}:
+        while index < len(words) and words[index].startswith("-"):
+            if words[index] == "--":
+                index += 1
+                break
+            index += 1
+    elif wrapper == "time":
+        while index < len(words) and words[index].startswith("-"):
+            if words[index] == "--":
+                index += 1
+                break
+            if words[index] in {"-o", "--output"} or words[index].startswith("--output="):
+                return True, None
+            index += 2 if words[index] in {"-f", "--format"} else 1
+    elif wrapper == "sudo":
+        sudo_value_flags = {
+            "-C",
+            "-D",
+            "-g",
+            "-h",
+            "-p",
+            "-r",
+            "-t",
+            "-u",
+            "--chdir",
+            "--close-from",
+            "--group",
+            "--host",
+            "--prompt",
+            "--role",
+            "--type",
+            "--user",
+        }
+        while index < len(words) and words[index].startswith("-"):
+            if words[index] == "--":
+                index += 1
+                break
+            index += 2 if words[index] in sudo_value_flags else 1
     return True, words[index:] or None
 
 
@@ -293,10 +487,10 @@ def _shell_script(words: list[str]) -> str | None:
     return None
 
 
-def _analyze(script: str, depth: int) -> BashCommandAnalysis:
+def _analyze(script: str, depth: int, *, shell: str = "posix") -> BashCommandAnalysis:
     if depth >= 8:
         return BashCommandAnalysis((), False)
-    tokens = _tokenize(script)
+    tokens = _tokenize_cmd(script) if shell == "cmd" else _tokenize(script)
     if tokens is None:
         return BashCommandAnalysis((), False)
     split = _split_segments(tokens)
@@ -304,13 +498,16 @@ def _analyze(script: str, depth: int) -> BashCommandAnalysis:
         return BashCommandAnalysis((), False)
 
     analyzed: list[BashCommandSegment] = []
+    complete = True
     for raw_words in split:
         words = _strip_assignments(raw_words)
         if words is None:
-            return BashCommandAnalysis(tuple(analyzed), False)
+            complete = False
+            continue
         unwrapped = _unwrap_wrappers(words)
         if unwrapped is None:
-            return BashCommandAnalysis(tuple(analyzed), False)
+            complete = False
+            continue
         forms = [" ".join(words)]
         if unwrapped != words:
             forms.append(" ".join(unwrapped))
@@ -319,23 +516,26 @@ def _analyze(script: str, depth: int) -> BashCommandAnalysis:
                 tuple(forms),
                 tuple(words),
                 len(words) != len(raw_words),
+                raw_form=" ".join(raw_words),
             )
         )
         nested = _shell_script(unwrapped)
         if nested is not None:
-            nested_analysis = _analyze(nested, depth + 1)
+            nested_analysis = _analyze(nested, depth + 1, shell="posix")
             analyzed.extend(nested_analysis.segments)
             if not nested_analysis.complete:
-                return BashCommandAnalysis(tuple(analyzed), False)
-    return BashCommandAnalysis(tuple(analyzed), True)
+                complete = False
+    return BashCommandAnalysis(tuple(analyzed), complete)
 
 
-def analyze_bash_command(script: str) -> BashCommandAnalysis:
-    """Conservatively split a Bash script for permission evaluation.
+def analyze_bash_command(script: str, *, shell: str = "posix") -> BashCommandAnalysis:
+    """Conservatively split a Bash/cmd script for permission evaluation.
 
-    以保守方式拆分 Bash 脚本,供权限评估使用."""
+    以保守方式拆分 Bash/cmd 脚本,供权限评估使用."""
 
-    return _analyze(script, 0)
+    if shell not in {"posix", "cmd"}:
+        raise ValueError("shell must be 'posix' or 'cmd'")
+    return _analyze(script, 0, shell=shell)
 
 
 _PYTHON_EXECUTABLE = re.compile(r"python(?:3(?:\.\d+)?)?\Z")
@@ -358,19 +558,24 @@ _GIT_UNSAFE_OPTIONS = frozenset(
 )
 
 
+def _is_absolute_or_parent_path(value: str) -> bool:
+    if value.startswith(("/", "\\", "~")):
+        return True
+    win = PureWindowsPath(value)
+    if win.is_absolute() or bool(win.drive):
+        return True
+    path_like = value.replace("\\", "/")
+    return any(part == ".." for part in path_like.split("/"))
+
+
 def _safe_family_argument(value: str) -> bool:
     if not value or "\x00" in value or any(char in value for char in _UNSAFE_ARGUMENT_CHARS):
         return False
-    if value.startswith(("/", "~")):
-        return False
-    path_like = value.replace("\\", "/")
-    if any(part == ".." for part in path_like.split("/")):
+    if _is_absolute_or_parent_path(value):
         return False
     if "=" in value:
         _option, option_value = value.split("=", 1)
-        if option_value.startswith(("/", "~")):
-            return False
-        if any(part == ".." for part in option_value.replace("\\", "/").split("/")):
+        if _is_absolute_or_parent_path(option_value):
             return False
     return True
 
@@ -401,19 +606,112 @@ def _uv_run_command(words: tuple[str, ...]) -> tuple[str, ...] | None:
     return None
 
 
+_PYTEST_UNSAFE_FLAGS = frozenset(
+    {
+        "-c",
+        "-o",
+        "-p",
+        "--addopts",
+        "--basetemp",
+        "--confcutdir",
+        "--config-file",
+        "--cov-config",
+        "--html",
+        "--html-report",
+        "--import-mode",
+        "--junit-xml",
+        "--junitxml",
+        "--log-file",
+        "--override-ini",
+        "--plugins",
+        "--result-log",
+        "--rootdir",
+    }
+)
+_PYTEST_UNSAFE_SHORT_PREFIXES = ("-p", "-c", "-o")
+_MYPY_UNSAFE_FLAGS = frozenset(
+    {
+        "-c",
+        "--any-exprs-report",
+        "--cache-dir",
+        "--cobertura-xml-report",
+        "--command",
+        "--config-file",
+        "--custom-typeshed-dir",
+        "--custom-typing-module",
+        "--dump-graph",
+        "--html-report",
+        "--install-types",
+        "--junit-xml",
+        "--linecount-report",
+        "--linecoverage-report",
+        "--lineprecision-report",
+        "--plugins",
+        "--python-executable",
+        "--shadow-file",
+        "--txt-report",
+        "--xml-report",
+        "--xslt-html-report",
+        "--xslt-txt-report",
+    }
+)
+_RUFF_UNSAFE_FLAGS = frozenset(
+    {
+        "-c",
+        "-o",
+        "--add-noqa",
+        "--cache-dir",
+        "--config",
+        "--fix",
+        "--fix-only",
+        "--output-file",
+        "--unsafe-fixes",
+    }
+)
+
+
+def _has_unsafe_option(
+    arguments: tuple[str, ...],
+    unsafe_flags: frozenset[str],
+    *,
+    short_prefixes: tuple[str, ...] = (),
+) -> bool:
+    for value in arguments:
+        option_name = value.split("=", 1)[0]
+        if option_name in unsafe_flags:
+            return True
+        if any(
+            value.startswith(prefix) and len(value) > len(prefix) and not value.startswith("--")
+            for prefix in short_prefixes
+        ):
+            return True
+    return False
+
+
 def _classify_test(words: tuple[str, ...]) -> bool:
+    pytest_args: tuple[str, ...] | None = None
     if words[0:1] == ("pytest",):
-        return True
-    module = _python_module_command(words)
-    if module is not None and module[0:1] == ("pytest",):
-        return True
-    uv = _uv_run_command(words)
-    if uv is None:
+        pytest_args = words[1:]
+    else:
+        module = _python_module_command(words)
+        if module is not None and module[0:1] == ("pytest",):
+            pytest_args = module[1:]
+        else:
+            uv = _uv_run_command(words)
+            if uv is not None:
+                if uv[0:1] == ("pytest",):
+                    pytest_args = uv[1:]
+                else:
+                    module = _python_module_command(uv)
+                    if module is not None and module[0:1] == ("pytest",):
+                        pytest_args = module[1:]
+    if pytest_args is None:
         return False
-    if uv[0:1] == ("pytest",):
-        return True
-    module = _python_module_command(uv)
-    return module is not None and module[0:1] == ("pytest",)
+    return not _has_unsafe_option(
+        pytest_args,
+        _PYTEST_UNSAFE_FLAGS,
+        short_prefixes=_PYTEST_UNSAFE_SHORT_PREFIXES,
+    )
 
 
 def _classify_static_check(words: tuple[str, ...]) -> bool:
@@ -429,20 +727,24 @@ def _classify_static_check(words: tuple[str, ...]) -> bool:
         if not candidate:
             continue
         if candidate[0] == "mypy":
-            return True
+            return not _has_unsafe_option(
+                candidate[1:],
+                _MYPY_UNSAFE_FLAGS,
+                short_prefixes=("-c",),
+            )
         if candidate[0] != "ruff" or len(candidate) < 2:
             continue
         if candidate[1] == "check":
-            return not any(
-                value in {"--fix", "--fix-only", "--unsafe-fixes"}
-                or value.startswith(("--fix=", "--fix-only=", "--unsafe-fixes="))
-                for value in candidate[2:]
+            return not _has_unsafe_option(
+                candidate[2:],
+                _RUFF_UNSAFE_FLAGS,
+                short_prefixes=("-c", "-o"),
             )
         if candidate[1] == "format":
-            return "--check" in candidate[2:] and not any(
-                value in {"--fix", "--fix-only", "--unsafe-fixes"}
-                or value.startswith(("--fix=", "--fix-only=", "--unsafe-fixes="))
-                for value in candidate[2:]
+            return "--check" in candidate[2:] and not _has_unsafe_option(
+                candidate[2:],
+                _RUFF_UNSAFE_FLAGS,
+                short_prefixes=("-c", "-o"),
             )
     return False
 

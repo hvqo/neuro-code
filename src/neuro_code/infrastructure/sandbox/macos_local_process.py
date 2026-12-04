@@ -64,6 +64,8 @@ _SYSTEM_READ_ROOTS: Final = (
     Path("/sbin"),
     Path("/private/etc"),
     Path("/dev"),
+    Path("/opt/homebrew"),
+    Path("/usr/local"),
 )
 _FORWARDED_ENVIRONMENT_NAMES: Final = frozenset({"COLORTERM", "LANG", "NO_COLOR", "PATH", "TERM"})
 _DEFAULT_PATH: Final = "/usr/local/bin:/usr/bin:/bin"
@@ -183,6 +185,7 @@ class _MacOSSeatbeltPolicyBuilder:
         private_home: Path,
         private_temporary_directory: Path,
         network_policy: LocalProcessNetworkPolicy,
+        readonly_overlay_dirs: Sequence[Path] = (),
     ) -> str:
         lines = [
             "(version 1)",
@@ -205,6 +208,9 @@ class _MacOSSeatbeltPolicyBuilder:
                 metadata_ancestors.update(spelling.parents)
                 if root.mode is LocalWorkspaceAccessMode.READ_WRITE:
                     lines.append(self._subpath_rule("file-write*", spelling))
+        for overlay_dir in readonly_overlay_dirs:
+            for spelling in _path_spellings(overlay_dir):
+                lines.append(self._deny_subpath_rule("file-write*", spelling))
         for private_path in (private_home, private_temporary_directory):
             for spelling in _path_spellings(private_path):
                 self._append_read(lines, spelling)
@@ -214,7 +220,9 @@ class _MacOSSeatbeltPolicyBuilder:
             lines.append(self._literal_rule("file-read-metadata", ancestor))
         lines.append('(allow file-write-data (literal "/dev/null"))')
         if network_policy is LocalProcessNetworkPolicy.INHERIT:
-            lines.append("(allow network-outbound)")
+            # Restrict outbound networking to IP endpoints so sandboxed children
+            # cannot connect to local AF_UNIX sockets (ssh-agent, Docker, IPC).
+            lines.append("(allow network-outbound (remote ip))")
         policy = "\n".join(dict.fromkeys(lines))
         forbidden_root_grants = (
             self._subpath_rule("file-read*", Path("/")),
@@ -233,6 +241,14 @@ class _MacOSSeatbeltPolicyBuilder:
     @staticmethod
     def _subpath_rule(operation: str, path: Path) -> str:
         return _MacOSSeatbeltPolicyBuilder._path_rule(operation, "subpath", path)
+
+    @staticmethod
+    def _deny_subpath_rule(operation: str, path: Path) -> str:
+        value = str(path)
+        if "\x00" in value:
+            raise SandboxError("macOS Seatbelt policy path contains a null byte")
+        literal = json.dumps(value, ensure_ascii=False)
+        return f"(deny {operation} (subpath {literal}))"
 
     @staticmethod
     def _literal_rule(operation: str, path: Path) -> str:
@@ -294,8 +310,11 @@ class MacOSSeatbeltLocalProcessSandbox(LocalProcessSandbox):
             raise SandboxError("PTY process creation requires spawn_terminal")
         private_directories = _PrivateChildDirectories(self._workspace, self._state_dir)
         try:
+            readonly_overlays = await self._inode_audit.ensure_async(request.filesystem_policy)
             arguments, environment = self._launch_arguments_and_environment(
-                request, private_directories
+                request,
+                private_directories,
+                readonly_overlay_dirs=readonly_overlays,
             )
             tree = await ProcessTree.spawn_exec(
                 str(self._sandbox_exec),
@@ -342,7 +361,8 @@ class MacOSSeatbeltLocalProcessSandbox(LocalProcessSandbox):
         private_directories = _PrivateChildDirectories(self._workspace, self._state_dir)
         try:
             arguments, environment = self._launch_arguments_and_environment(
-                request, private_directories
+                request,
+                private_directories,
             )
             session = platform.spawn_exec(
                 str(self._sandbox_exec),
@@ -371,27 +391,36 @@ class MacOSSeatbeltLocalProcessSandbox(LocalProcessSandbox):
         *,
         private_home: Path,
         private_temporary_directory: Path,
+        readonly_overlay_dirs: Sequence[Path] | None = None,
     ) -> str:
         """Build a policy after all request and inode security gates pass."""
 
         self._validate_request(request)
-        self._inode_audit.ensure(request.filesystem_policy)
+        overlays = (
+            tuple(readonly_overlay_dirs)
+            if readonly_overlay_dirs is not None
+            else self._inode_audit.ensure(request.filesystem_policy)
+        )
         return self._policy_builder.build(
             request.filesystem_policy,
             private_home=private_home,
             private_temporary_directory=private_temporary_directory,
             network_policy=request.network_policy,
+            readonly_overlay_dirs=overlays,
         )
 
     def _launch_arguments_and_environment(
         self,
         request: SandboxedProcessRequest,
         private_directories: _PrivateChildDirectories,
+        *,
+        readonly_overlay_dirs: Sequence[Path] | None = None,
     ) -> tuple[tuple[str, ...], dict[str, str]]:
         policy = self.build_policy(
             request,
             private_home=private_directories.home,
             private_temporary_directory=private_directories.temporary,
+            readonly_overlay_dirs=readonly_overlay_dirs,
         )
         target: tuple[str, ...]
         if request.uses_shell:
@@ -406,7 +435,7 @@ class MacOSSeatbeltLocalProcessSandbox(LocalProcessSandbox):
             private_temporary_directory=private_directories.temporary,
             pty=request.stdio_mode is LocalProcessStdioMode.PTY,
         )
-        return ("-p", policy, *target), environment
+        return ("-p", policy, "--", *target), environment
 
     def _validate_request(self, request: SandboxedProcessRequest) -> None:
         if not lifecycle_capability_satisfies(
@@ -569,6 +598,13 @@ def _runtime_platform() -> str:
     return sys.platform
 
 
+_MACOS_PRIVATE_ALIAS_PAIRS: Final = (
+    (Path("/private/var"), Path("/var")),
+    (Path("/private/tmp"), Path("/tmp")),
+    (Path("/private/etc"), Path("/etc")),
+)
+
+
 def _path_spellings(path: Path) -> tuple[Path, ...]:
     lexical = _absolute_without_symlink_resolution(path)
     canonical = path.expanduser().resolve(strict=False)
@@ -576,13 +612,18 @@ def _path_spellings(path: Path) -> tuple[Path, ...]:
     if canonical != lexical:
         spellings.append(canonical)
     for spelling in tuple(spellings):
-        try:
-            relative = spelling.relative_to(Path("/private/var"))
-        except ValueError:
-            continue
-        alias = Path("/var") / relative
-        if alias not in spellings:
-            spellings.append(alias)
+        for private_root, public_root in _MACOS_PRIVATE_ALIAS_PAIRS:
+            for source_root, target_root in (
+                (private_root, public_root),
+                (public_root, private_root),
+            ):
+                try:
+                    relative = spelling.relative_to(source_root)
+                except ValueError:
+                    continue
+                alias = target_root / relative
+                if alias not in spellings:
+                    spellings.append(alias)
     return tuple(spellings)
 
 

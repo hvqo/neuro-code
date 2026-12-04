@@ -26,15 +26,18 @@ from neuro_code.application.ports.sandbox import (
     LocalWorkspaceAccess,
     LocalWorkspaceAccessMode,
 )
+from neuro_code.shared.async_utils import run_blocking
 from neuro_code.shared.errors import SandboxError
 
 _MAX_WORKSPACE_AUDIT_ENTRIES = 1_000_000
+_PACKAGE_CACHE_DIR_NAMES = frozenset({".venv", "venv", "node_modules", ".pnpm", ".pnpm-store"})
 
 
 @dataclass(frozen=True, slots=True)
 class _NormalizedRoot:
     path: Path
     mode: LocalWorkspaceAccessMode
+    package_cache_root: Path | None = None
 
 
 @dataclass(slots=True)
@@ -42,6 +45,8 @@ class _InodeObservation:
     link_count: int
     authorized_entries: set[Path]
     modes: set[LocalWorkspaceAccessMode]
+    package_cache_roots: set[Path]
+    outside_package_cache: bool = False
 
 
 class PosixWorkspaceInodeAudit:
@@ -59,36 +64,42 @@ class PosixWorkspaceInodeAudit:
     """
 
     def __init__(self) -> None:
-        self._audited_fingerprints: set[tuple[tuple[str, str], ...]] = set()
+        self._audited_fingerprints: dict[tuple[tuple[str, str], ...], tuple[Path, ...]] = {}
         self._lock = RLock()
 
-    def ensure(self, policy: LocalProcessFilesystemPolicy) -> None:
+    def ensure(self, policy: LocalProcessFilesystemPolicy) -> tuple[Path, ...]:
         """Audit ``policy`` once for this sandbox instance.
 
-        Scan failures and accounting inconsistencies raise ``SandboxError``;
+        Returns any package-manager cache directories (such as ``.venv`` or
+        ``node_modules``) that contain external hardlinks so callers can mount
+        those directories read-only instead of rejecting ``uv``/``pnpm`` repos.
+        Scan failures and non-cache hardlink escapes raise ``SandboxError``;
         no partial or best-effort result is cached.
-
-        为当前沙箱实例对 ``policy`` 执行一次审计.
-
-        扫描失败与计数不一致会抛出 ``SandboxError``;不会缓存部分结果或尽力而为的结果.
         """
 
         roots = self._normalize_roots(policy.workspace_roots)
         fingerprint = tuple((str(root.path), root.mode.value) for root in roots)
         with self._lock:
-            if fingerprint in self._audited_fingerprints:
-                return
-            self._audit_roots(roots)
-            self._audited_fingerprints.add(fingerprint)
+            cached = self._audited_fingerprints.get(fingerprint)
+            if cached is not None:
+                return cached
+            readonly_overlays = self._audit_roots(roots)
+            self._audited_fingerprints[fingerprint] = readonly_overlays
+            return readonly_overlays
+
+    async def ensure_async(self, policy: LocalProcessFilesystemPolicy) -> tuple[Path, ...]:
+        """Run :meth:`ensure` on a worker thread so large walks never block the event loop."""
+
+        return await run_blocking(self.ensure, policy)
 
     @classmethod
-    def audit(cls, policy: LocalProcessFilesystemPolicy) -> None:
+    def audit(cls, policy: LocalProcessFilesystemPolicy) -> tuple[Path, ...]:
         """Run an uncached audit, primarily for direct infrastructure tests.
 
         运行一次不缓存的审计,主要供基础设施直接测试使用.
         """
 
-        cls().ensure(policy)
+        return cls().ensure(policy)
 
     @classmethod
     def _normalize_roots(
@@ -103,7 +114,7 @@ class PosixWorkspaceInodeAudit:
                 raise SandboxError(
                     f"cannot resolve authorized workspace root {root.path}: {error}"
                 ) from error
-            if path == Path("/"):
+            if path == path.parent:
                 raise SandboxError("authorized workspace root must not be the filesystem root")
             try:
                 is_directory = path.is_dir()
@@ -138,7 +149,7 @@ class PosixWorkspaceInodeAudit:
         return tuple(deduplicated)
 
     @classmethod
-    def _audit_roots(cls, roots: tuple[_NormalizedRoot, ...]) -> None:
+    def _audit_roots(cls, roots: tuple[_NormalizedRoot, ...]) -> tuple[Path, ...]:
         observations: dict[tuple[int, int], _InodeObservation] = {}
         pending = list(roots)
         scanned_entries = 0
@@ -157,7 +168,11 @@ class PosixWorkspaceInodeAudit:
                         if stat.S_ISLNK(mode):
                             continue
                         if stat.S_ISDIR(mode):
-                            pending.append(_NormalizedRoot(Path(entry.path), root.mode))
+                            entry_path = Path(entry.path)
+                            cache_root = root.package_cache_root
+                            if cache_root is None and entry.name in _PACKAGE_CACHE_DIR_NAMES:
+                                cache_root = entry_path
+                            pending.append(_NormalizedRoot(entry_path, root.mode, cache_root))
                             continue
                         if not stat.S_ISREG(mode):
                             continue
@@ -168,6 +183,7 @@ class PosixWorkspaceInodeAudit:
                                 link_count=metadata.st_nlink,
                                 authorized_entries=set(),
                                 modes=set(),
+                                package_cache_roots=set(),
                             )
                             observations[inode] = observation
                         elif observation.link_count != metadata.st_nlink:
@@ -177,6 +193,10 @@ class PosixWorkspaceInodeAudit:
                             )
                         observation.authorized_entries.add(Path(entry.path))
                         observation.modes.add(root.mode)
+                        if root.package_cache_root is not None:
+                            observation.package_cache_roots.add(root.package_cache_root)
+                        else:
+                            observation.outside_package_cache = True
         except SandboxError:
             raise
         except (OSError, RuntimeError) as error:
@@ -184,11 +204,16 @@ class PosixWorkspaceInodeAudit:
 
         mixed: list[str] = []
         external: list[str] = []
+        readonly_cache_overlays: set[Path] = set()
         for observation in observations.values():
             if len(observation.modes) > 1:
                 mixed.append(str(sorted(observation.authorized_entries)[0]))
             if observation.link_count > len(observation.authorized_entries):
-                external.append(str(sorted(observation.authorized_entries)[0]))
+                if not observation.outside_package_cache and observation.package_cache_roots:
+                    if LocalWorkspaceAccessMode.READ_WRITE in observation.modes:
+                        readonly_cache_overlays.update(observation.package_cache_roots)
+                else:
+                    external.append(str(sorted(observation.authorized_entries)[0]))
         if mixed:
             raise SandboxError(
                 "authorized workspace inode appears in both READ_ONLY and READ_WRITE roots: "
@@ -199,6 +224,7 @@ class PosixWorkspaceInodeAudit:
                 "authorized workspace file has a hardlink outside the authorized roots: "
                 f"{sorted(external)[0]}"
             )
+        return tuple(sorted(readonly_cache_overlays, key=str))
 
     @staticmethod
     def _paths_overlap(first: Path, second: Path) -> bool:

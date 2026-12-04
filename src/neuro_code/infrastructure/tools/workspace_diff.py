@@ -257,6 +257,7 @@ class WorkspaceMutationJournal:
             target_paths=target_paths,
         )
         with self._lock:
+            self._last_change_report = None
             if not snapshot.targeted and self._last_snapshot is not None:
                 self._mark_unattributed(self._last_snapshot, snapshot)
             self._pending_snapshot = snapshot

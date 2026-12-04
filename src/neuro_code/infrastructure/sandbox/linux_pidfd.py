@@ -115,7 +115,11 @@ class _LibcLinuxPidfdOps:
         else:
             assert self._syscall is not None
             assert self._syscall_numbers is not None
-            fd = self._syscall(self._syscall_numbers[0], pid, 0)
+            fd = self._syscall(
+                ctypes.c_long(self._syscall_numbers[0]),
+                ctypes.c_long(pid),
+                ctypes.c_long(0),
+            )
         if fd < 0:
             _raise_errno("pidfd_open")
         _make_close_on_exec(fd)
@@ -129,11 +133,11 @@ class _LibcLinuxPidfdOps:
             assert self._syscall is not None
             assert self._syscall_numbers is not None
             result = self._syscall(
-                self._syscall_numbers[1],
-                pidfd,
-                int(native_signal),
-                None,
-                0,
+                ctypes.c_long(self._syscall_numbers[1]),
+                ctypes.c_long(pidfd),
+                ctypes.c_long(int(native_signal)),
+                ctypes.c_void_p(0),
+                ctypes.c_long(0),
             )
         if result != 0:
             _raise_errno("pidfd_send_signal")

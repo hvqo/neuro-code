@@ -1013,7 +1013,7 @@ class CompositionBindingMixin(CompositionRootMixin):
                 execution_budget=selected_execution_budget,
                 reasoning_effort=effective_reasoning_effort,
                 active_project_memory=(
-                    project_memory_scope is not None and project_memory_scope.project_id is not None
+                    project_memory_scope is not None and project_memory_recall is not None
                 ),
                 provider_tool_names=selected_config.provider.builtin_tools,
                 permissions=permissions,
@@ -1160,11 +1160,15 @@ class CompositionBindingMixin(CompositionRootMixin):
             return binding
         except BaseException:
             self._lsp_services.discard(lsp_service)
-            if interactive_terminals is not None:
-                await asyncio.shield(interactive_terminals.shutdown())
-            await asyncio.shield(lsp_service.close())
-            if task_scope is not None:
-                await asyncio.shield(task_scope.shutdown())
+            try:
+                if interactive_terminals is not None:
+                    await asyncio.shield(interactive_terminals.shutdown())
+            finally:
+                try:
+                    await asyncio.shield(lsp_service.close())
+                finally:
+                    if task_scope is not None:
+                        await asyncio.shield(task_scope.shutdown())
             raise
 
     async def config_for_session_resume(

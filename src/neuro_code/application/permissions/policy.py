@@ -27,6 +27,7 @@ from neuro_code.application.ports.workspace import (
 from neuro_code.domain.permissions.bash_commands import (
     analyze_bash_command,
     classify_bash_command_family,
+    default_command_shell,
 )
 
 __all__ = [
@@ -147,6 +148,8 @@ class PermissionRule:
         return fnmatch.fnmatchcase(subject, self.pattern)
 
     def targets_bash(self) -> bool:
+        if self.path_pattern is not None or self.operation is not None:
+            return False
         if self.pattern.startswith("bash:"):
             return True
         if ":" in self.pattern:
@@ -542,11 +545,22 @@ class PermissionManager:
         rules = [rule for rule in self._rules if rule.targets_bash()]
         if not rules:
             return None
-        analysis = analyze_bash_command(command)
+        analysis = analyze_bash_command(command, shell=default_command_shell())
         restrictive = any(
             rule.effect in {PermissionEffect.DENY, PermissionEffect.ASK} for rule in rules
         )
         if not analysis.complete:
+            if any(
+                rule.effect is PermissionEffect.DENY
+                and any(rule.matches_subject(f"bash:{form}") for form in segment.forms)
+                for segment in analysis.segments
+                for rule in rules
+            ):
+                return PermissionDecision(
+                    PermissionEffect.DENY,
+                    "matched explicit deny rule in bash command sequence",
+                    PermissionDecisionSource.EXPLICIT_RULE,
+                )
             if restrictive:
                 if self._interactive:
                     return PermissionDecision(
@@ -563,13 +577,22 @@ class PermissionManager:
 
         matches_by_segment: list[list[PermissionRule]] = []
         for segment in analysis.segments:
-            matches_by_segment.append(
-                [
-                    rule
-                    for rule in rules
-                    if any(rule.matches_subject(f"bash:{form}") for form in segment.forms)
-                ]
-            )
+            controlled_form = segment.raw_form or (segment.forms[0] if segment.forms else "")
+            segment_matches: list[PermissionRule] = []
+            for rule in rules:
+                if rule.effect is PermissionEffect.ALLOW:
+                    # ALLOW rules must match only the full controlled raw form so
+                    # wrappers (env/timeout/sudo) and inline env assignments cannot
+                    # bypass a narrower allowlist rule.
+                    if (
+                        not segment.contains_assignment
+                        and len(segment.forms) == 1
+                        and rule.matches_subject(f"bash:{controlled_form}")
+                    ):
+                        segment_matches.append(rule)
+                elif any(rule.matches_subject(f"bash:{form}") for form in segment.forms):
+                    segment_matches.append(rule)
+            matches_by_segment.append(segment_matches)
 
         all_matches = [rule for matches in matches_by_segment for rule in matches]
         if any(rule.effect is PermissionEffect.DENY for rule in all_matches):

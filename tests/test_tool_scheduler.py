@@ -92,6 +92,45 @@ class ToolSchedulerTests(unittest.IsolatedAsyncioTestCase):
         error = raised.exception
         self.assertEqual(error.index, 1)
         self.assertEqual(tuple(call.name for call in error.not_started), ("later-a", "later-b"))
+        self.assertEqual(error.completed, ("call-ok",))
+        self.assertEqual(tuple(call.name for call in error.failed_calls), ("bad",))
+
+    async def test_parallel_outer_cancellation_waits_for_children_and_reports_state(self) -> None:
+        tools = _Tools(
+            *(
+                _Tool(name, side_effecting=False, mode=ToolExecutionMode.PARALLEL)
+                for name in ("fast", "slow", "later")
+            )
+        )
+        scheduler = ToolScheduler(tools, max_parallel=2)
+        started_slow = asyncio.Event()
+        slow_cleaned_up = False
+
+        async def runner(call: ToolCall, isolated: bool) -> str:
+            nonlocal slow_cleaned_up
+            del isolated
+            if call.name == "fast":
+                return call.id
+            if call.name == "slow":
+                started_slow.set()
+                try:
+                    await asyncio.sleep(10)
+                finally:
+                    slow_cleaned_up = True
+            return call.id
+
+        calls = tuple(_call(name) for name in ("fast", "slow", "later"))
+        task = asyncio.create_task(scheduler.run(calls, runner))
+        await started_slow.wait()
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with self.assertRaises(ToolBatchExecutionError) as raised:
+            await task
+        self.assertTrue(slow_cleaned_up)
+        self.assertIsInstance(raised.exception.cause, asyncio.CancelledError)
+        self.assertEqual(raised.exception.completed, ("call-fast",))
+        self.assertEqual(tuple(call.name for call in raised.exception.failed_calls), ("slow",))
+        self.assertEqual(tuple(call.name for call in raised.exception.not_started), ("later",))
 
 
 if __name__ == "__main__":

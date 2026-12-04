@@ -22,6 +22,7 @@ from neuro_code.application.ports.workspace_changes import (
     WorkspaceChangeStatus,
     WorkspaceFileChange,
 )
+from neuro_code.infrastructure.workspace.paths import _is_link_like
 from neuro_code.shared.redaction import redact_sensitive_text
 
 _MAX_FILES = 4_000
@@ -132,7 +133,7 @@ def capture_workspace_snapshot(root: Path) -> WorkspaceSnapshot:
         directory_names[:] = sorted(
             name
             for name in directory_names
-            if name not in _IGNORED_DIRECTORIES and not (Path(directory) / name).is_symlink()
+            if name not in _IGNORED_DIRECTORIES and not _is_link_like(Path(directory) / name)
         )
         for file_name in sorted(file_names):
             if len(files) >= _MAX_FILES:
@@ -140,7 +141,7 @@ def capture_workspace_snapshot(root: Path) -> WorkspaceSnapshot:
                 return WorkspaceSnapshot(files, scan_limited=True)
             path = Path(directory) / file_name
             try:
-                if path.is_symlink() or not path.is_file():
+                if _is_link_like(path) or not path.is_file():
                     continue
                 stat = path.stat()
                 relative = path.relative_to(resolved_root)
@@ -222,7 +223,7 @@ def capture_workspace_paths(root: Path, paths: Sequence[str | Path]) -> Workspac
             # an in-workspace symlink into an ordinary target path and could
             # accidentally make a link look like a safe structured-edit
             # target.
-            if candidate.is_symlink():
+            if _is_link_like(candidate):
                 continue
             resolved = candidate.resolve(strict=False)
             relative = resolved.relative_to(resolved_root)
@@ -231,9 +232,9 @@ def capture_workspace_paths(root: Path, paths: Sequence[str | Path]) -> Workspac
             current = resolved_root
             for part in relative.parts[:-1]:
                 current /= part
-                if current.is_symlink():
-                    raise OSError("workspace path traverses a symlink")
-            if resolved.is_symlink():
+                if _is_link_like(current):
+                    raise OSError("workspace path traverses a symlink or junction")
+            if _is_link_like(resolved):
                 continue
             if not resolved.is_file():
                 continue

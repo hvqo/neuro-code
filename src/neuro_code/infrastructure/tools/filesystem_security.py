@@ -213,21 +213,46 @@ def _ensure_no_link_components(
     # ``/private/var``).  The workspace root itself is an accepted boundary;
     # only components below an explicitly allowed root are unsafe.
     roots = (context.cwd, *context.additional_workspace_roots)
+    candidate_abs = Path(os.path.abspath(os.fspath(candidate)))
+    matched_root: Path | None = None
+    relative: Path | None = None
     for root in roots:
         root_path = root.expanduser()
-        try:
-            relative = candidate.relative_to(root_path)
-        except ValueError:
-            continue
-        current = root_path
-        relative_parts = relative.parts
-        for part in relative_parts[:-1]:
-            current /= part
-            if _is_link_like(current):
-                raise ToolError(traversal_error_message)
-        if _is_link_like(candidate):
-            raise ToolError(target_error_message)
-        return
+        for base in (Path(os.path.abspath(os.fspath(root_path))), root_path.resolve(strict=False)):
+            try:
+                relative = candidate_abs.relative_to(base)
+                matched_root = base
+                break
+            except ValueError:
+                continue
+        if matched_root is not None:
+            break
+    if matched_root is None:
+        resolved_roots = {
+            os.path.normcase(os.fspath(root.expanduser().resolve(strict=False))) for root in roots
+        }
+        for ancestor in (candidate_abs, *candidate_abs.parents):
+            try:
+                ancestor_norm = os.path.normcase(os.fspath(ancestor.resolve(strict=False)))
+            except (OSError, RuntimeError):
+                continue
+            if ancestor_norm in resolved_roots:
+                try:
+                    relative = candidate_abs.relative_to(ancestor)
+                    matched_root = ancestor
+                    break
+                except ValueError:
+                    continue
+    if matched_root is None or relative is None:
+        raise ToolError(f"path {requested!r} escapes the workspace")
+    current = matched_root
+    relative_parts = relative.parts
+    for part in relative_parts[:-1]:
+        current /= part
+        if _is_link_like(current):
+            raise ToolError(traversal_error_message)
+    if _is_link_like(candidate_abs):
+        raise ToolError(target_error_message)
 
 
 __all__: list[str] = []

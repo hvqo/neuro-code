@@ -11,8 +11,6 @@ import asyncio
 import contextlib
 import json
 import os
-import re
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -22,16 +20,13 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from neuro_code.application.ports.sandbox import (
     LocalProcessEnvironmentPolicy,
-    LocalProcessFilesystemPolicy,
     LocalProcessLifecycleCapability,
     LocalProcessNetworkPolicy,
     LocalProcessOutput,
     LocalProcessPurpose,
     LocalProcessSandbox,
     LocalProcessSecurityCapabilities,
-    LocalProcessSecurityStrength,
     LocalProcessStdioMode,
-    LocalWorkspaceAccessMode,
     OwnedLocalProcess,
     SandboxedProcessRequest,
     lifecycle_capability_satisfies,
@@ -51,11 +46,23 @@ from neuro_code.infrastructure.sandbox.windows_native_runner import (
     WindowsNamedPipeServer,
     WindowsNamedPipeWriter,
     _WindowsNamedPipeDirection,
-    _WindowsNativeDesktopMode,
     close_runner_process,
     current_user_sid,
     launch_runner,
     observe_process_id,
+)
+from neuro_code.infrastructure.sandbox.windows_native_runtime_logic import (
+    WindowsRuntimeIdentity,
+    WindowsTrustedRunnerProvenance,
+    _bounded_lifecycle_diagnostic,
+    _default_setup_request,
+    _is_within,
+    _required_capabilities,
+    _validated_child_token_attestation,
+    _WindowsNativeDesktopMode,
+    build_windows_child_environment,
+    build_windows_runner_environment,
+    validate_windows_setup_scope,
 )
 from neuro_code.infrastructure.sandbox.windows_native_runtime_protocol import (
     PROTOCOL_VERSION,
@@ -68,10 +75,8 @@ from neuro_code.infrastructure.sandbox.windows_native_runtime_protocol import (
     encode_json,
     validate_channel_frame,
 )
-from neuro_code.infrastructure.sandbox.windows_sandbox_accounts import WindowsAccountSid
 from neuro_code.infrastructure.sandbox.windows_sandbox_identity import (
     WINDOWS_NATIVE_SANDBOX_W3_CAPABILITIES,
-    SyntheticWindowsSid,
 )
 from neuro_code.infrastructure.sandbox.windows_sandbox_persistence import (
     WindowsDpapiCredentialStore,
@@ -107,121 +112,13 @@ _SUPPORTED_STDIO = frozenset(
         LocalProcessStdioMode.PROTOCOL,
     }
 )
-_RUNNER_ENVIRONMENT = frozenset({"SystemRoot", "SystemDrive", "PATH", "PATHEXT"})
-
-# Keep the final child environment explicit, but retain the documented Windows
-# startup variables that developer runtimes use to locate the system, shell,
-# program files, and per-user application data.  Values that identify the
-# sandbox user or its profile are replaced by the trusted runner after it has
-# derived the private HOME/TMP paths; controller identity paths never pass
-# through this allowlist unchanged.
-_WINDOWS_CHILD_CORE_ENVIRONMENT = frozenset(
-    {
-        "COMSPEC",
-        "WINDIR",
-        "USERNAME",
-        "USERDOMAIN",
-        "HOMEDRIVE",
-        "HOMEPATH",
-        "PROGRAMFILES",
-        "PROGRAMFILES(X86)",
-        "PROGRAMW6432",
-        "COMMONPROGRAMFILES",
-        "COMMONPROGRAMFILES(X86)",
-        "COMMONPROGRAMW6432",
-        "PROGRAMDATA",
-        "ALLUSERSPROFILE",
-        "PUBLIC",
-        "OS",
-        "PSMODULEPATH",
-        "PSHOME",
-        "LOCALAPPDATA",
-        "APPDATA",
-        "POWERSHELL",
-        "PWSH",
-    }
-)
-_WINDOWS_SID_TEXT = re.compile(r"^S-1-(?:\d+)(?:-\d+)+$")
-_WINDOWS_LOGON_SID_TEXT = re.compile(r"^S-1-5-5-\d+-\d+$")
-_WORLD_SID = "S-1-1-0"
 
 
 def _runtime_is_windows() -> bool:
     return os.name == "nt"
 
 
-def _validated_child_token_attestation(
-    value: object,
-    *,
-    expected_write_sid: SyntheticWindowsSid,
-    expected_user_sid: str | None = None,
-) -> dict[str, object]:
-    """Validate SpawnReady facts, including the complete restricting SID model."""
-
-    if not isinstance(value, dict):
-        raise SandboxError("Windows runner omitted final-child token attestation")
-    user_sid = value.get("user_sid")
-    restricted_sids = value.get("restricted_sids")
-    is_restricted = value.get("is_restricted")
-    change_notify = value.get("change_notify_privilege_enabled")
-    unexpected = value.get("unexpected_enabled_privilege_count")
-    if not isinstance(user_sid, str) or _WINDOWS_SID_TEXT.fullmatch(user_sid) is None:
-        raise SandboxError("Windows runner returned an invalid final-child TokenUser")
-    if expected_user_sid is not None and user_sid != expected_user_sid:
-        raise SandboxError("Windows runner returned an unexpected final-child TokenUser")
-    if (
-        not isinstance(restricted_sids, list)
-        or len(restricted_sids) > 64
-        or any(
-            not isinstance(sid, str) or _WINDOWS_SID_TEXT.fullmatch(sid) is None
-            for sid in restricted_sids
-        )
-    ):
-        raise SandboxError("Windows runner returned invalid final-child restricting SIDs")
-    restricting = tuple(restricted_sids)
-    if expected_user_sid is not None:
-        if (
-            len(restricting) != 4
-            or restricting[0] != expected_write_sid.value
-            or restricting[1] != expected_user_sid
-            or not _WINDOWS_LOGON_SID_TEXT.fullmatch(restricting[2])
-            or restricting[3] != _WORLD_SID
-        ):
-            raise SandboxError("Windows runner returned an unexpected restricting SID set")
-    elif restricting != (expected_write_sid.value,):
-        raise SandboxError("Windows runner returned an unexpected restricting SID set")
-    if type(is_restricted) is not bool or type(change_notify) is not bool:
-        raise SandboxError("Windows runner returned invalid final-child token flags")
-    if type(unexpected) is not int or unexpected < 0 or unexpected > 64:
-        raise SandboxError("Windows runner returned invalid final-child privilege facts")
-    return {
-        "user_sid": user_sid,
-        "is_restricted": is_restricted,
-        "restricted_sids": restricting,
-        "change_notify_privilege_enabled": change_notify,
-        "unexpected_enabled_privilege_count": unexpected,
-    }
-
-
-def _bounded_lifecycle_diagnostic(value: object) -> dict[str, object] | None:
-    """Project runner lifecycle facts without exposing native handles."""
-
-    if not isinstance(value, dict):
-        return None
-    result: dict[str, object] = {}
-    for key, item in value.items():
-        if (
-            key.startswith(("job_active_processes_", "relay_threads_"))
-            and isinstance(item, int)
-            and 0 <= item <= 1_000_000
-        ) or (
-            key == "job_active_processes_query_error" and isinstance(item, str) and len(item) <= 64
-        ):
-            result[key] = item
-    return result or None
-
-
-def _native_acceptance_stage(label: str) -> None:
+def _native_acceptance_stage(label: str) -> None:  # pragma: no cover - Windows acceptance tracing
     """Emit bounded setup/transport stages only in the focused native gate."""
 
     if (
@@ -229,86 +126,6 @@ def _native_acceptance_stage(label: str) -> None:
         and os.environ.get("NEURO_CODE_RUN_NATIVE_WINDOWS_SANDBOX_ACCEPTANCE") == "1"
     ):
         print(f"W3_STAGE={label}", flush=True)
-
-
-@dataclass(frozen=True, slots=True)
-class WindowsRuntimeIdentity:
-    """The minimum W2 facts needed to launch one child; password is transient."""
-
-    kind: WindowsSandboxIdentityKind
-    username: str
-    password: str
-    user_sid: WindowsAccountSid
-    write_sid: SyntheticWindowsSid
-
-
-@dataclass(frozen=True, slots=True)
-class WindowsTrustedRunnerProvenance:
-    """Resolved trusted runner code facts checked before child creation.
-
-    Python ``-I`` and the explicit runner environment remove import-path and
-    user-site injection, but they do not establish where the package code was
-    loaded from.  This contract keeps the interpreter, runner module, and
-    Neuro Code package/dependency root outside every model-writable authority.
-    """
-
-    interpreter: Path
-    package_root: Path
-    runner_module: Path
-    dependency_root: Path
-
-    @staticmethod
-    def _canonical(path: Path) -> Path:
-        if not isinstance(path, Path) or not path.is_absolute():
-            raise SandboxError("trusted runner provenance path is not absolute")
-        try:
-            resolved = path.expanduser().resolve(strict=False)
-        except (OSError, RuntimeError) as error:
-            raise SandboxError("trusted runner provenance path cannot be resolved") from error
-        # Windows path comparisons are case-insensitive.  Normalize before
-        # using Path.relative_to so C:\Repo and c:\repo cannot evade the
-        # component-aware containment check.
-        return Path(os.path.normcase(os.path.normpath(os.fspath(resolved))))
-
-    @classmethod
-    def resolve(cls) -> WindowsTrustedRunnerProvenance:
-        runner_module = cls._canonical(Path(__file__).with_name("windows_native_runner.py"))
-        package_root = cls._canonical(runner_module.parents[2])
-        interpreter = cls._canonical(Path(sys.executable))
-        dependency_root = package_root
-        candidates = (interpreter, package_root, runner_module, dependency_root)
-        if any(not candidate.exists() for candidate in candidates):
-            raise SandboxError("trusted runner provenance is unavailable")
-        if not runner_module.is_file() or not interpreter.is_file():
-            raise SandboxError("trusted runner provenance is not backed by files")
-        return cls(
-            interpreter=interpreter,
-            package_root=package_root,
-            runner_module=runner_module,
-            dependency_root=dependency_root,
-        )
-
-    @property
-    def trusted_paths(self) -> tuple[Path, ...]:
-        return (self.interpreter, self.package_root, self.runner_module, self.dependency_root)
-
-    def assert_disjoint(self, writable_roots: tuple[Path, ...]) -> None:
-        canonical_roots = tuple(self._canonical(root) for root in writable_roots)
-        for trusted in self.trusted_paths:
-            for writable in canonical_roots:
-                try:
-                    trusted.relative_to(writable)
-                    overlaps = True
-                except ValueError:
-                    try:
-                        writable.relative_to(trusted)
-                        overlaps = True
-                    except ValueError:
-                        overlaps = False
-                if overlaps:
-                    raise SandboxError(
-                        "trusted runner provenance overlaps model-writable authority"
-                    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,42 +174,6 @@ class DpapiWindowsRuntimeIdentityProvider:
             user_sid=identity.user_sid,
             write_sid=record.write_sid,
         )
-
-
-def _required_capabilities(profile: SandboxProfile) -> LocalProcessSecurityCapabilities:
-    if profile is SandboxProfile.WORKSPACE:
-        return LocalProcessSecurityCapabilities(
-            read_isolation=LocalProcessSecurityStrength.LIMITED,
-            write_isolation=LocalProcessSecurityStrength.STRONG,
-        )
-    if profile is SandboxProfile.READ_ONLY:
-        return LocalProcessSecurityCapabilities(
-            read_isolation=LocalProcessSecurityStrength.LIMITED,
-            write_isolation=LocalProcessSecurityStrength.STRONG,
-            network_isolation=LocalProcessSecurityStrength.STRONG,
-        )
-    if profile is SandboxProfile.STRICT:
-        return LocalProcessSecurityCapabilities(
-            read_isolation=LocalProcessSecurityStrength.STRONG,
-            write_isolation=LocalProcessSecurityStrength.STRONG,
-            network_isolation=LocalProcessSecurityStrength.STRONG,
-        )
-    return LocalProcessSecurityCapabilities()
-
-
-def _default_setup_request(
-    *, state_dir: Path, filesystem_policy: LocalProcessFilesystemPolicy
-) -> WindowsSandboxSetupRequest:
-    roots = tuple(root.path for root in filesystem_policy.workspace_roots)
-    writable = tuple(
-        root.path for root in filesystem_policy.workspace_roots if root.mode.value == "read-write"
-    )
-    return WindowsSandboxSetupRequest(
-        installation_root=(state_dir / "windows-sandbox").resolve(strict=False),
-        read_roots=roots,
-        writable_roots=writable,
-        sensitive_read_paths=(),
-    )
 
 
 class WindowsNativeLocalProcessSandbox(LocalProcessSandbox):
@@ -465,7 +246,7 @@ class WindowsNativeLocalProcessSandbox(LocalProcessSandbox):
 
     @staticmethod
     def _is_within(path: Path, roots: tuple[Path, ...]) -> bool:
-        return any(path == root or path.is_relative_to(root) for root in roots)
+        return _is_within(path, roots)
 
     @classmethod
     def _validate_setup_scope(
@@ -473,31 +254,7 @@ class WindowsNativeLocalProcessSandbox(LocalProcessSandbox):
         request: SandboxedProcessRequest,
         setup_request: WindowsSandboxSetupRequest,
     ) -> None:
-        """Ensure runtime roots are covered by the prepared W2 authority.
-
-        A caller-supplied setup factory is useful for installation selection,
-        but it must not let a runtime request silently widen the ACL scope
-        beyond the roots that W2 inspected.  Requested roots may be nested
-        inside an authorized root (inheritance is the intended model); an
-        authorized root may not merely be nested inside a broader request.
-        """
-
-        if not isinstance(setup_request, WindowsSandboxSetupRequest):
-            raise SandboxError("Windows sandbox setup request is not canonical")
-        requested_roots = tuple(root.path for root in request.filesystem_policy.workspace_roots)
-        if not all(cls._is_within(root, setup_request.read_roots) for root in requested_roots):
-            raise SandboxError("Windows runtime root is outside the prepared read authority")
-        writable_roots = tuple(
-            root.path
-            for root in request.filesystem_policy.workspace_roots
-            if root.mode is LocalWorkspaceAccessMode.READ_WRITE
-        )
-        if not all(cls._is_within(root, setup_request.writable_roots) for root in writable_roots):
-            raise SandboxError(
-                "Windows runtime writable root is outside the prepared write authority"
-            )
-        if not cls._is_within(request.cwd, setup_request.read_roots):
-            raise SandboxError("Windows runtime cwd is outside the prepared read authority")
+        validate_windows_setup_scope(request, setup_request)
 
     def _validate(self, request: SandboxedProcessRequest) -> WindowsSandboxSetupRequest:
         if not _runtime_is_windows():
@@ -552,85 +309,13 @@ class WindowsNativeLocalProcessSandbox(LocalProcessSandbox):
 
     @staticmethod
     def _runner_environment() -> dict[str, str]:
-        values: dict[str, str] = {}
-        for canonical in _RUNNER_ENVIRONMENT:
-            for name, value in os.environ.items():
-                if name.casefold() == canonical.casefold():
-                    values[canonical] = value
-                    break
-        if "SystemRoot" not in values:
-            raise SandboxError("trusted Windows runner requires SystemRoot")
-        values["PYTHONNOUSERSITE"] = "1"
-        values["PYTHONUTF8"] = "1"
-        values.pop("PYTHONPATH", None)
-        return values
+        return build_windows_runner_environment()
 
     @staticmethod
     def _child_environment(policy: LocalProcessEnvironmentPolicy) -> dict[str, str]:
         """Build the explicit final-child environment allowlist."""
 
-        values = dict(policy.variables)
-        forbidden = {"pythonpath", "pythonhome", "pythonuserbase"}
-        values = {name: value for name, value in values.items() if name.casefold() not in forbidden}
-        for canonical in (
-            "SystemRoot",
-            "SystemDrive",
-            "PATH",
-            "PATHEXT",
-            *_WINDOWS_CHILD_CORE_ENVIRONMENT,
-        ):
-            matching = next(
-                (
-                    (name, value)
-                    for name, value in values.items()
-                    if name.casefold() == canonical.casefold()
-                ),
-                None,
-            )
-            if matching is not None:
-                if matching[0] != canonical:
-                    values.pop(matching[0])
-                values[canonical] = matching[1]
-                continue
-            for name, value in os.environ.items():
-                if name.casefold() == canonical.casefold():
-                    values[canonical] = value
-                    break
-        if "SystemRoot" not in values:
-            raise SandboxError("Windows native child requires SystemRoot")
-        # These two values are stable derivations when a minimal caller policy
-        # omits them.  Do not inherit a controller-specific shell path or
-        # profile location when Windows itself can provide the canonical one.
-        values.setdefault("WINDIR", values["SystemRoot"])
-        system_drive = values.get("SystemDrive")
-        if system_drive:
-            values.setdefault("COMSPEC", str(Path(values["SystemRoot"]) / "System32" / "cmd.exe"))
-            values.setdefault("PROGRAMFILES", f"{system_drive}\\Program Files")
-            values.setdefault("PROGRAMW6432", values["PROGRAMFILES"])
-            values.setdefault("PROGRAMFILES(X86)", f"{system_drive}\\Program Files (x86)")
-            values.setdefault("COMMONPROGRAMFILES", f"{values['PROGRAMFILES']}\\Common Files")
-            values.setdefault("COMMONPROGRAMW6432", values["COMMONPROGRAMFILES"])
-            values.setdefault(
-                "COMMONPROGRAMFILES(X86)",
-                f"{values['PROGRAMFILES(X86)']}\\Common Files",
-            )
-            values.setdefault("PROGRAMDATA", f"{system_drive}\\ProgramData")
-            values.setdefault("ALLUSERSPROFILE", values["PROGRAMDATA"])
-            values.setdefault("PUBLIC", f"{system_drive}\\Users\\Public")
-            values.setdefault("OS", "Windows_NT")
-            windir = values["WINDIR"].rstrip("\\/")
-            values.setdefault(
-                "PSMODULEPATH",
-                ";".join(
-                    (
-                        f"{values['PROGRAMFILES']}\\WindowsPowerShell\\Modules",
-                        f"{windir}\\System32\\WindowsPowerShell\\v1.0\\Modules",
-                    )
-                ),
-            )
-            values.setdefault("PSHOME", f"{windir}\\System32\\WindowsPowerShell\\v1.0")
-        values["PYTHONNOUSERSITE"] = "1"
-        return values
+        return build_windows_child_environment(policy)
 
     def _start_runner(
         self,
@@ -779,27 +464,32 @@ class WindowsNativeLocalProcessSandbox(LocalProcessSandbox):
         control_server: WindowsNamedPipeServer,
         event_server: WindowsNamedPipeServer,
         runner_handle: int,
+        *,
+        timeout_seconds: float = 35.0,
     ) -> tuple[
         WindowsNamedPipeReader | WindowsNamedPipeWriter,
         WindowsNamedPipeReader | WindowsNamedPipeWriter,
     ]:
-        """Accept both synchronous pipe clients without handshake ordering."""
+        """Accept both synchronous pipe clients without handshake ordering or busy-spin."""
 
+        condition = threading.Condition()
         results: dict[str, WindowsNamedPipeReader | WindowsNamedPipeWriter] = {}
         failures: list[BaseException] = []
-        completed = threading.Event()
 
         def accept(label: str, server: WindowsNamedPipeServer) -> None:
             try:
-                results[label] = server.accept_for_runner(runner_handle)
+                endpoint = server.accept_for_runner(runner_handle)
                 _native_acceptance_stage(f"{label}_accept_returned")
+                with condition:
+                    results[label] = endpoint
+                    condition.notify_all()
             except BaseException as error:
                 _native_acceptance_stage(
                     f"{label}_accept_error:{type(error).__name__}:{str(error)[:160]}"
                 )
-                failures.append(error)
-            finally:
-                completed.set()
+                with condition:
+                    failures.append(error)
+                    condition.notify_all()
 
         threads = [
             threading.Thread(
@@ -817,19 +507,26 @@ class WindowsNativeLocalProcessSandbox(LocalProcessSandbox):
         ]
         for thread in threads:
             thread.start()
-        deadline = time.monotonic() + 35.0
-        while len(results) < 2 and not failures:
-            if time.monotonic() >= deadline:
-                control_server.close()
-                event_server.close()
-                raise SandboxError("trusted Windows runner did not connect to both named pipes")
-            completed.wait(0.05)
-        if failures:
+        deadline = time.monotonic() + timeout_seconds
+        timed_out = False
+        with condition:
+            while len(results) < 2 and not failures:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    break
+                condition.wait(timeout=min(0.05, remaining))
+            first_failure = failures[0] if failures else None
+            control_endpoint = results.get("control")
+            event_endpoint = results.get("event")
+        if timed_out:
             control_server.close()
             event_server.close()
-            raise failures[0]
-        control_endpoint = results.get("control")
-        event_endpoint = results.get("event")
+            raise SandboxError("trusted Windows runner did not connect to both named pipes")
+        if first_failure is not None:
+            control_server.close()
+            event_server.close()
+            raise first_failure
         if control_endpoint is None or event_endpoint is None:
             raise SandboxError("trusted Windows named-pipe accept returned incomplete endpoints")
         return control_endpoint, event_endpoint
@@ -1025,6 +722,8 @@ class _WindowsNativePtySession:
         self._control = transport.control
         self._events = transport.events
         self._runner = runner
+        self._runner_handle: int | None = runner.process_handle
+        self._runner_lock = threading.RLock()
         self._pid = pid
         self._size = size
         self._on_output = on_output
@@ -1086,32 +785,20 @@ class _WindowsNativePtySession:
                 with contextlib.suppress(BaseException):
                     self._on_error(error)
         finally:
-            self._closed = True
-            self._control.close()
+            with self._write_lock:
+                self._closed = True
+                self._control.close()
             wait_runner = getattr(self._events, "wait_process", None)
             runner_result: dict[str, object] = {"state": "NOT_OBSERVED"}
             runner_wait_error: str | None = None
             runner_forced_termination = False
-            if callable(wait_runner) and os.name == "nt":
-                try:
-                    result = wait_runner(
-                        self._runner.process_handle,
-                        timeout_seconds=2.0,
-                        active_state="RUNNER_STILL_ACTIVE",
-                        exited_state="RUNNER_EXITED",
-                    )
-                    if isinstance(result, dict):
-                        runner_result = {
-                            key: value
-                            for key, value in result.items()
-                            if key in {"state", "exit_code", "wait_error"}
-                        }
-                    if result.get("state") == "RUNNER_STILL_ACTIVE":
-                        runner_forced_termination = True
-                        _terminate_runner_process(self._runner.process_handle)
+            with self._runner_lock:
+                runner_handle = self._runner_handle
+                if runner_handle is not None and callable(wait_runner) and os.name == "nt":
+                    try:
                         result = wait_runner(
-                            self._runner.process_handle,
-                            timeout_seconds=1.0,
+                            runner_handle,
+                            timeout_seconds=2.0,
                             active_state="RUNNER_STILL_ACTIVE",
                             exited_state="RUNNER_EXITED",
                         )
@@ -1121,9 +808,31 @@ class _WindowsNativePtySession:
                                 for key, value in result.items()
                                 if key in {"state", "exit_code", "wait_error"}
                             }
-                except BaseException as error:
-                    runner_wait_error = type(error).__name__
-                    runner_result = {"state": "WAIT_FAILED"}
+                        if (
+                            isinstance(result, dict)
+                            and result.get("state") == "RUNNER_STILL_ACTIVE"
+                        ):
+                            runner_forced_termination = True
+                            _terminate_runner_process(runner_handle)
+                            result = wait_runner(
+                                runner_handle,
+                                timeout_seconds=1.0,
+                                active_state="RUNNER_STILL_ACTIVE",
+                                exited_state="RUNNER_EXITED",
+                            )
+                            if isinstance(result, dict):
+                                runner_result = {
+                                    key: value
+                                    for key, value in result.items()
+                                    if key in {"state", "exit_code", "wait_error"}
+                                }
+                    except BaseException as error:
+                        runner_wait_error = type(error).__name__
+                        runner_result = {"state": "WAIT_FAILED"}
+                self._runner_handle = None
+                if runner_handle is not None:
+                    with contextlib.suppress(BaseException):
+                        close_runner_process(runner_handle)
             self._diagnostic = {
                 "runner": runner_result,
                 "runner_state": runner_result.get("state"),
@@ -1137,8 +846,6 @@ class _WindowsNativePtySession:
                 "security_attestation": dict(self._security_attestation),
             }
             self._events.close()
-            with contextlib.suppress(BaseException):
-                close_runner_process(self._runner.process_handle)
             self._done.set()
 
     def diagnostic_snapshot(self) -> dict[str, object]:
@@ -1251,8 +958,12 @@ class _WindowsNativePtySession:
                 self.send_signal(TerminalSignal.TERMINATE)
             if not self._done.wait(5.0):
                 self._controller_forced_runner_termination = True
-                _terminate_runner_process(self._runner.process_handle)
-                self._control.close()
+                with self._runner_lock:
+                    if self._runner_handle is not None:
+                        _terminate_runner_process(self._runner_handle)
+                with self._write_lock:
+                    self._closed = True
+                    self._control.close()
                 self._events.close()
                 self._done.wait(2.0)
         else:
@@ -1278,6 +989,8 @@ class _WindowsNativeOwnedLocalProcess(OwnedLocalProcess):
         self._control = transport.control
         self._events = transport.events
         self._runner = runner
+        self._runner_handle: int | None = runner.process_handle
+        self._runner_lock = threading.RLock()
         self._request = request
         self._loop = asyncio.get_running_loop()
         self._stdout = asyncio.StreamReader()
@@ -1362,24 +1075,33 @@ class _WindowsNativeOwnedLocalProcess(OwnedLocalProcess):
             # only after its bounded final wait do we close the event reader.
             self._control.close()
             runner_final: dict[str, object] | None = None
-            if os.name == "nt":
-                wait_runner = getattr(self._events, "wait_process", None)
-                if callable(wait_runner):
-                    with contextlib.suppress(BaseException):
-                        runner_final = wait_runner(
-                            self._runner.process_handle,
-                            timeout_seconds=2.0,
-                            active_state="RUNNER_STILL_ACTIVE",
-                            exited_state="RUNNER_EXITED",
-                        )
-                        if runner_final.get("state") == "RUNNER_STILL_ACTIVE":
-                            _terminate_runner_process(self._runner.process_handle)
+            with self._runner_lock:
+                runner_handle = self._runner_handle
+                if runner_handle is not None and os.name == "nt":
+                    wait_runner = getattr(self._events, "wait_process", None)
+                    if callable(wait_runner):
+                        with contextlib.suppress(BaseException):
                             runner_final = wait_runner(
-                                self._runner.process_handle,
-                                timeout_seconds=1.0,
+                                runner_handle,
+                                timeout_seconds=2.0,
                                 active_state="RUNNER_STILL_ACTIVE",
                                 exited_state="RUNNER_EXITED",
                             )
+                            if (
+                                isinstance(runner_final, dict)
+                                and runner_final.get("state") == "RUNNER_STILL_ACTIVE"
+                            ):
+                                _terminate_runner_process(runner_handle)
+                                runner_final = wait_runner(
+                                    runner_handle,
+                                    timeout_seconds=1.0,
+                                    active_state="RUNNER_STILL_ACTIVE",
+                                    exited_state="RUNNER_EXITED",
+                                )
+                self._runner_handle = None
+                if runner_handle is not None:
+                    with contextlib.suppress(BaseException):
+                        close_runner_process(runner_handle)
             if runner_final is not None:
                 diagnostic = dict(self._diagnostic or {})
                 diagnostic["runner"] = runner_final
@@ -1387,19 +1109,24 @@ class _WindowsNativeOwnedLocalProcess(OwnedLocalProcess):
                 diagnostic["event_pipe"] = "CLOSED_AFTER_RUNNER_EXIT"
                 self._diagnostic = diagnostic
             self._events.close()
-            with contextlib.suppress(BaseException):
-                close_runner_process(self._runner.process_handle)
             self._call(self._done.set)
+
+    def _observe_runner_locked(self) -> dict[str, object]:
+        with self._runner_lock:
+            runner_handle = self._runner_handle
+            if runner_handle is None:
+                return {"state": "WAIT_FAILED", "wait_error": "HANDLE_CLOSED"}
+            return self._events.observe_process(
+                runner_handle,
+                active_state="RUNNER_STILL_ACTIVE",
+                exited_state="RUNNER_EXITED",
+            )
 
     def _pipe_eof_diagnostic(self) -> dict[str, object]:
         return {
             "pipe": "EVENT_PIPE_BROKEN",
             "pipe_error": self._events.last_read_error,
-            "runner": self._events.observe_process(
-                self._runner.process_handle,
-                active_state="RUNNER_STILL_ACTIVE",
-                exited_state="RUNNER_EXITED",
-            ),
+            "runner": self._observe_runner_locked(),
             "child": observe_process_id(self._process_id),
             "security_attestation": dict(self._security_attestation),
         }
@@ -1411,11 +1138,7 @@ class _WindowsNativeOwnedLocalProcess(OwnedLocalProcess):
             return dict(self._diagnostic)
         runner: dict[str, object] | None = None
         with contextlib.suppress(BaseException):
-            runner = self._events.observe_process(
-                self._runner.process_handle,
-                active_state="RUNNER_STILL_ACTIVE",
-                exited_state="RUNNER_EXITED",
-            )
+            runner = self._observe_runner_locked()
         if runner is None:
             runner = {"state": "WAIT_FAILED", "wait_error": "HANDLE_CLOSED"}
         return {
@@ -1533,7 +1256,9 @@ class _WindowsNativeOwnedLocalProcess(OwnedLocalProcess):
             )
         except (TimeoutError, SandboxError):
             self._diagnostic = self.diagnostic_snapshot()
-            _terminate_runner_process(self._runner.process_handle)
+            with self._runner_lock:
+                if self._runner_handle is not None:
+                    _terminate_runner_process(self._runner_handle)
             self._events.close()
             self._control.close()
             try:
@@ -1571,7 +1296,7 @@ class _WindowsNativeOwnedLocalProcess(OwnedLocalProcess):
         self._call(self._done.set)
 
 
-def _terminate_runner_process(handle: int) -> None:
+def _terminate_runner_process(handle: int) -> None:  # pragma: no cover - Windows native FFI
     if os.name != "nt":
         return
     loader = getattr(__import__("ctypes"), "WinDLL", None)

@@ -160,10 +160,9 @@ class _NativeWindowsDpapiApi:  # pragma: no cover - exercised by Windows native 
         _ = input_buffer  # Keep the backing buffer alive through the call.
         output_blob = _DataBlob()
         if operation == "CryptUnprotectData":
-            description = ctypes.c_wchar_p()
             succeeded = function(
                 ctypes.byref(input_blob),
-                ctypes.byref(description),
+                None,
                 None,
                 None,
                 None,

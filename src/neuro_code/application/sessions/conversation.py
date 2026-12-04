@@ -606,6 +606,7 @@ class AgentConversation:
             await self._reload_plan_state()
             await self._reload_provider_origin()
             await self._reload_execution_record()
+            self._schedule_project_memory_extraction(result, turn_source=handoff.input.source)
             return result
 
     async def trigger_context_compaction(
@@ -863,6 +864,7 @@ class AgentConversation:
             await self._reload_plan_state()
             await self._reload_provider_origin()
             await self._reload_execution_record()
+            self._schedule_project_memory_extraction(result, turn_source=TurnSource.USER)
             return result
 
     async def run_session_task(

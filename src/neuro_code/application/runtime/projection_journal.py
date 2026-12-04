@@ -116,6 +116,14 @@ class ProviderProjectionJournal:
                 result.append(canonical_items[boundary])
         return tuple(result)
 
+    def clone(self) -> ProviderProjectionJournal:
+        copied = ProviderProjectionJournal()
+        copied._entries = list(self._entries)
+        copied._keys = set(self._keys)
+        copied._latest_by_reason = dict(self._latest_by_reason)
+        copied._bytes = self._bytes
+        return copied
+
     def reset(self) -> None:
         self._entries.clear()
         self._keys.clear()

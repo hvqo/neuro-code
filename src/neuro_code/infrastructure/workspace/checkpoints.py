@@ -74,7 +74,7 @@ def _link_like(path: Path) -> bool:
 
 
 def _assert_root(root: Path) -> None:
-    if root.is_symlink() or not root.is_dir():
+    if _link_like(root) or not root.is_dir():
         raise WorkspaceCheckpointError(
             "managed worktree root is unavailable or unsafe",
             kind=CheckpointFailureKind.IDENTITY_MISMATCH,
