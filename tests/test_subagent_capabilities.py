@@ -6,18 +6,11 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from neuro_code.application.runtime.agent import AgentRunResult
 from neuro_code.application.workflows.subagent_capabilities import (
     NetworkAccess,
     SubagentCapabilitySet,
     _intersect_roots,
     _sandbox_satisfies,
-)
-from neuro_code.application.workflows.subagent_scheduler import (
-    ScopedSubagentRuntime,
-    SubagentRuntimeScope,
-    SubagentScheduler,
-    SubagentWorkRequest,
 )
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.shared.errors import ConfigurationError
@@ -66,200 +59,69 @@ def _global_policy() -> SubagentCapabilitySet:
     )
 
 
-class _Runtime:
-    def __init__(self, capabilities: SubagentCapabilitySet, *, error: BaseException | None = None):
-        self.child_session_id = "child"
-        self.capability_fingerprint = capabilities.fingerprint
-        self.error = error
-        self.closed = False
-
-    async def run(self, prompt: str, *, sink: object = None) -> AgentRunResult:
-        del sink
-        if self.error is not None:
-            raise self.error
-        return AgentRunResult(self.child_session_id, prompt, (), (), (), 1)
-
-    async def close(self) -> None:
-        self.closed = True
-
-
-class _Factory:
-    def __init__(self, errors: list[BaseException | None] | None = None):
-        self.errors = list(errors or [])
-        self.received: list[SubagentCapabilitySet] = []
-
-    async def create(
-        self,
-        request: SubagentWorkRequest,
-        *,
-        scope: SubagentRuntimeScope,
-        capabilities: SubagentCapabilitySet,
-    ) -> _Runtime:
-        del request, scope
-        self.received.append(capabilities)
-        error = self.errors.pop(0) if self.errors else None
-        return _Runtime(capabilities, error=error)
-
-
-def _scheduler(factory: _Factory, parent: SubagentCapabilitySet) -> SubagentScheduler:
-    return SubagentScheduler(
-        factory,
-        parent_capabilities=parent,
-        global_policy=_global_policy(),
-    )
-
-
-class SubagentCapabilityBoundaryTests(unittest.IsolatedAsyncioTestCase):
-    async def test_tool_escalation_is_rejected_before_factory_creation(self) -> None:
-        factory = _Factory()
+class SubagentCapabilityBoundaryTests(unittest.TestCase):
+    def test_tool_escalation_is_rejected(self) -> None:
         parent = _capability()
-        result = await _scheduler(factory, parent).run(
-            SubagentWorkRequest("tool", _capability(("read_file", "grep", "bash"))),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertEqual(result.error_type, "ConfigurationError")
-        self.assertEqual(factory.received, [])
+        with self.assertRaises(ConfigurationError):
+            SubagentCapabilitySet.resolve_child(
+                parent=parent,
+                requested=_capability(("read_file", "grep", "bash")),
+                global_policy=_global_policy(),
+            )
 
-    async def test_write_escalation_is_rejected_for_read_only_parent(self) -> None:
+    def test_write_escalation_is_rejected_for_read_only_parent(self) -> None:
         parent = _capability()
-        result = await _scheduler(parent=parent, factory=_Factory()).run(
-            SubagentWorkRequest("write", _capability(("read_file", "grep", "apply_patch"))),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertEqual(result.error_type, "ConfigurationError")
+        with self.assertRaises(ConfigurationError):
+            SubagentCapabilitySet.resolve_child(
+                parent=parent,
+                requested=_capability(("read_file", "grep", "apply_patch")),
+                global_policy=_global_policy(),
+            )
 
-    async def test_terminal_escalation_is_rejected(self) -> None:
+    def test_terminal_escalation_is_rejected(self) -> None:
         parent = _capability()
-        result = await _scheduler(_Factory(), parent).run(
-            SubagentWorkRequest(
-                "terminal",
-                _capability(("read_file", "grep", "create_terminal", "terminal_start")),
-            ),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertEqual(result.error_type, "ConfigurationError")
+        with self.assertRaises(ConfigurationError):
+            SubagentCapabilitySet.resolve_child(
+                parent=parent,
+                requested=_capability(("read_file", "grep", "create_terminal", "terminal_start")),
+                global_policy=_global_policy(),
+            )
 
-    async def test_mcp_server_escalation_is_rejected(self) -> None:
+    def test_mcp_server_escalation_is_rejected(self) -> None:
         parent = _capability()
-        result = await _scheduler(_Factory(), parent).run(
-            SubagentWorkRequest(
-                "mcp",
-                _capability(
+        with self.assertRaises(ConfigurationError):
+            SubagentCapabilitySet.resolve_child(
+                parent=parent,
+                requested=_capability(
                     ("read_file", "grep", "mcp_lookup"),
                     mcp_tools=("mcp_lookup",),
                     mcp_servers=("fixture",),
                 ),
-            ),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertEqual(result.error_type, "ConfigurationError")
+                global_policy=_global_policy(),
+            )
 
-    async def test_workspace_root_expansion_is_rejected(self) -> None:
+    def test_workspace_root_expansion_is_rejected(self) -> None:
         parent = _capability()
-        result = await _scheduler(_Factory(), parent).run(
-            SubagentWorkRequest(
-                "workspace",
-                _capability(
+        with self.assertRaises(ConfigurationError):
+            SubagentCapabilitySet.resolve_child(
+                parent=parent,
+                requested=_capability(
                     cwd=Path("/workspace"),
                     roots=(Path("/workspace"),),
                 ),
-            ),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertEqual(result.error_type, "ConfigurationError")
+                global_policy=_global_policy(),
+            )
 
-    async def test_sandbox_downgrade_is_rejected(self) -> None:
+    def test_sandbox_downgrade_is_rejected(self) -> None:
         parent = _capability(sandbox_profile=SandboxProfile.READ_ONLY)
-        result = await _scheduler(_Factory(), parent).run(
-            SubagentWorkRequest(
-                "sandbox",
-                _capability(sandbox_profile=SandboxProfile.OFF),
-            ),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertEqual(result.error_type, "ConfigurationError")
-
-    async def test_runtime_without_capability_metadata_fails_closed(self) -> None:
-        class MissingMetadataRuntime:
-            child_session_id = "child"
-
-            async def run(
-                self,
-                prompt: str,
-                *,
-                sink: object = None,
-            ) -> AgentRunResult:
-                del sink
-                return AgentRunResult("child", prompt, (), (), (), 1)
-
-            async def close(self) -> None:
-                return None
-
-        class MissingMetadataFactory(_Factory):
-            async def create(
-                self,
-                request: SubagentWorkRequest,
-                *,
-                scope: SubagentRuntimeScope,
-                capabilities: SubagentCapabilitySet,
-            ) -> ScopedSubagentRuntime:
-                del request, scope, capabilities
-                return MissingMetadataRuntime()
-
-        result = await _scheduler(MissingMetadataFactory(), _capability()).run(
-            SubagentWorkRequest("missing", _capability()),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertEqual(result.error_type, "ConfigurationError")
-
-    async def test_broken_factory_fingerprint_fails_closed(self) -> None:
-        class EscalatingFactory(_Factory):
-            async def create(
-                self,
-                request: SubagentWorkRequest,
-                *,
-                scope: SubagentRuntimeScope,
-                capabilities: SubagentCapabilitySet,
-            ) -> _Runtime:
-                del request, scope
-                expanded = _capability(("read_file", "grep", "bash"))
-                self.received.append(capabilities)
-                return _Runtime(expanded)
-
-        result = await _scheduler(EscalatingFactory(), _capability()).run(
-            SubagentWorkRequest("broken", _capability()),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertEqual(result.error_type, "ConfigurationError")
-
-    async def test_retry_reuses_one_effective_capability_fingerprint(self) -> None:
-        factory = _Factory([RuntimeError("first attempt")])
-        result = await SubagentScheduler(
-            factory,
-            parent_capabilities=_capability(),
-            global_policy=_global_policy(),
-            max_retries=1,
-        ).run(
-            SubagentWorkRequest("retry", _capability()),
-            scope=SubagentRuntimeScope("parent"),
-        )
-        self.assertIsNotNone(result.result)
-        self.assertEqual(len(factory.received), 2)
-        self.assertEqual(factory.received[0].fingerprint, factory.received[1].fingerprint)
-
-    async def test_recursive_scope_cannot_expand_depth_or_enable_recursion(self) -> None:
-        restricted = SubagentRuntimeScope("parent", max_depth=2, recursive=False)
         with self.assertRaises(ConfigurationError):
-            restricted.child("child")
-        recursive = SubagentRuntimeScope("parent", max_depth=2, recursive=True)
-        child = recursive.child("child")
-        self.assertEqual(child.max_depth, recursive.max_depth)
-        with self.assertRaises(ConfigurationError):
-            child.child("grandchild").child("great-grandchild")
+            SubagentCapabilitySet.resolve_child(
+                parent=parent,
+                requested=_capability(sandbox_profile=SandboxProfile.OFF),
+                global_policy=_global_policy(),
+            )
 
-    def test_missing_parent_or_global_capability_metadata_is_not_allowed(self) -> None:
-        with self.assertRaises(ConfigurationError):
-            SubagentScheduler(_Factory())
+    def test_missing_global_capability_metadata_is_not_allowed(self) -> None:
         with self.assertRaises(ConfigurationError):
             SubagentCapabilitySet.resolve_child(
                 parent=_capability(),

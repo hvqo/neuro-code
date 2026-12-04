@@ -52,7 +52,6 @@ from neuro_code.application.ports.context_rollover import (
     ContextRolloverController,
     ReadContextRolloverRequest,
 )
-from neuro_code.application.ports.execution_observation import observed_model_stream
 from neuro_code.application.ports.model import ModelProvider
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.tools import (
@@ -424,7 +423,6 @@ class AgentLoopRunner:
         session_id: str | None = None,
         project_id: str | None = None,
         turn_id: str | None = None,
-        ultracode_execution_id: str | None = None,
         cancellation_policy: TurnCancellationPolicy = TurnCancellationPolicy.RETAIN,
         turn_source: TurnSource = TurnSource.USER,
         model_request_source: ModelRequestSource | None = None,
@@ -449,12 +447,6 @@ class AgentLoopRunner:
         effective_segment_policy = ExecutionSegmentPolicy.from_budget(effective_budget)
         prompt_parts = tuple(content_parts)
         verification_command = validate_explicit_verification_command(verification_command)
-        if ultracode_execution_id is not None and (
-            not isinstance(ultracode_execution_id, str)
-            or not ultracode_execution_id.strip()
-            or len(ultracode_execution_id.encode("utf-8")) > 128
-        ):
-            raise ValueError("ultracode execution id must be a bounded non-empty identifier")
         if not isinstance(turn_source, TurnSource):
             raise TypeError("turn_source must be a TurnSource")
         if model_request_source is not None and not isinstance(
@@ -1055,11 +1047,7 @@ class AgentLoopRunner:
             )
 
         def annotate_request_context(context: ModelContext) -> ModelContext:
-            source = model_request_source or (
-                ModelRequestSource.MAIN_TURN
-                if turn_source is TurnSource.USER
-                else ModelRequestSource.WORKFLOW_CHILD
-            )
+            source = model_request_source or ModelRequestSource.MAIN_TURN
             return replace(
                 context,
                 request_source=source,
@@ -1259,7 +1247,6 @@ class AgentLoopRunner:
                 self._execution_control_mode is not ExecutionControlMode.FINALIZE_TERMINAL
                 or turn_source is not TurnSource.USER
                 or plan_execution_requested
-                or ultracode_execution_id is not None
                 or self._context_rollover is None
                 or self._compaction_runtime_gate is None
                 or self._session_store is None
@@ -1597,7 +1584,6 @@ class AgentLoopRunner:
                 not self._final_output_gate_enabled
                 or turn_source is not TurnSource.USER
                 or plan_execution_requested
-                or ultracode_execution_id is not None
                 or verification_requirements is None
                 or DEFAULT_NORMAL_MUTATION_REQUIREMENT_ID
                 not in verification_requirements.requirement_ids
@@ -1946,13 +1932,6 @@ class AgentLoopRunner:
                         "progress_since_replan": decision.progress_since_replan,
                     }
                 )
-            if ultracode_execution_id is not None:
-                completion_data.update(
-                    {
-                        "ultracode_execution_id": ultracode_execution_id,
-                        "response": finalization.response,
-                    }
-                )
             await finalize_turn_completion(
                 completion_outcome,
                 completion_data,
@@ -1962,7 +1941,7 @@ class AgentLoopRunner:
             )
             if defer_final_message_commit:
                 messages.append(final_message)
-                if persist_turn_context or turn_source is TurnSource.WORKFLOW_REPAIR:
+                if persist_turn_context:
                     context_items.append(final_message)
             return AgentRunResult(
                 session_id,
@@ -2036,15 +2015,12 @@ class AgentLoopRunner:
                     AgentEventKind.PLAN_EXECUTION_REQUESTED,
                     {"plan": self._context_builder.plan.to_dict()},
                 )
-            if turn_source in {TurnSource.USER, TurnSource.WORKFLOW_REPAIR}:
+            if turn_source is TurnSource.USER:
                 user_message = Message(Role.USER, prompt, content_parts=prompt_parts)
                 current_user_message = user_message
                 context_items.append(user_message)
                 messages.append(user_message)
-                if turn_source is TurnSource.USER:
-                    await emit(
-                        AgentEventKind.USER_MESSAGE, {"content": user_message.model_content()}
-                    )
+                await emit(AgentEventKind.USER_MESSAGE, {"content": user_message.model_content()})
             append_runtime_plan_notice()
 
             if (
@@ -2172,7 +2148,6 @@ class AgentLoopRunner:
                         if initial_preflight.status is ContextPreflightStatus.COMPACTION_REQUIRED
                         and turn_source is TurnSource.USER
                         and not plan_execution_requested
-                        and ultracode_execution_id is None
                         else None
                     )
                     microcompaction = self._microcompaction_state.evaluate(
@@ -2433,7 +2408,7 @@ class AgentLoopRunner:
                         output_kind=output_kind,
                     )
 
-                provider_stream = observed_model_stream(self._provider, context, tool_definitions)
+                provider_stream = self._provider.stream(context, tool_definitions)
                 provider_request_started_at = monotonic()
                 try:
                     step_result = await ModelStepProcessor(
@@ -2644,7 +2619,7 @@ class AgentLoopRunner:
                     reasoning_content="".join(step_reasoning) or None,
                 )
                 messages.append(assistant_message)
-                if persist_turn_context or turn_source is TurnSource.WORKFLOW_REPAIR:
+                if persist_turn_context:
                     context_items.append(assistant_message)
                 model_tool_result_limits = allocate_model_tool_result_limits(
                     context=context,
@@ -2688,13 +2663,6 @@ class AgentLoopRunner:
                         "output_tokens": completion.output_tokens,
                         "duration_seconds": monotonic() - turn_started_at,
                     }
-                    if ultracode_execution_id is not None:
-                        completion_data.update(
-                            {
-                                "ultracode_execution_id": ultracode_execution_id,
-                                "response": response,
-                            }
-                        )
                     await finalize_turn_completion(
                         AgentExecutionOutcome(
                             AgentExecutionStatus.COMPLETED,
@@ -3010,7 +2978,6 @@ class AgentLoopRunner:
                             is ContextPreflightStatus.COMPACTION_REQUIRED
                             and turn_source is TurnSource.USER
                             and not plan_execution_requested
-                            and ultracode_execution_id is None
                             else None
                         ),
                     )

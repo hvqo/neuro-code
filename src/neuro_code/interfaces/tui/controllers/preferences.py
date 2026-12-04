@@ -507,35 +507,22 @@ class PreferencesControllerMixin(TuiAppControllerMixin):
 
         self._reasoning_effort = result.requested
         self._effective_reasoning_effort = result.effective
-        if result.changed:
-            self._ultracode_decision = None
         self._refresh_runtime_bar()
         if not result.changed:
             self._write_ui_entry(
                 "status",
-                (
-                    "effort.already_selected_ultracode"
-                    if result.requested is ReasoningEffort.ULTRACODE
-                    else "effort.already_selected"
-                ),
+                "effort.already_selected",
                 glyph=result.requested.glyph,
                 effort=result.requested.value,
                 requested=result.requested.value,
             )
             return
-        if result.requested is ReasoningEffort.ULTRACODE:
-            self._write_ui_entry(
-                "status",
-                "effort.changed_ultracode",
-                requested=result.requested.value,
-            )
-        else:
-            self._write_ui_entry(
-                "status",
-                "effort.changed",
-                glyph=result.requested.glyph,
-                effort=result.requested.value,
-            )
+        self._write_ui_entry(
+            "status",
+            "effort.changed",
+            glyph=result.requested.glyph,
+            effort=result.requested.value,
+        )
         if self._ui_preferences is not None:
             try:
                 await self._ui_preferences.save_reasoning_effort(result.requested)

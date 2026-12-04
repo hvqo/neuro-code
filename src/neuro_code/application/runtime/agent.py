@@ -24,7 +24,6 @@ from neuro_code.application.ports.agent_profiles import EffectiveAgentBinding
 from neuro_code.application.ports.approval import PermissionApprover
 from neuro_code.application.ports.context_rollover import ContextRolloverController
 from neuro_code.application.ports.model import ModelProvider
-from neuro_code.application.ports.result_adoption import WorkspaceMutationPort
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.tool_pipeline import ToolPipelineHook
 from neuro_code.application.ports.tools import Tool, ToolCollection, ToolContext
@@ -55,7 +54,6 @@ from neuro_code.domain.conversation.context import ModelContext, estimate_contex
 from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.messages import (
     ContentPart,
-    Message,
     SessionItem,
 )
 from neuro_code.domain.conversation.prompt_continuity import ModelRequestSource
@@ -139,9 +137,6 @@ class AgentRuntime:
         provider_context_window: ProviderContextWindow | None = None,
         provider_max_output_tokens: int | None = None,
         tool_hooks: Sequence[ToolPipelineHook] = (),
-        workspace_mutation_tool: Tool | None = None,
-        parent_relay_message: Message | None = None,
-        dag_result_relay_message: Message | None = None,
         workspace_undo: TurnWorkspaceCheckpointCoordinator | None = None,
         effective_agent_binding: EffectiveAgentBinding | None = None,
     ) -> None:
@@ -298,8 +293,6 @@ class AgentRuntime:
                     else None
                 )
             ),
-            parent_relay_message=parent_relay_message,
-            dag_result_relay_message=dag_result_relay_message,
         )
         self._context_builder.set_plan_comments(plan_comments)
         self._tool_executor = ToolExecutor(
@@ -311,7 +304,6 @@ class AgentRuntime:
             workspace_change_observer=self._workspace_change_observer,
             context_builder=self._context_builder,
             hooks=tool_hooks,
-            workspace_mutation_tool=workspace_mutation_tool,
             workspace_undo=workspace_undo,
         )
         self._loop_runner = AgentLoopRunner(
@@ -381,17 +373,6 @@ class AgentRuntime:
     @property
     def cwd(self) -> Path:
         return self._tool_context.cwd
-
-    @property
-    def workspace_mutation(self) -> WorkspaceMutationPort:
-        """Return the internal mutation port bound to this runtime."""
-
-        return self._tool_executor
-
-    @property
-    def verification_executor(self) -> ToolExecutor:
-        """Expose the same permission-bound executor to trusted composition."""
-        return self._tool_executor
 
     @property
     def workspace_undo(self) -> TurnWorkspaceCheckpointCoordinator | None:
@@ -577,7 +558,6 @@ class AgentRuntime:
         source_context_affinity: str | None = None,
         session_id: str | None = None,
         turn_id: str | None = None,
-        ultracode_execution_id: str | None = None,
         cancellation_policy: TurnCancellationPolicy = TurnCancellationPolicy.RETAIN,
         turn_source: TurnSource = TurnSource.USER,
         model_request_source: ModelRequestSource | None = None,
@@ -613,7 +593,6 @@ class AgentRuntime:
             and effective_requirements is None
             and self._normal_requirements_enabled
             and turn_source is TurnSource.USER
-            and ultracode_execution_id is None
             and not plan_execution_requested
         ):
             effective_requirements = NormalTurnRequirementsPolicy.resolve(None)
@@ -634,7 +613,6 @@ class AgentRuntime:
                 else None
             ),
             turn_id=turn_id,
-            ultracode_execution_id=ultracode_execution_id,
             cancellation_policy=cancellation_policy,
             turn_source=turn_source,
             model_request_source=model_request_source,

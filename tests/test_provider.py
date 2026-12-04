@@ -237,14 +237,14 @@ class OpenAICompatibleProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(glm_body["thinking"], {"type": "enabled", "clear_thinking": False})
         self.assertEqual(glm_body["reasoning_effort"], "max")
 
-    def test_ultracode_is_never_emitted_as_a_provider_native_effort(self) -> None:
+    def test_max_effort_is_emitted_as_provider_max(self) -> None:
         self.assertEqual(
-            OpenAICompatibleProvider._effort_name(ReasoningEffort.ULTRACODE),
+            OpenAICompatibleProvider._effort_name(ReasoningEffort.MAX),
             "max",
         )
         context = ModelContext(
             (Message(Role.USER, "continue"),),
-            reasoning_effort=ReasoningEffort.ULTRACODE,
+            reasoning_effort=ReasoningEffort.MAX,
         )
         kimi = OpenAICompatibleProvider(
             model="kimi-k3",
@@ -254,7 +254,6 @@ class OpenAICompatibleProviderTests(unittest.IsolatedAsyncioTestCase):
         )
         body = kimi._request_body(context, ())
         self.assertEqual(body["reasoning_effort"], "max")
-        self.assertNotIn("ultracode", json.dumps(body, ensure_ascii=False).casefold())
 
     def test_kimi_specific_tool_choice_fails_closed_without_disabling_thinking(self) -> None:
         provider = OpenAICompatibleProvider(

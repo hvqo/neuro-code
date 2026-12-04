@@ -3571,7 +3571,13 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                             ToolCall(
                                 "write",
                                 "bash",
-                                {"command": "printf 'hello\\n' > generated.txt"},
+                                {
+                                    "command": (
+                                        f'"{sys.executable}" -c '
+                                        '"from pathlib import Path; '
+                                        "Path('generated.txt').write_text('hello\\n', encoding='utf-8')\""
+                                    )
+                                },
                             )
                         ),
                         ModelCompleted("tool_calls"),

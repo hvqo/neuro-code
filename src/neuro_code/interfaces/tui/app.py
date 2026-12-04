@@ -822,7 +822,6 @@ class NeuroCodeApp(
             if interaction_mode_controller is not None
             else interaction_mode
         )
-        self._ultracode_decision = None
         self._auto_mode_unrestricted = (
             interaction_mode_controller.auto_mode_unrestricted
             if interaction_mode_controller is not None

@@ -60,10 +60,6 @@ from neuro_code.application.ports.model import (
     ModelCapabilitySet,
     ModelProvider,
 )
-from neuro_code.application.ports.parent_context_relay import (
-    ParentContextRelayError,
-    ParentContextRelayStore,
-)
 from neuro_code.application.ports.routing import ModelRoute, RuntimeRole
 from neuro_code.application.ports.runtime_capabilities import (
     RuntimeSearchProviderOption,
@@ -72,11 +68,6 @@ from neuro_code.application.ports.runtime_capabilities import (
     WebSearchUnavailableReason,
 )
 from neuro_code.application.ports.sandbox import LocalProcessSandbox
-from neuro_code.application.ports.task_dag import TaskDagError, TaskDagStore
-from neuro_code.application.ports.task_dag_result_relay import (
-    TaskDagDependencyResultRelayError,
-    TaskDagDependencyResultRelayStore,
-)
 from neuro_code.application.ports.tools import Tool, ToolContext
 from neuro_code.application.ports.user_interaction import UserInteractionPort
 from neuro_code.application.ports.web_fetch import (
@@ -115,17 +106,7 @@ from neuro_code.domain.agents.profile import (
     AgentProfileOverride,
     AgentRole,
 )
-from neuro_code.domain.conversation.messages import Message, Role, SyntheticReason
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
-from neuro_code.domain.parent_context_relay import (
-    ParentContextRelay,
-    render_parent_context_relay,
-)
-from neuro_code.domain.task_dag import TaskDagNodeState
-from neuro_code.domain.task_dag_result_relay import (
-    TaskDagDependencyResultRelay,
-    render_task_dag_dependency_relay,
-)
 from neuro_code.domain.workspace.instructions import InstructionDiscoveryResult
 from neuro_code.domain.workspace.skills import SkillDiscoveryResult
 from neuro_code.infrastructure.lsp.manager import LanguageServerManager
@@ -134,7 +115,6 @@ from neuro_code.infrastructure.providers.hosted_web_search import (
     RoutedHostedWebSearchBackend,
     RoutedWebSearchBackendResolver,
 )
-from neuro_code.infrastructure.tools.filesystem_mutation import ExactWorkspaceMutationTool
 from neuro_code.infrastructure.tools.registry import ToolRegistry, default_tool_registry
 from neuro_code.infrastructure.tools.web_fetch import WebFetchTool
 from neuro_code.infrastructure.tools.web_search import WebSearchTool
@@ -419,10 +399,6 @@ class CompositionBindingMixin(CompositionRootMixin):
         agent_profile_override: AgentProfileOverride | None = None,
         agent_application_capabilities: Collection[AgentCapability] = (),
         user_interaction: UserInteractionPort | None = None,
-        parent_context_relay: ParentContextRelay | None = None,
-        dag_result_relay: TaskDagDependencyResultRelay | None = None,
-        # Internal orchestration bindings opt out until their own verification
-        # integration is implemented; user-facing bindings keep the default.
         final_output_gate_enabled: bool = True,
         normal_requirements_enabled: bool = True,
         enable_local_attached_terminals: bool = False,
@@ -448,63 +424,6 @@ class CompositionBindingMixin(CompositionRootMixin):
             agent_profile_override,
         )
         effective_reasoning_effort = reasoning_effort or self.settings.reasoning_effort
-        if parent_context_relay is not None:
-            if not isinstance(parent_context_relay, ParentContextRelay):
-                raise ConfigurationError("parent context relay must be canonical")
-            if capabilities is None or resume_id != parent_context_relay.child_session_id:
-                raise ConfigurationError("parent context relay child binding is inconsistent")
-            if capabilities.fingerprint != parent_context_relay.capability_fingerprint:
-                raise ConfigurationError("parent context relay capability binding is inconsistent")
-            try:
-                durable_relay = await cast(
-                    ParentContextRelayStore,
-                    self.store,
-                ).get_parent_context_relay(parent_context_relay.relay_id)
-            except ParentContextRelayError as error:
-                raise ConfigurationError(
-                    f"parent context relay integrity verification failed: {error}"
-                ) from error
-            if durable_relay != parent_context_relay:
-                raise ConfigurationError("parent context relay is not the published durable record")
-        if dag_result_relay is not None:
-            if not isinstance(dag_result_relay, TaskDagDependencyResultRelay):
-                raise ConfigurationError("DAG result relay must be canonical")
-            try:
-                durable_dag_relay = await cast(
-                    TaskDagDependencyResultRelayStore,
-                    self.store,
-                ).get_task_dag_dependency_relay(dag_result_relay.relay_id)
-            except TaskDagDependencyResultRelayError as error:
-                raise ConfigurationError(
-                    f"DAG result relay integrity verification failed: {error}"
-                ) from error
-            if durable_dag_relay != dag_result_relay:
-                raise ConfigurationError("DAG result relay is not the published durable record")
-            try:
-                durable_dag = await cast(TaskDagStore, self.store).get_task_dag(
-                    dag_result_relay.dag_id
-                )
-            except TaskDagError as error:
-                raise ConfigurationError(
-                    f"DAG result relay target verification failed: {error}"
-                ) from error
-            if durable_dag is None:
-                raise ConfigurationError("DAG result relay target DAG is missing")
-            try:
-                durable_target = durable_dag.node(dag_result_relay.target_node_id)
-            except KeyError as error:
-                raise ConfigurationError("DAG result relay target node is missing") from error
-            if (
-                durable_dag.definition_fingerprint != dag_result_relay.dag_definition_fingerprint
-                or durable_target.state is not TaskDagNodeState.RUNNING
-                or durable_target.generation != dag_result_relay.target_node_generation
-                or durable_target.definition_fingerprint
-                != dag_result_relay.target_node_definition_fingerprint
-                or durable_target.dependencies != dag_result_relay.direct_dependency_ids
-            ):
-                raise ConfigurationError(
-                    "DAG result relay target is not the active exact execution"
-                )
         if capabilities is not None:
             if not isinstance(capabilities, SubagentCapabilitySet):
                 raise ConfigurationError("child capabilities must be canonical")
@@ -547,10 +466,7 @@ class CompositionBindingMixin(CompositionRootMixin):
         if (
             client_file_system is None
             and capabilities is None
-            and parent_context_relay is None
-            and dag_result_relay is None
             and normal_requirements_enabled
-            and effective_reasoning_effort is not ReasoningEffort.ULTRACODE
             and (allowed_tool_names is None or "git_inspect" in allowed_tool_names)
         ):
             git_inspection = self.create_git_inspection_service(config=selected_config)
@@ -611,15 +527,9 @@ class CompositionBindingMixin(CompositionRootMixin):
             redaction_values=selected_config.redaction_values(os.environ),
         )
         session_context_rollover = (
-            SessionContextRolloverApplicationService(self.store)
-            if capabilities is None and parent_context_relay is None and dag_result_relay is None
-            else None
+            SessionContextRolloverApplicationService(self.store) if capabilities is None else None
         )
-        project_memory_scope = (
-            ProjectMemoryScope()
-            if capabilities is None and parent_context_relay is None and dag_result_relay is None
-            else None
-        )
+        project_memory_scope = ProjectMemoryScope() if capabilities is None else None
         project_memory_recall = (
             self.project_memory_recall if project_memory_scope is not None else None
         )
@@ -1018,11 +928,8 @@ class CompositionBindingMixin(CompositionRootMixin):
             workspace_undo: TurnWorkspaceCheckpointCoordinator | None = None
             if (
                 normal_requirements_enabled
-                and effective_reasoning_effort is not ReasoningEffort.ULTRACODE
                 and client_file_system is None
                 and client_terminal is None
-                and parent_context_relay is None
-                and dag_result_relay is None
             ):
                 workspace_undo = self.create_workspace_undo_coordinator(
                     config=selected_config,
@@ -1117,9 +1024,7 @@ class CompositionBindingMixin(CompositionRootMixin):
                 capability_ceiling_tool_names=(
                     capabilities.allowed_tool_names if capabilities is not None else None
                 ),
-                managed_workspace=(
-                    parent_context_relay is not None or dag_result_relay is not None
-                ),
+                managed_workspace=False,
                 override=agent_profile_override,
             )
             runtime = AgentRuntime(
@@ -1153,7 +1058,6 @@ class CompositionBindingMixin(CompositionRootMixin):
                 session_store=self.store,
                 working_set=session_working_set,
                 context_rollover=session_context_rollover,
-                workspace_mutation_tool=ExactWorkspaceMutationTool(),
                 execution_budget=selected_execution_budget,
                 execution_budget_source=(
                     cast(ExecutionBudgetSource, self.settings.execution_budget_source)
@@ -1178,24 +1082,6 @@ class CompositionBindingMixin(CompositionRootMixin):
                     project_memory_recall.index_text if project_memory_recall is not None else None
                 ),
                 workspace_undo=workspace_undo,
-                parent_relay_message=(
-                    Message(
-                        Role.USER,
-                        render_parent_context_relay(parent_context_relay.items),
-                        synthetic_reason=SyntheticReason.PARENT_RELAY,
-                    )
-                    if parent_context_relay is not None
-                    else None
-                ),
-                dag_result_relay_message=(
-                    Message(
-                        Role.USER,
-                        render_task_dag_dependency_relay(dag_result_relay.entries),
-                        synthetic_reason=SyntheticReason.DAG_PREDECESSOR_RESULTS,
-                    )
-                    if dag_result_relay is not None
-                    else None
-                ),
             )
             conversation = await AgentConversation.open(
                 runtime=runtime,
@@ -1267,8 +1153,6 @@ class CompositionBindingMixin(CompositionRootMixin):
                 interactive_terminals=interactive_terminals,
                 resource_scope=resource_scope,
                 workspace_root=selected_config.cwd,
-                workspace_mutation=runtime.workspace_mutation,
-                verification_executor=runtime.verification_executor,
                 runtime_web_capabilities=web_search_inspection,
                 effective_agent_binding=profile_binding,
             )

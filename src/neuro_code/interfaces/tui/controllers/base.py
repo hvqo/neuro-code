@@ -79,7 +79,6 @@ if TYPE_CHECKING:
     from neuro_code.domain.execution import SessionExecutionRecord, SupervisorReasonCode
     from neuro_code.domain.plans import PlanComment, SessionPlan
     from neuro_code.domain.session_tasks import SessionTask
-    from neuro_code.domain.ultracode import UltracodeDelegationDecision
     from neuro_code.interfaces.tui.clipboard import (
         ClipboardImageReader,
         ClipboardWriter,
@@ -176,7 +175,6 @@ class TuiAppControllerMixin(_TuiAppMixinBase):
         _reasoning_effort: ReasoningEffort
         _effective_reasoning_effort: ReasoningEffort
         _interaction_mode: InteractionMode
-        _ultracode_decision: UltracodeDelegationDecision | None
         _auto_mode_unrestricted: bool
         _cwd: Path
         _context_window_tokens: int | None
@@ -334,8 +332,6 @@ class TuiAppControllerMixin(_TuiAppMixinBase):
         def _reasoning_effort_summary(self) -> str: ...
 
         def _rebuild_tool_activity_indexes(self) -> None: ...
-
-        def _record_ultracode_decision(self, raw_decision: str) -> None: ...
 
         def _refresh_active_tool_inspector(self, state: ToolFeedbackState) -> None: ...
 

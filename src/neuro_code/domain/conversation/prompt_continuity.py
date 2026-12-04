@@ -15,8 +15,6 @@ class ModelRequestSource(StrEnum):
     PROJECT_MEMORY_EXTRACTION = "project_memory_extraction"
     WEB_SEARCH_SIDECAR = "web_search_sidecar"
     SUBAGENT = "subagent"
-    WORKFLOW_CHILD = "workflow_child"
-    WORKFLOW_REPAIR = "workflow_repair"
     TITLE_AUXILIARY = "title_auxiliary"
     AUXILIARY = "auxiliary"
 

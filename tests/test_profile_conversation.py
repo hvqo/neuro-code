@@ -441,16 +441,15 @@ class ProfileConversationControllerTests(unittest.IsolatedAsyncioTestCase):
             binding_factory=bind,
         )
 
-        selection = await controller.set_reasoning_effort(ReasoningEffort.ULTRACODE)
+        selection = await controller.set_reasoning_effort(ReasoningEffort.MAX)
         await controller.select_profile("second")
 
         self.assertTrue(selection.changed)
-        self.assertIs(selection.requested, ReasoningEffort.ULTRACODE)
+        self.assertIs(selection.requested, ReasoningEffort.MAX)
         self.assertIs(selection.effective, ReasoningEffort.MAX)
-        self.assertTrue(selection.workflow_orchestration_active)
-        self.assertIs(first.reasoning_effort, ReasoningEffort.ULTRACODE)
-        self.assertIs(second.reasoning_effort, ReasoningEffort.ULTRACODE)
-        self.assertIs(controller.reasoning_effort, ReasoningEffort.ULTRACODE)
+        self.assertIs(first.reasoning_effort, ReasoningEffort.MAX)
+        self.assertIs(second.reasoning_effort, ReasoningEffort.MAX)
+        self.assertIs(controller.reasoning_effort, ReasoningEffort.MAX)
         self.assertIs(controller.effective_reasoning_effort, ReasoningEffort.MAX)
 
     async def test_reasoning_effort_change_is_rejected_during_a_turn(self) -> None:

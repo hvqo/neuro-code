@@ -80,7 +80,7 @@ from neuro_code.infrastructure.providers.failover import FailoverModelProvider, 
 from neuro_code.infrastructure.providers.openai_responses import OpenAIResponsesProvider
 from neuro_code.infrastructure.tools.new_context import NewContextTool
 from neuro_code.infrastructure.tools.registry import default_tool_registry
-from neuro_code.shared.errors import ProviderError, ToolError
+from neuro_code.shared.errors import ProviderError, SessionError, ToolError
 from tests.fakes import EmptyWorkspaceChangeObserver
 
 
@@ -459,12 +459,8 @@ class ContextRolloverTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(await self.store.load_context_generation(self.session_id), 0)
 
-    async def test_schema_32_migration_backfills_generation_boundary(self) -> None:
+    async def test_v1_schema_includes_generation_boundary_and_rejects_legacy_v32(self) -> None:
         legacy_database = Path(self._temporary.name) / "legacy-sessions.db"
-        legacy_items = [
-            Message(Role.SYSTEM, "legacy system").to_dict(),
-            Message(Role.USER, "legacy durable item").to_dict(),
-        ]
         connection = sqlite3.connect(legacy_database)
         try:
             connection.executescript(
@@ -474,58 +470,16 @@ class ContextRolloverTests(unittest.IsolatedAsyncioTestCase):
                     version INTEGER NOT NULL
                 );
                 INSERT INTO schema_meta(singleton, version) VALUES (1, 32);
-                CREATE TABLE sessions (
-                    id TEXT PRIMARY KEY,
-                    cwd TEXT NOT NULL,
-                    provider TEXT NOT NULL,
-                    model TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    messages_json TEXT NOT NULL DEFAULT '[]',
-                    context_affinity TEXT,
-                    sandbox_profile TEXT,
-                    title TEXT NOT NULL DEFAULT '',
-                    context_generation INTEGER NOT NULL DEFAULT 0
-                        CHECK (context_generation >= 0)
-                );
-                CREATE TABLE events (
-                    session_id TEXT NOT NULL,
-                    sequence INTEGER NOT NULL,
-                    kind TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    data_json TEXT NOT NULL,
-                    PRIMARY KEY (session_id, sequence),
-                    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-                );
-                """,
-            )
-            connection.execute(
                 """
-                INSERT INTO sessions(
-                    id, cwd, provider, model, messages_json, context_generation
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    "legacy-session",
-                    self._temporary.name,
-                    "fixture-provider",
-                    "fixture-model",
-                    json.dumps(legacy_items),
-                    1,
-                ),
             )
             connection.commit()
         finally:
             connection.close()
 
-        migrated = SqliteSessionStore(legacy_database)
-        await migrated.initialize()
+        with self.assertRaisesRegex(SessionError, "unsupported session schema version: 32"):
+            await SqliteSessionStore(legacy_database).initialize()
 
-        self.assertEqual(
-            await migrated.load_context_generation_state("legacy-session"),
-            (1, 2),
-        )
-        connection = sqlite3.connect(legacy_database)
+        connection = sqlite3.connect(self.database)
         try:
             columns = {
                 str(row[1]) for row in connection.execute("PRAGMA table_info(sessions)").fetchall()

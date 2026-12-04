@@ -715,7 +715,6 @@ EFFORT_STYLES = {
     "high": TEXT_EMPHASIS,
     "xhigh": TEXT_EMPHASIS,
     "max": TEXT_EMPHASIS,
-    "ultracode": TEXT_EMPHASIS,
 }
 
 MODE_STYLES = {

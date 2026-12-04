@@ -112,7 +112,6 @@ from neuro_code.application.sessions.turns import (
     RunTurnRequest,
     SessionTurnRunner,
     SessionTurnService,
-    UltracodeDelegate,
 )
 from neuro_code.application.sessions.working_set import SessionWorkingSetApplicationService
 
@@ -193,7 +192,6 @@ __all__ = [
     "TurnInputForRetry",
     "TurnRecoveryInspection",
     "TurnRecoveryService",
-    "UltracodeDelegate",
     "UpdateWorkingSetRequest",
     "WorkingSetSnapshot",
 ]

@@ -720,7 +720,7 @@ class TestInstructionTracker:
     """
 
     def test_initial_target_is_workspace_root(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
 
         discovery = FilesystemInstructionDiscovery()
         tracker = InstructionTracker(
@@ -731,7 +731,7 @@ class TestInstructionTracker:
         assert tracker.workspace_root == tmp_path.resolve()
 
     def test_check_path_file_moves_to_parent(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
 
         deep_dir = tmp_path / "src" / "deep"
         deep_dir.mkdir(parents=True)
@@ -747,7 +747,7 @@ class TestInstructionTracker:
         assert tracker.target == deep_dir.resolve()
 
     def test_check_path_directory_moves_to_self(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
 
         deep_dir = tmp_path / "src" / "deep"
         deep_dir.mkdir(parents=True)
@@ -761,7 +761,7 @@ class TestInstructionTracker:
         assert tracker.target == deep_dir.resolve()
 
     def test_check_path_outside_workspace_ignored(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
 
         outside = tmp_path.parent / "outside_workspace_dir"
         outside.mkdir(exist_ok=True)
@@ -782,7 +782,7 @@ class TestInstructionTracker:
         """Moving from src/foo/ to src/bar/ must exclude src/foo/AGENTS.md.
 
         验证从 src/foo/ 移动到 src/bar/ 后会排除 src/foo/AGENTS.md."""
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
 
         foo_dir = tmp_path / "src" / "foo"
         bar_dir = tmp_path / "src" / "bar"
@@ -815,7 +815,7 @@ class TestInstructionTracker:
         """When target is deep, result includes AGENTS.md from root to target.
 
         验证目标位于深层目录时,结果包含从根目录到目标目录的 AGENTS.md."""
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
 
         deep_dir = tmp_path / "packages" / "api"
         deep_dir.mkdir(parents=True)
@@ -837,7 +837,7 @@ class TestInstructionTracker:
         """current_result() re-runs discovery on each call (no caching).
 
         验证 current_result() 每次调用都会重新发现,不使用缓存."""
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
 
         agents = tmp_path / INSTRUCTION_FILENAME
         agents.write_text("version 1", encoding="utf-8")
@@ -876,10 +876,10 @@ class TestAgentRuntimeDeepScope:
         验证深层 read_file 会更新跟踪目标,使第二个模型步骤看到根目录和深层指令."""
         from collections.abc import AsyncIterator, Sequence
 
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
         from neuro_code.application.permissions.policy import PermissionManager, PermissionMode
         from neuro_code.application.ports.tools import ToolContext
         from neuro_code.application.runtime.agent import AgentRuntime
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
         from neuro_code.domain.conversation.context import ModelContext
         from neuro_code.domain.conversation.events import (
             ModelCompleted,
@@ -995,10 +995,10 @@ class TestAgentRuntimeDeepScope:
         验证 read_file 从 src/foo/ 移动到 src/bar/ 后会排除 src/foo/ 的深层 AGENTS.md."""
         from collections.abc import AsyncIterator, Sequence
 
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
         from neuro_code.application.permissions.policy import PermissionManager, PermissionMode
         from neuro_code.application.ports.tools import ToolContext
         from neuro_code.application.runtime.agent import AgentRuntime
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
         from neuro_code.domain.conversation.context import ModelContext
         from neuro_code.domain.conversation.events import (
             ModelCompleted,
@@ -1195,9 +1195,9 @@ class TestSearchReplacePreFlight:
 
         验证深层文件存在未发现 AGENTS.md 时 search_replace 绝不修改文件,而是返回指令.
         """
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
         from neuro_code.application.ports.tools import ToolContext
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
-        from neuro_code.infrastructure.tools.filesystem import SearchReplaceTool
+        from neuro_code.infrastructure.tools.filesystem_mutation import SearchReplaceTool
 
         # Workspace layout:
         #   tmp_path/AGENTS.md           -> "root rules"
@@ -1240,9 +1240,10 @@ class TestSearchReplacePreFlight:
 
         验证模型已经读取深层目录文件并移动跟踪器后,后续 search_replace 可以继续.
         """
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
         from neuro_code.application.ports.tools import ToolContext
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
-        from neuro_code.infrastructure.tools.filesystem import ReadFileTool, SearchReplaceTool
+        from neuro_code.infrastructure.tools.filesystem_mutation import SearchReplaceTool
+        from neuro_code.infrastructure.tools.filesystem_read import ReadFileTool
 
         (tmp_path / INSTRUCTION_FILENAME).write_text("root rules", encoding="utf-8")
         deep_dir = tmp_path / "src" / "deep"
@@ -1281,9 +1282,9 @@ class TestSearchReplacePreFlight:
         self,
         tmp_path: Path,
     ) -> None:
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
         from neuro_code.application.ports.tools import ToolContext
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
-        from neuro_code.infrastructure.tools.filesystem import SearchReplaceTool
+        from neuro_code.infrastructure.tools.filesystem_mutation import SearchReplaceTool
 
         instructions = tmp_path / INSTRUCTION_FILENAME
         instructions.write_text("version one", encoding="utf-8")
@@ -1317,9 +1318,9 @@ class TestGrepRecursiveTracker:
     """
 
     async def test_grep_recursive_moves_tracker_for_deep_matches(self, tmp_path: Path) -> None:
+        from neuro_code.application.memory.instruction_tracker import InstructionTracker
         from neuro_code.application.ports.tools import ToolContext
-        from neuro_code.application.runtime.instruction_tracker import InstructionTracker
-        from neuro_code.infrastructure.tools.filesystem import GrepTool
+        from neuro_code.infrastructure.tools.filesystem_search import GrepTool
 
         # Workspace layout:
         #   tmp_path/AGENTS.md           -> "root rules"

@@ -83,7 +83,6 @@ from neuro_code.application.sessions.turns import (
     RunTurnRequest,
     SessionTurnRunner,
     SessionTurnService,
-    UltracodeDelegate,
 )
 from neuro_code.application.sessions.working_set import SessionWorkingSetApplicationService
 from neuro_code.domain.conversation.messages import SessionItem
@@ -677,14 +676,12 @@ class SessionApplicationService:
     def bind_runner(
         self,
         runner: SessionTurnRunner,
-        *,
-        ultracode_delegate: UltracodeDelegate | None = None,
     ) -> SessionTurnService:
         """Create a non-owning turn facade for an existing binding runner.
 
         为已有绑定运行器创建一个不拥有其生命周期的回合门面."""
 
-        return SessionTurnService(runner, ultracode_delegate=ultracode_delegate)
+        return SessionTurnService(runner)
 
 
 __all__ = [

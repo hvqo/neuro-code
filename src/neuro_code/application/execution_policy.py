@@ -169,26 +169,6 @@ class ExecutionBudgetPolicy:
         return NORMAL_EXECUTION_BUDGET
 
     @staticmethod
-    def for_ultracode_main_max(
-        budget: ExecutionBudget,
-        source: ExecutionBudgetSource,
-    ) -> ExecutionBudget:
-        """Resolve the request budget for an Ultracode ``MAIN_MAX`` turn.
-
-        Only an omitted profile receives the deeper Ultracode budget.  An
-        explicit profile or ``--max-steps`` remains authoritative.
-
-        解析 Ultracode ``MAIN_MAX`` 回合的请求预算。只有省略档位时才使用更深
-        的 Ultracode 预算; 显式档位或 ``--max-steps`` 始终保持其权威性。
-        """
-
-        if not isinstance(budget, ExecutionBudget):
-            raise TypeError("budget must be an ExecutionBudget")
-        if not isinstance(source, ExecutionBudgetSource):
-            raise TypeError("source must be an ExecutionBudgetSource")
-        return DEEP_EXECUTION_BUDGET if source is ExecutionBudgetSource.IMPLICIT_PROFILE else budget
-
-    @staticmethod
     def from_max_steps(max_steps: int) -> ExecutionBudget:
         """Map the legacy step option to the complete ordinary budget.
 

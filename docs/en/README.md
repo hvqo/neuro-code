@@ -279,12 +279,10 @@ to provider-reported input/output token usage after a model step. A configured
 `context_window_tokens` value supplies the denominator. When no capacity is
 configured, the bar shows the known token use without inventing a percentage.
 Managed provider details expose this local capability field so every configured
-model can supply its own real denominator. When a requested effort has a different
-implemented policy, the status projection shows both values, for example
-`ultracode → max`. Its text updates with the selected UI language.
+model can supply its own real denominator. Its text updates with the selected UI language.
 
 Typing `/` shows command syntax and parameter hints. The suggestions include
-the six effort values, four modes, and currently selectable provider profile names; free
+the five effort values, four modes, and currently selectable provider profile names; free
 text commands display placeholders such as `SESSION_ID`, `QUERY`, and `TITLE`.
 `Tab` applies the first valid completion while ordinary prompt text and modal
 focus traversal retain their normal behavior.
@@ -324,7 +322,7 @@ redirect its stored key to another endpoint. The storage port is replaceable
 by a future OS-keychain adapter; the current credential file is not encrypted
 at rest.
 
-Use `Ctrl+E`, bare `/effort`, or bare `/reasoning` to open the six-level effort
+Use `Ctrl+E`, bare `/effort`, or bare `/reasoning` to open the five-level effort
 picker. `/effort LEVEL` and `/reasoning LEVEL` select directly, and `--effort
 LEVEL` selects a level for an interactive launch or headless run. A TUI change
 is saved as a user preference and is reapplied after a later launch, profile
@@ -339,38 +337,11 @@ turn is active and applies from the next model step.
 | `medium` | ◐ | Routine inspection, self-review, and focused verification |
 | `high` | ● | Deeper investigation and proactive regression checks; the default |
 | `xhigh` | ⬤ | Difficult edge cases, challenged assumptions, and multiple validation passes |
-| `max` | ◆ | Maximum ordinary single-agent depth with broad but bounded verification |
-| `ultracode` | ⚡ | Application-owned bounded delegation to exactly one `MAIN_MAX` or `BOUNDED_SWARM` path |
+| `max` | ◆ | Maximum single-agent depth with broad but bounded verification |
 
 These levels are Neuro Code application policies, not claims about a
-provider's private reasoning controls. `max` remains the deepest ordinary
-single-agent policy. An explicit `ultracode` turn enters the application-owned
-bounded delegation service, whose current decision policy is a fixed marker
-heuristic for parallel/decomposition, cross-file, and research wording—not a
-semantic or model classifier—and durably chooses exactly one `MAIN_MAX` or
-`BOUNDED_SWARM` branch. `MAIN_MAX` uses the existing normal Agent runtime and
-`BOUNDED_SWARM` uses the existing bounded Swarm composition. The interactive
-TUI binds this entry once as a dormant delegate and checks the current effort
-on every user turn, so `max` ↔ `ultracode` can switch without recreating the
-turn service; ordinary efforts never delegate. Provider adapters never receive
-an invented native `ultracode` value: the ordinary main branch uses the
-existing provider-compatible `max` projection or omission. The delegation
-decision, downstream identity, and parent-visible result are recovery-safe
-and are not automatically switched or replayed. See [ADR 0027](adr/0027-semantic-tui-and-application-reasoning-effort.md)
-and [ADR 0141](adr/0141-automatic-ultracode-delegation.md).
-
-The router also recognizes repository/project-wide scope together with an
-explicit improvement intent (for example, “Analyze this entire codebase and
-identify areas that should be improved.”); that combination may select
-`BOUNDED_SWARM`. Narrow function/file debugging or optimization remains
-`MAIN_MAX`, and the existing Swarm objective byte limit still wins. Ordinary
-execution defaults to `normal` (48 model calls); an omitted profile gives an
-Ultracode `MAIN_MAX` request the deeper 96-call budget, while explicit
-`--execution-profile normal`, `deep`, or `--max-steps N` remains authoritative.
-That Ultracode budget is request-scoped and durably snapshotted for recovery;
-an incompatible legacy non-terminal record fails closed, while completed
-replay remains unchanged. A typed `BUDGET_LIMITED` notice reports its reason
-and usage when available; `STUCK` keeps its existing notice.
+provider's private reasoning controls. `max` is the deepest single-agent
+policy. See [ADR 0027](adr/0027-semantic-tui-and-application-reasoning-effort.md).
 
 Ordinary Agent execution uses the `normal` budget profile by default (48 model
 calls, 48 tool rounds, and 192 tool calls). `--execution-profile deep` selects

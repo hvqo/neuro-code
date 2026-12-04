@@ -33,18 +33,6 @@ from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.tools import Tool
 from neuro_code.application.ports.workspace import WorkspaceIdentity
 from neuro_code.application.runtime.agent import AgentRunResult, AgentRuntime, EventSink
-from neuro_code.application.runtime.final_response import (
-    FinalResponseContract,
-    ResponseSource,
-)
-from neuro_code.application.runtime.finalization import (
-    FinalizationEvidence,
-    deterministic_fallback_result,
-)
-from neuro_code.application.runtime.verification import (
-    VerificationReport,
-    VerificationTracker,
-)
 from neuro_code.application.sessions.execution_queries import (
     LoadExecutionRecordRequest,
     SessionExecutionQueryService,
@@ -76,20 +64,14 @@ from neuro_code.application.sessions.task_queries import (
 from neuro_code.domain.background_tasks.models import BackgroundWakeState
 from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
 from neuro_code.domain.conversation.interaction_mode import InteractionMode
-from neuro_code.domain.conversation.messages import ContentPart, Message, Role, SessionItem
+from neuro_code.domain.conversation.messages import ContentPart, SessionItem
 from neuro_code.domain.conversation.prompt_continuity import ModelRequestSource
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.execution import (
-    AgentExecutionOutcome,
     AgentExecutionStatus,
     ExecutionBudget,
     SessionExecutionRecord,
-    SupervisorReasonCode,
     TurnCancellationPolicy,
-    TurnInput,
-    TurnRecoveryAttempt,
-    TurnRecoveryResolution,
-    TurnRecoveryStatus,
     TurnSource,
     VerificationRequirementsSnapshot,
 )
@@ -99,10 +81,6 @@ from neuro_code.domain.session_tasks import (
     SessionTask,
     SessionTaskKind,
     SessionTaskStatus,
-)
-from neuro_code.domain.ultracode import (
-    MAX_ULTRACODE_RESULT_BYTES,
-    UltracodeDelegationDecision,
 )
 from neuro_code.domain.workspace_undo import (
     WorkspaceUndoReason,
@@ -397,21 +375,19 @@ class AgentConversation:
         requirements: VerificationRequirementsSnapshot | None,
         *,
         turn_source: TurnSource,
-        ultracode_execution_id: str | None,
     ) -> VerificationRequirementsSnapshot | None:
         """Produce requirements only for fresh, user-facing normal turns.
 
         SessionTurnService normally resolves this before reaching the
         conversation.  The conversation keeps the same policy at the lower
-        application seam for direct plan/session callers, while recovery and
-        internal orchestration paths remain explicit pass-throughs.
+        application seam for direct plan/session callers, while recovery
+        paths remain explicit pass-throughs.
         """
 
         if (
             requirements is None
             and self._runtime.normal_requirements_enabled
             and turn_source is TurnSource.USER
-            and ultracode_execution_id is None
         ):
             return NormalTurnRequirementsPolicy.resolve(None)
         return requirements
@@ -426,7 +402,6 @@ class AgentConversation:
         turn_source: TurnSource = TurnSource.USER,
         model_request_source: ModelRequestSource | None = None,
         turn_id: str | None = None,
-        ultracode_execution_id: str | None = None,
         verification_requirements: VerificationRequirementsSnapshot | None = None,
         verification_workspace_mutation_id: str | None = None,
         resume_existing_attempt: bool = False,
@@ -435,14 +410,12 @@ class AgentConversation:
         verification_requirements = self._resolve_new_normal_turn_requirements(
             verification_requirements,
             turn_source=turn_source,
-            ultracode_execution_id=ultracode_execution_id,
         )
         async with self._turn_lock:
             verification_handoff = None
             if (
                 verification_workspace_mutation_id is None
                 and turn_source is TurnSource.USER
-                and ultracode_execution_id is None
                 and self._workspace_undo is not None
             ):
                 verification_handoff = await self._workspace_undo.prepare_verification_handoff(
@@ -471,7 +444,6 @@ class AgentConversation:
                     "source_context_affinity": self._source_context_affinity,
                     "session_id": self._session_id,
                     "turn_id": turn_id,
-                    "ultracode_execution_id": ultracode_execution_id,
                     "cancellation_policy": cancellation_policy,
                     "turn_source": turn_source,
                     "model_request_source": model_request_source,
@@ -484,8 +456,6 @@ class AgentConversation:
                     )
                 if resume_existing_attempt:
                     runtime_kwargs["resume_existing_attempt"] = True
-                if turn_source is TurnSource.WORKFLOW_REPAIR:
-                    runtime_kwargs["verification_command"] = None
                 if execution_budget_override is not None:
                     runtime_kwargs["execution_budget_override"] = execution_budget_override
                 result = await self._runtime.run(prompt, **runtime_kwargs)
@@ -546,481 +516,6 @@ class AgentConversation:
             self._source_model = summary.model
             self._source_context_affinity = summary.context_affinity
             return summary.id
-
-    async def commit_external_turn(
-        self,
-        prompt: str,
-        *,
-        response: str,
-        turn_id: str,
-        execution_id: str,
-        decision: UltracodeDelegationDecision,
-        content_parts: Sequence[ContentPart] = (),
-        sink: EventSink | None = None,
-        verification_requirements: VerificationRequirementsSnapshot | None = None,
-    ) -> AgentRunResult:
-        """Commit one already-produced bounded result without calling a Provider.
-
-        The exact turn identity is reused for idempotent recovery; a committed
-        turn never appends a second assistant message.
-
-        ``verification_requirements`` binds the durable ``TurnInput`` identity
-        for an already-produced external result.  It does not claim that the
-        external result was verification-aware; this boundary continues to
-        use ``EXTERNAL_RESULT`` and is not the MAIN_MAX verification path.
-
-        在不调用 Provider 的前提下提交一个已生成的有界结果.恢复时复用精确回合身份,
-        已提交回合绝不会再次追加 assistant 消息。
-        """
-
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("external turn prompt must not be empty")
-        if (
-            not isinstance(response, str)
-            or not response.strip()
-            or len(response.encode("utf-8")) > MAX_ULTRACODE_RESULT_BYTES
-        ):
-            raise ConfigurationError(
-                "external turn response is outside the bounded result contract"
-            )
-        if not isinstance(turn_id, str) or not turn_id.strip():
-            raise ValueError("external turn id must not be empty")
-        if not isinstance(execution_id, str) or not execution_id.strip():
-            raise ValueError("external execution id must not be empty")
-        if not isinstance(decision, UltracodeDelegationDecision):
-            raise TypeError("external turn decision must be canonical")
-        parts = tuple(content_parts)
-        if not all(isinstance(part, ContentPart) for part in parts):
-            raise TypeError("external turn content parts must be canonical")
-
-        response_contract = FinalResponseContract.committed(
-            response,
-            source=ResponseSource.EXTERNAL_RESULT,
-        )
-        return await self._commit_synthetic_turn(
-            prompt,
-            response=response,
-            turn_id=turn_id,
-            execution_id=execution_id,
-            decision=decision,
-            content_parts=parts,
-            sink=sink,
-            verification_requirements=verification_requirements,
-            response_contract=response_contract,
-            persist_response_event=False,
-        )
-
-    async def commit_deterministic_turn(
-        self,
-        prompt: str,
-        *,
-        turn_id: str,
-        execution_id: str,
-        decision: UltracodeDelegationDecision,
-        content_parts: Sequence[ContentPart] = (),
-        verification_requirements: VerificationRequirementsSnapshot | None = None,
-        verification_workspace_mutation_id: str | None = None,
-        workspace_changes: Sequence[str] = (),
-        unverified_items: Sequence[str] = (),
-        blocker: str | None = None,
-        sink: EventSink | None = None,
-    ) -> AgentRunResult:
-        """Commit a parent-owned, evidence-only fallback without a Provider.
-
-        This is deliberately a session-owner seam.  Ultracode may report why
-        adoption failed, but it cannot write assistant history or completion
-        events itself.  The tracker creates the bounded report, and the
-        deterministic fallback is committed through the same atomic turn path
-        as every other final response.
-        """
-
-        tracker = VerificationTracker(requirements=verification_requirements)
-        if verification_workspace_mutation_id is not None:
-            tracker.record_workspace_mutation()
-        report = tracker.report()
-        evidence = FinalizationEvidence(
-            SupervisorReasonCode.NONE,
-            workspace_changes=tuple(workspace_changes),
-            verification=report.confirmed_items,
-            unverified_items=(
-                *report.unverified_items,
-                *tuple(unverified_items),
-                "No additional verification should be claimed without recorded evidence.",
-            ),
-            blocker=blocker,
-            uncertainty=(
-                "The final response is limited to evidence already recorded in the conversation.",
-            ),
-            verification_state=report.state,
-            verification_evidence=report.evidence,
-            verification_workspace_generation=report.workspace_generation,
-            requirement_evaluations=report.requirement_evaluations,
-        )
-        finalization = deterministic_fallback_result(evidence)
-        response_contract = FinalResponseContract.committed(
-            finalization.response,
-            source=ResponseSource.DETERMINISTIC_FALLBACK,
-            verification=report,
-        )
-        parts = tuple(content_parts)
-        if not all(isinstance(part, ContentPart) for part in parts):
-            raise TypeError("deterministic turn content parts must be canonical")
-        return await self._commit_synthetic_turn(
-            prompt,
-            response=finalization.response,
-            turn_id=turn_id,
-            execution_id=execution_id,
-            decision=decision,
-            content_parts=parts,
-            sink=sink,
-            verification_requirements=verification_requirements,
-            verification_workspace_mutation_id=verification_workspace_mutation_id,
-            response_contract=response_contract,
-            verification=report,
-            persist_response_event=True,
-        )
-
-    async def _commit_synthetic_turn(
-        self,
-        prompt: str,
-        *,
-        response: str,
-        turn_id: str,
-        execution_id: str,
-        decision: UltracodeDelegationDecision,
-        content_parts: Sequence[ContentPart],
-        sink: EventSink | None,
-        verification_requirements: VerificationRequirementsSnapshot | None,
-        verification_workspace_mutation_id: str | None = None,
-        response_contract: FinalResponseContract,
-        verification: VerificationReport | None = None,
-        persist_response_event: bool,
-    ) -> AgentRunResult:
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("synthetic turn prompt must not be empty")
-        if (
-            not isinstance(response, str)
-            or not response.strip()
-            or len(response.encode("utf-8")) > MAX_ULTRACODE_RESULT_BYTES
-        ):
-            raise ConfigurationError(
-                "synthetic turn response is outside the bounded result contract"
-            )
-        if not isinstance(turn_id, str) or not turn_id.strip():
-            raise ValueError("synthetic turn id must not be empty")
-        if not isinstance(execution_id, str) or not execution_id.strip():
-            raise ValueError("synthetic execution id must not be empty")
-        if not isinstance(decision, UltracodeDelegationDecision):
-            raise TypeError("synthetic turn decision must be canonical")
-        if not isinstance(response_contract, FinalResponseContract):
-            raise TypeError("response_contract must be a FinalResponseContract")
-        if not response_contract.is_committed or response_contract.response != response:
-            raise ConfigurationError("synthetic turn requires a matching committed response")
-
-        async with self._turn_lock:
-            session_id = self._session_id
-            if session_id is None:
-                summary = await SessionLifecycleService(self._store).start_session(
-                    StartSessionRequest(
-                        str(self._runtime.cwd),
-                        self._runtime.provider_name,
-                        self._runtime.model_name,
-                        self._runtime.context_affinity,
-                        self._runtime.sandbox_profile,
-                        self.project_id,
-                    )
-                )
-                session_id = summary.id
-                self._session_id = session_id
-                self._source_provider = summary.provider
-                self._source_model = summary.model
-                self._source_context_affinity = summary.context_affinity
-
-            turn_input = TurnInput(
-                prompt,
-                tuple(content_parts),
-                TurnSource.USER,
-                verification_requirements=verification_requirements,
-                verification_workspace_mutation_id=verification_workspace_mutation_id,
-            )
-            attempts = await self._store.load_turn_attempts(session_id)
-            attempt = next((item for item in attempts if item.turn_id == turn_id), None)
-            if attempt is not None:
-                if attempt.input_fingerprint != turn_input.fingerprint:
-                    raise ConfigurationError("synthetic turn identity is bound to different input")
-                if attempt.resolution is TurnRecoveryResolution.COMMITTED:
-                    completion = await self._load_committed_completion(
-                        session_id,
-                        turn_id,
-                        execution_id,
-                    )
-                    stored_response = completion.get("response") if completion is not None else None
-                    if not isinstance(stored_response, str) or not stored_response.strip():
-                        raise ConfigurationError("synthetic turn committed result is missing")
-                    if stored_response != response:
-                        raise ConfigurationError("synthetic turn result identity conflicts")
-                    stored_contract = (
-                        FinalResponseContract.from_completion_metadata(stored_response, completion)
-                        if completion is not None
-                        else response_contract
-                    )
-                    await self._reload_execution_record()
-                    return await self._external_result(
-                        session_id,
-                        stored_response,
-                        turn_id,
-                        sink=sink,
-                        emit_completion=True,
-                        response_contract=stored_contract,
-                    )
-                if (
-                    attempt.resolution is not None
-                    or attempt.status is TurnRecoveryStatus.INDETERMINATE
-                ):
-                    raise ConfigurationError(
-                        "synthetic turn is already resolved or indeterminate; replay is disabled"
-                    )
-            else:
-                if any(item.resolution is None for item in attempts):
-                    raise ConfigurationError(
-                        "session has another unresolved turn; synthetic replay is disabled"
-                    )
-                await self._store.start_turn_attempt(
-                    TurnRecoveryAttempt.create(
-                        turn_id=turn_id,
-                        session_id=session_id,
-                        input=turn_input,
-                        accepted_at=datetime.now(UTC),
-                    )
-                )
-
-            current_items = tuple(
-                await SessionItemQueryService(self._store).load_session_items(
-                    LoadSessionItemsRequest(session_id)
-                )
-            )
-            if not any(isinstance(item, Message) for item in current_items):
-                current_items = (*current_items, Message(Role.SYSTEM, self._runtime.system_prompt))
-            user_message = Message(Role.USER, prompt, content_parts=tuple(content_parts))
-            assistant_message = Message(Role.ASSISTANT, response)
-            result_items = (*current_items, user_message, assistant_message)
-            sequence = await self._store.next_event_sequence(session_id)
-            response_event = (
-                AgentEvent.create(sequence, AgentEventKind.TEXT_DELTA, {"text": response})
-                if persist_response_event
-                else None
-            )
-            completion_sequence = sequence + 1 if response_event is not None else sequence
-            event_data: dict[str, object] = {
-                "turn_id": turn_id,
-                "ultracode_execution_id": execution_id,
-                "ultracode_decision": decision.value,
-                "response": response,
-                "step": 0,
-                **response_contract.to_completion_metadata(),
-            }
-            if response_contract.source is ResponseSource.EXTERNAL_RESULT:
-                event_data["external_execution"] = True
-            event = AgentEvent.create(
-                completion_sequence,
-                AgentEventKind.TURN_COMPLETED,
-                event_data,
-            )
-            outcome = AgentExecutionOutcome(
-                AgentExecutionStatus.COMPLETED,
-                None,
-                finalized=False,
-                recoverable=False,
-            )
-            record = SessionExecutionRecord(outcome, completion_sequence, event.created_at)
-            await self._store.finalize_turn(
-                session_id,
-                event,
-                result_items,
-                record,
-                turn_id,
-                committed_response_event=response_event,
-            )
-            self._items = tuple(result_items)
-            self._execution_record = record
-            await self._reload_provider_origin()
-            return await self._external_result(
-                session_id,
-                response,
-                turn_id,
-                sink=sink,
-                completion_event=event,
-                response_event=response_event,
-                verification=verification,
-                response_contract=response_contract,
-            )
-
-    async def replay_committed_turn(
-        self,
-        prompt: str,
-        *,
-        turn_id: str,
-        execution_id: str,
-        content_parts: Sequence[ContentPart] = (),
-        verification_requirements: VerificationRequirementsSnapshot | None = None,
-        verification_workspace_mutation_id: str | None = None,
-        sink: EventSink | None = None,
-    ) -> AgentRunResult:
-        """Project an already committed parent turn without committing again.
-
-        Recovery reuses the durable completion and its metadata.  It never
-        calls a provider, creates a second attempt, or turns a missing legacy
-        verification report into a successful one.
-        """
-
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("committed turn prompt must not be empty")
-        if not isinstance(turn_id, str) or not turn_id.strip():
-            raise ValueError("committed turn id must not be empty")
-        if not isinstance(execution_id, str) or not execution_id.strip():
-            raise ValueError("committed execution id must not be empty")
-        parts = tuple(content_parts)
-        if not all(isinstance(part, ContentPart) for part in parts):
-            raise TypeError("committed turn content parts must be canonical")
-
-        async with self._turn_lock:
-            session_id = self._session_id
-            if session_id is None:
-                raise ConfigurationError("committed turn recovery requires a persisted session")
-            turn_input = TurnInput(
-                prompt,
-                parts,
-                TurnSource.USER,
-                verification_requirements=verification_requirements,
-                verification_workspace_mutation_id=verification_workspace_mutation_id,
-            )
-            attempts = await self._store.load_turn_attempts(session_id)
-            attempt = next((item for item in attempts if item.turn_id == turn_id), None)
-            if attempt is None or attempt.resolution is not TurnRecoveryResolution.COMMITTED:
-                raise ConfigurationError("committed turn recovery requires a committed attempt")
-            if attempt.input_fingerprint != turn_input.fingerprint:
-                raise ConfigurationError("committed turn identity is bound to different input")
-            completion = await self._load_committed_completion(
-                session_id,
-                turn_id,
-                execution_id,
-            )
-            if completion is None:
-                raise ConfigurationError("committed turn result is missing its exact response")
-            response = completion.get("response")
-            if not isinstance(response, str) or not response.strip():
-                raise ConfigurationError("committed turn result is missing its exact response")
-            await self._reload_execution_record()
-            return await self._external_result(
-                session_id,
-                response,
-                turn_id,
-                sink=sink,
-                emit_completion=True,
-                response_contract=FinalResponseContract.from_completion_metadata(
-                    response,
-                    completion,
-                ),
-            )
-
-    async def _load_external_response(
-        self,
-        session_id: str,
-        turn_id: str,
-        execution_id: str,
-    ) -> str | None:
-        completion = await self._load_committed_completion(session_id, turn_id, execution_id)
-        response = completion.get("response") if completion is not None else None
-        return response if isinstance(response, str) and response.strip() else None
-
-    async def _load_committed_completion(
-        self,
-        session_id: str,
-        turn_id: str,
-        execution_id: str,
-    ) -> dict[str, object] | None:
-        for raw_event in await self._store.load_events(session_id):
-            if raw_event.get("kind") != AgentEventKind.TURN_COMPLETED.value:
-                continue
-            data = raw_event.get("data")
-            if not isinstance(data, dict):
-                continue
-            if data.get("turn_id") != turn_id or data.get("ultracode_execution_id") != execution_id:
-                continue
-            response = data.get("response")
-            if isinstance(response, str) and response.strip():
-                return data
-        return None
-
-    async def _external_result(
-        self,
-        session_id: str,
-        response: str,
-        turn_id: str,
-        *,
-        sink: EventSink | None,
-        completion_event: AgentEvent | None = None,
-        response_event: AgentEvent | None = None,
-        emit_completion: bool = False,
-        response_contract: FinalResponseContract | None = None,
-        verification: VerificationReport | None = None,
-    ) -> AgentRunResult:
-        if response_contract is None:
-            response_contract = FinalResponseContract.committed(
-                response,
-                source=ResponseSource.EXTERNAL_RESULT,
-            )
-        elif response_contract.response != response or not response_contract.is_committed:
-            raise ConfigurationError("replayed turn response contract is invalid")
-        delta = response_event or AgentEvent.create(
-            0, AgentEventKind.TEXT_DELTA, {"text": response}
-        )
-        events: list[AgentEvent] = [delta]
-        if sink is not None:
-            outcome = sink(delta)
-            if inspect.isawaitable(outcome):
-                await outcome
-        if completion_event is not None:
-            events.append(completion_event)
-            if sink is not None:
-                outcome = sink(completion_event)
-                if inspect.isawaitable(outcome):
-                    await outcome
-        elif emit_completion and sink is not None:
-            replay_event = AgentEvent.create(
-                0,
-                AgentEventKind.TURN_COMPLETED,
-                {
-                    "turn_id": turn_id,
-                    "external_replay": True,
-                    **response_contract.to_completion_metadata(),
-                },
-            )
-            events.append(replay_event)
-            outcome = sink(replay_event)
-            if inspect.isawaitable(outcome):
-                await outcome
-        items = tuple(
-            await SessionItemQueryService(self._store).load_session_items(
-                LoadSessionItemsRequest(session_id)
-            )
-        )
-        self._items = items
-        result = AgentRunResult(
-            session_id,
-            response,
-            tuple(item for item in items if isinstance(item, Message)),
-            items,
-            tuple(events),
-            0,
-            self.plan,
-            self._execution_record.outcome if self._execution_record is not None else None,
-            turn_id,
-            response_contract=response_contract,
-            verification=verification,
-        )
-        self._schedule_project_memory_extraction(result, turn_source=TurnSource.USER)
-        return result
 
     async def inspect_recovery(self) -> tuple[TurnRecoveryInspection, ...]:
         """Return bounded durable recovery state without taking action."""
@@ -1344,7 +839,6 @@ class AgentConversation:
                 verification_requirements = self._resolve_new_normal_turn_requirements(
                     None,
                     turn_source=TurnSource.USER,
-                    ultracode_execution_id=None,
                 )
                 result = await self._runtime.run(
                     PLAN_EXECUTION_PROMPT,

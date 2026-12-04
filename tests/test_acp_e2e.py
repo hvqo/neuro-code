@@ -97,7 +97,13 @@ class ProviderServer:
                     (
                         "call-command",
                         "bash",
-                        {"command": "printf command-ok > command.txt"},
+                        {
+                            "command": (
+                                f'"{sys.executable}" -c '
+                                '"from pathlib import Path; '
+                                "Path('command.txt').write_text('command-ok', encoding='utf-8')\""
+                            )
+                        },
                     ),
                 ]
                 tool_calls = [

@@ -205,7 +205,7 @@ def test_change_report_is_bounded_to_workspace_files_and_redacts_secrets(tmp_pat
 
     source.write_text('API_KEY = "new-secret-value"\nprint("new")\n', encoding="utf-8")
     removed.unlink()
-    sensitive.write_text("TOKEN=new-sensitive-value\n", encoding="utf-8")
+    sensitive.write_text("TOKEN=new-sensitive-value-updated\n", encoding="utf-8")
     (tmp_path / "created.txt").write_text("created\n", encoding="utf-8")
     ignored.write_text("new\n", encoding="utf-8")
     after = capture_workspace_snapshot(tmp_path)

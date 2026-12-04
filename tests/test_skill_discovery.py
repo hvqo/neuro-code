@@ -858,7 +858,7 @@ class TestSkillTracker:
     def test_current_result_reruns_discovery(self, tmp_path: Path) -> None:
         workspace = _make_workspace(tmp_path)
         discovery = FilesystemSkillDiscovery()
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         tracker = SkillTracker(discovery=discovery, workspace_root=workspace)
         result = tracker.current_result()
@@ -873,7 +873,7 @@ class TestSkillTracker:
     def test_workspace_root_property(self, tmp_path: Path) -> None:
         workspace = _make_workspace(tmp_path)
         discovery = FilesystemSkillDiscovery()
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         tracker = SkillTracker(discovery=discovery, workspace_root=workspace)
         assert tracker.workspace_root == workspace.resolve()
@@ -1584,7 +1584,7 @@ class TestSkillTrackerDynamicTarget:
     测试 SkillTracker 的移动目标行为 (check_path / current_result)."""
 
     def test_initial_target_defaults_to_workspace_root(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         discovery = FilesystemSkillDiscovery()
@@ -1592,7 +1592,7 @@ class TestSkillTrackerDynamicTarget:
         assert tracker.target == workspace.resolve()
 
     def test_initial_target_can_be_set(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         sub = workspace / "src" / "foo"
@@ -1606,7 +1606,7 @@ class TestSkillTrackerDynamicTarget:
         assert tracker.target == sub.resolve()
 
     def test_check_path_updates_target(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         sub = workspace / "src" / "foo"
@@ -1617,7 +1617,7 @@ class TestSkillTrackerDynamicTarget:
         assert tracker.target == sub.resolve()
 
     def test_check_path_file_uses_parent(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         sub = workspace / "src" / "foo"
@@ -1630,7 +1630,7 @@ class TestSkillTrackerDynamicTarget:
         assert tracker.target == sub.resolve()
 
     def test_check_path_outside_workspace_ignored(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         outside = tmp_path / "outside"
@@ -1642,7 +1642,7 @@ class TestSkillTrackerDynamicTarget:
         assert tracker.target == workspace.resolve()
 
     def test_initial_target_outside_workspace_falls_back(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         outside = tmp_path / "outside"
@@ -1659,7 +1659,7 @@ class TestSkillTrackerDynamicTarget:
     def test_check_path_resolve_error_ignored(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         discovery = FilesystemSkillDiscovery()
@@ -1677,7 +1677,7 @@ class TestSkillTrackerDynamicTarget:
         assert tracker.target == workspace.resolve()
 
     def test_current_result_uses_target(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         _make_nested_skill(workspace, "src/foo", ".neuro", "nested")
@@ -1693,7 +1693,7 @@ class TestSkillTrackerDynamicTarget:
         assert result.files[0].name == "nested"
 
     def test_target_moves_between_subtrees(self, tmp_path: Path) -> None:
-        from neuro_code.application.runtime.skill_tracker import SkillTracker
+        from neuro_code.application.memory.skill_tracker import SkillTracker
 
         workspace = _make_workspace(tmp_path)
         _make_nested_skill(workspace, "src/foo", ".neuro", "foo-skill")

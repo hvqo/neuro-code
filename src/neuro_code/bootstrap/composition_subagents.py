@@ -10,11 +10,7 @@ application facades from the active composition.
 from __future__ import annotations
 
 import os
-from typing import cast
 
-from neuro_code.application.ports.parent_context_relay import ParentContextRelayStore
-from neuro_code.application.ports.writable_subagent import WritableSubagentLeaseStore
-from neuro_code.application.sessions.binding import ConversationBinding
 from neuro_code.application.sessions.subagent_lifecycle import (
     SubagentRelationshipLifecycleService,
 )
@@ -30,19 +26,8 @@ from neuro_code.application.workflows.subagent_capabilities import (
     MAX_SUBAGENT_CAPABILITY_STEPS,
     SubagentCapabilitySet,
 )
-from neuro_code.application.workflows.subagent_scheduler import (
-    MAX_SUBAGENT_PARALLELISM,
-    ScopedSubagentRuntimeFactory,
-    SubagentScheduler,
-)
-from neuro_code.application.workflows.writable_subagent import (
-    WritableSubagentApplicationService,
-)
 from neuro_code.bootstrap.composition_contracts import CompositionRootMixin
-from neuro_code.bootstrap.subagent import (
-    CompositionReadOnlySubagentRuntimeFactory,
-    CompositionWritableSubagentRuntimeFactory,
-)
+from neuro_code.bootstrap.subagent import CompositionReadOnlySubagentRuntimeFactory
 from neuro_code.infrastructure.tools.registry import default_tool_registry
 from neuro_code.shared.errors import ConfigurationError
 
@@ -94,77 +79,6 @@ class CompositionSubagentMixin(CompositionRootMixin):
             factory,
             global_policy=self.subagent_global_policy(),
             requested_capability_factory=factory.requested_capabilities,
-            timeout_seconds=timeout_seconds,
-        )
-
-    def create_writable_subagent_service(
-        self: CompositionRootMixin,
-        *,
-        parent_binding: ConversationBinding,
-        timeout_seconds: float = 120.0,
-    ) -> WritableSubagentApplicationService:
-        """Create the explicit internal serialized writable-subagent slice."""
-
-        if not isinstance(parent_binding, ConversationBinding):
-            raise ConfigurationError("writable subagent parent binding is required")
-        if not isinstance(parent_binding.capabilities, SubagentCapabilitySet):
-            raise ConfigurationError(
-                "writable subagent parent binding capability metadata is missing"
-            )
-        parent_session_id = parent_binding.runner.session_id
-        if not isinstance(parent_session_id, str) or not parent_session_id.strip():
-            raise ConfigurationError("writable subagent parent binding session identity is missing")
-
-        worktrees = self.create_worktree_service()
-        checkpoints = self.create_workspace_checkpoint_service()
-        factory = CompositionWritableSubagentRuntimeFactory(self)
-        return WritableSubagentApplicationService(
-            self.store,
-            cast(WritableSubagentLeaseStore, self.store),
-            worktrees,
-            checkpoints,
-            factory,
-            parent_binding=parent_binding,
-            global_policy=self.subagent_global_policy(),
-            relay_store=cast(ParentContextRelayStore, self.store),
-            redaction_values=self.config.redaction_values(os.environ),
-            timeout_seconds=timeout_seconds,
-        )
-
-    def create_subagent_scheduler(
-        self: CompositionRootMixin,
-        factory: ScopedSubagentRuntimeFactory,
-        *,
-        parent_capabilities: SubagentCapabilitySet | None = None,
-        parent_binding: ConversationBinding | None = None,
-        global_policy: SubagentCapabilitySet | None = None,
-        max_parallel: int = MAX_SUBAGENT_PARALLELISM,
-        max_retries: int = 0,
-        timeout_seconds: float | None = None,
-    ) -> SubagentScheduler:
-        """Create an opt-in scheduler with explicit capability authorities."""
-
-        if parent_binding is not None:
-            if parent_binding.capabilities is None:
-                raise ConfigurationError("parent binding capability metadata is missing")
-            if (
-                parent_capabilities is not None
-                and parent_capabilities != parent_binding.capabilities
-            ):
-                raise ConfigurationError("parent capability metadata conflicts with binding")
-            parent_capabilities = parent_binding.capabilities
-        if parent_capabilities is None:
-            raise ConfigurationError("parent subagent capability metadata is required")
-        owned_global_policy = self.subagent_global_policy()
-        if global_policy is not None and global_policy != owned_global_policy:
-            raise ConfigurationError("global subagent capability policy is not composition-owned")
-
-        return SubagentScheduler(
-            factory,
-            parent_capabilities=parent_capabilities,
-            global_policy=owned_global_policy,
-            max_parallel=max_parallel,
-            max_retries=max_retries,
             timeout_seconds=timeout_seconds,
         )
 

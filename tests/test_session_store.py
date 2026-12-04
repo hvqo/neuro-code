@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import multiprocessing
 import os
 import sqlite3
@@ -323,133 +322,6 @@ class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone((await store.get_session(first)).project_id)
             self.assertEqual(await store.load_session_items(first), [])
 
-    async def test_project_schema_migrates_from_v34(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "sessions.db"
-            store = SqliteSessionStore(database)
-            await store.initialize()
-            session_id = await store.create_session("/workspace", "provider", "model")
-            connection = sqlite3.connect(database)
-            connection.execute("DROP TABLE session_projects")
-            connection.execute("UPDATE schema_meta SET version = 34 WHERE singleton = 1")
-            connection.commit()
-            connection.close()
-
-            migrated = SqliteSessionStore(database)
-            await migrated.initialize()
-
-            connection = sqlite3.connect(database)
-            self.assertEqual(
-                connection.execute(
-                    "SELECT version FROM schema_meta WHERE singleton = 1"
-                ).fetchone(),
-                (SCHEMA_VERSION,),
-            )
-            self.assertIn(
-                "session_projects",
-                {
-                    str(row[0])
-                    for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    ).fetchall()
-                },
-            )
-            connection.close()
-
-            project = await migrated.create_project("Migrated", "/workspace")
-            self.assertEqual(
-                (await migrated.assign_session_project(session_id, project.id)).project_id,
-                project.id,
-            )
-
-    async def test_delete_session_purges_owned_orchestration_records(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "sessions.db"
-            store = SqliteSessionStore(database)
-            await store.initialize()
-            session_id = await store.create_session("/workspace", "provider", "model")
-
-            connection = sqlite3.connect(database)
-            self.addCleanup(connection.close)
-            connection.execute("PRAGMA foreign_keys = ON")
-            connection.execute(
-                """
-                INSERT INTO task_dags(
-                    dag_id, parent_session_id, definition_fingerprint, state,
-                    generation, created_at, updated_at
-                ) VALUES ('dag-1', ?, 'fingerprint', 'completed', 0, '2026-09-21', '2026-09-21')
-                """,
-                (session_id,),
-            )
-            connection.execute(
-                """
-                INSERT INTO task_dag_nodes(
-                    dag_id, node_id, ordinal, prompt, prompt_fingerprint,
-                    dependencies_json, kind, state, generation
-                ) VALUES ('dag-1', 'node-1', 0, 'prompt', 'prompt-fingerprint', '[]',
-                          'writable_subagent', 'completed', 0)
-                """
-            )
-            connection.execute(
-                """
-                INSERT INTO orchestration_ultracode_executions(
-                    execution_id, parent_session_id, parent_turn_id, input_fingerprint,
-                    context_fingerprint, decision, downstream_id, provider_name, model_name,
-                    state, generation, owner_id, owner_pid, owner_token, lease_expires_at,
-                    created_at, updated_at
-                ) VALUES ('execution-1', ?, 'turn-1', 'input-fingerprint', 'context-fingerprint',
-                          'bounded_swarm', 'downstream-1', 'provider', 'model', 'completed', 0,
-                          'owner', 1, 'token', '2026-09-21', '2026-09-21', '2026-09-21')
-                """,
-                (session_id,),
-            )
-            connection.execute(
-                """
-                INSERT INTO result_adoptions(
-                    adoption_id, parent_session_id, plan_json, plan_fingerprint, state,
-                    owner_pid, owner_token, lease_expires_at, created_at, updated_at, version
-                ) VALUES ('adoption-1', ?, '{}', 'plan-fingerprint', 'completed', 1, 'token',
-                          '2026-09-21', '2026-09-21', '2026-09-21', 0)
-                """,
-                (session_id,),
-            )
-            connection.execute(
-                """
-                INSERT INTO result_adoption_targets(
-                    adoption_id, ordinal, target_json, path, pre_image_fingerprint,
-                    desired_fingerprint, state, updated_at, version
-                ) VALUES ('adoption-1', 0, '{}', 'src/app.py', 'before', 'after',
-                          'applied', '2026-09-21', 0)
-                """
-            )
-            connection.commit()
-            connection.close()
-
-            await store.delete_session(session_id)
-
-            remaining = sqlite3.connect(database)
-            self.addCleanup(remaining.close)
-            self.assertEqual(
-                remaining.execute("SELECT COUNT(*) FROM sessions").fetchone(),
-                (0,),
-            )
-            for table in (
-                "task_dags",
-                "task_dag_nodes",
-                "orchestration_ultracode_executions",
-                "result_adoptions",
-                "result_adoption_targets",
-            ):
-                self.assertEqual(
-                    remaining.execute(f"SELECT COUNT(*) FROM {table}").fetchone(),
-                    (0,),
-                    table,
-                )
-            self.assertEqual(remaining.execute("PRAGMA foreign_key_check").fetchall(), [])
-            # Close before the temporary directory is removed: on Windows an
-            # open connection would block unlinking sessions.db.
-            remaining.close()
-
     async def test_message_content_parts_round_trip_through_the_store(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             store = SqliteSessionStore(Path(directory) / "sessions.db")
@@ -472,79 +344,6 @@ class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(loaded, items)
             self.assertEqual(loaded[0].content_parts[1].url, image_part.url)
-
-    async def test_compaction_schema_migrates_from_v12(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "sessions.db"
-            store = SqliteSessionStore(database)
-            await store.initialize()
-            session_id = await store.create_session("/workspace", "provider", "model")
-            connection = sqlite3.connect(database)
-            connection.execute("DROP TABLE session_compaction_items")
-            connection.execute("UPDATE schema_meta SET version = 12 WHERE singleton = 1")
-            connection.commit()
-            connection.close()
-
-            migrated = SqliteSessionStore(database)
-            await migrated.initialize()
-            connection = sqlite3.connect(database)
-            self.assertEqual(
-                connection.execute(
-                    "SELECT version FROM schema_meta WHERE singleton = 1"
-                ).fetchone(),
-                (SCHEMA_VERSION,),
-            )
-            self.assertIn(
-                "session_compaction_items",
-                {
-                    row[0]
-                    for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    ).fetchall()
-                },
-            )
-            self.assertIn(
-                "session_turn_attempts",
-                {
-                    row[0]
-                    for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
-                    ).fetchall()
-                },
-            )
-            connection.close()
-            self.assertEqual(await migrated.load_compaction_items(session_id), [])
-
-    async def test_turn_attempt_schema_migrates_from_v13(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "sessions.db"
-            store = SqliteSessionStore(database)
-            await store.initialize()
-            session_id = await store.create_session("/workspace", "provider", "model")
-            connection = sqlite3.connect(database)
-            connection.execute("DROP TABLE session_turn_attempts")
-            connection.execute("UPDATE schema_meta SET version = 13 WHERE singleton = 1")
-            connection.commit()
-            connection.close()
-
-            migrated = SqliteSessionStore(database)
-            await migrated.initialize()
-            connection = sqlite3.connect(database)
-            self.assertEqual(
-                connection.execute(
-                    "SELECT version FROM schema_meta WHERE singleton = 1"
-                ).fetchone(),
-                (SCHEMA_VERSION,),
-            )
-            self.assertEqual(
-                connection.execute(
-                    "SELECT COUNT(*) FROM sqlite_master "
-                    "WHERE type = 'table' AND name = 'session_turn_attempts'"
-                ).fetchone(),
-                (1,),
-            )
-            connection.close()
-            self.assertEqual(await migrated.load_turn_attempts(session_id), [])
 
     async def test_compaction_store_fails_closed_for_owner_conflicts_and_corrupt_rows(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -724,7 +523,7 @@ class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
                 MAX_QUEUED_SESSION_TASKS,
             )
 
-    def test_connect_retries_only_transient_wal_locks_and_closes_on_failure(self) -> None:
+    def test_connect_and_enable_wal_retry_transient_locks_and_close_on_failure(self) -> None:
         store = SqliteSessionStore(Path("/unused/sessions.db"))
         retry_connection = Mock(spec=sqlite3.Connection)
         wal_attempts = 0
@@ -748,19 +547,20 @@ class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
             ) as sleep,
         ):
             self.assertIs(store._connect(), retry_connection)
+            self.assertEqual(wal_attempts, 0)
+            store._enable_wal(retry_connection)
 
         self.assertEqual(wal_attempts, 3)
         self.assertEqual(sleep.call_count, 2)
         retry_connection.close.assert_not_called()
 
+        failed_wal_connection = Mock(spec=sqlite3.Connection)
+        failed_wal_connection.execute.side_effect = sqlite3.OperationalError("disk I/O error")
+        with self.assertRaisesRegex(sqlite3.OperationalError, "disk I/O error"):
+            store._enable_wal(failed_wal_connection)
+
         failed_connection = Mock(spec=sqlite3.Connection)
-
-        def execute_with_permanent_failure(statement: str) -> Mock:
-            if statement == "PRAGMA journal_mode = WAL":
-                raise sqlite3.OperationalError("disk I/O error")
-            return Mock()
-
-        failed_connection.execute.side_effect = execute_with_permanent_failure
+        failed_connection.execute.side_effect = sqlite3.OperationalError("disk I/O error")
         with (
             patch(
                 "neuro_code.infrastructure.persistence.sqlite_session_connection.sqlite3.connect",
@@ -1310,73 +1110,6 @@ class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await store.load_execution_record(session_id))
             self.assertEqual(await store.load_events(session_id), [])
             self.assertEqual(await store.load_compaction_items(session_id), [item])
-
-    async def test_schema_v8_migration_preserves_tasks_without_plan_snapshots(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "sessions.db"
-            store = SqliteSessionStore(database)
-            await store.initialize()
-            session_id = await store.create_session("/workspace", "fixture", "model")
-            task = SessionTask(
-                "task-v8-plan",
-                SessionTaskKind.PLAN_EXECUTION,
-                SessionTaskStatus.RUNNING,
-                datetime(2026, 7, 29, 10, tzinfo=UTC),
-            )
-            await store.create_session_task(session_id, task)
-
-            connection = sqlite3.connect(database)
-            connection.executescript(
-                """
-                ALTER TABLE session_tasks RENAME TO legacy_session_tasks;
-                CREATE TABLE session_tasks (
-                    task_id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL,
-                    kind TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    started_at TEXT NOT NULL,
-                    finished_at TEXT,
-                    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
-                );
-                INSERT INTO session_tasks(task_id, session_id, kind, status, started_at, finished_at)
-                SELECT task_id, session_id, kind, status, started_at, finished_at
-                FROM legacy_session_tasks;
-                DROP TABLE legacy_session_tasks;
-                UPDATE schema_meta SET version = 8 WHERE singleton = 1;
-                """
-            )
-            connection.commit()
-            connection.close()
-
-            migrated = SqliteSessionStore(database)
-            await migrated.initialize()
-            self.assertEqual(await migrated.list_session_tasks(session_id), [task])
-
-            connection = sqlite3.connect(database)
-            self.assertEqual(
-                connection.execute(
-                    "SELECT version FROM schema_meta WHERE singleton = 1"
-                ).fetchone(),
-                (SCHEMA_VERSION,),
-            )
-            columns = {row[1] for row in connection.execute("PRAGMA table_info(session_tasks)")}
-            tables = {
-                row[0]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                ).fetchall()
-            }
-            self.assertIn("plan_snapshot_json", columns)
-            self.assertIn("session_execution_records", tables)
-            self.assertIn("session_background_wake_state", tables)
-            self.assertEqual(
-                connection.execute(
-                    "SELECT plan_snapshot_json FROM session_tasks WHERE task_id = ?",
-                    (task.task_id,),
-                ).fetchone(),
-                ("",),
-            )
-            connection.close()
 
     async def test_execution_records_are_auditable_overwritable_and_not_forked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -2073,285 +1806,135 @@ class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(SessionError, "unknown session"):
                 await store.update_session_title("missing", "Valid title")
 
-    async def test_schema_v1_is_migrated_without_rewriting_existing_sessions(self) -> None:
+    async def test_v1_baseline_schema_creates_core_tables_and_rejects_mismatched_versions(
+        self,
+    ) -> None:
+        self.assertEqual(SCHEMA_VERSION, 1)
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "sessions.db"
-            connection = sqlite3.connect(database)
-            connection.executescript(
-                """
-                CREATE TABLE schema_meta (
-                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                    version INTEGER NOT NULL
-                );
-                INSERT INTO schema_meta(singleton, version) VALUES (1, 1);
-                CREATE TABLE sessions (
-                    id TEXT PRIMARY KEY,
-                    cwd TEXT NOT NULL,
-                    provider TEXT NOT NULL,
-                    model TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    messages_json TEXT NOT NULL DEFAULT '[]'
-                );
-                CREATE TABLE events (
-                    session_id TEXT NOT NULL,
-                    sequence INTEGER NOT NULL,
-                    kind TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    data_json TEXT NOT NULL,
-                    PRIMARY KEY (session_id, sequence)
-                );
-                INSERT INTO sessions(id, cwd, provider, model)
-                VALUES ('legacy-id', '/legacy', 'xai-responses', 'xai-test-model');
-                """
-            )
-            connection.commit()
-            connection.close()
-
             store = SqliteSessionStore(database)
             await store.initialize()
 
-            summary = await store.get_session("legacy-id")
-            self.assertEqual(summary.provider, "xai-responses")
-            self.assertIsNone(summary.context_affinity)
-            self.assertIsNone(summary.sandbox_profile)
-            migrated = sqlite3.connect(database)
-            version = migrated.execute(
-                "SELECT version FROM schema_meta WHERE singleton = 1"
-            ).fetchone()
-            columns = {row[1] for row in migrated.execute("PRAGMA table_info(sessions)").fetchall()}
-            tables = {row[0] for row in migrated.execute("SELECT name FROM sqlite_master")}
-            task_columns = {
-                row[1] for row in migrated.execute("PRAGMA table_info(session_tasks)").fetchall()
-            }
-            migrated.close()
-            self.assertEqual(version, (SCHEMA_VERSION,))
-            self.assertIn("context_affinity", columns)
-            self.assertIn("sandbox_profile", columns)
-            self.assertIn("plan_json", columns)
-            self.assertIn("session_tasks", tables)
-            self.assertIn("session_plan_comments", tables)
-            self.assertIn("subagent_links", tables)
-            self.assertIn("writable_subagent_leases", tables)
-            self.assertIn("plan_snapshot_json", task_columns)
+            connection = sqlite3.connect(database)
+            try:
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT version FROM schema_meta WHERE singleton = 1"
+                    ).fetchone(),
+                    (1,),
+                )
+                tables = {
+                    str(row[0])
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    ).fetchall()
+                }
+            finally:
+                connection.close()
 
-    async def test_schema_v2_peek_is_read_only_then_migrates_as_legacy(self) -> None:
+            expected_tables = {
+                "schema_meta",
+                "session_projects",
+                "sessions",
+                "events",
+                "session_search_documents",
+                "session_search_fts",
+                "session_aliases",
+                "session_tasks",
+                "session_plan_comments",
+                "session_execution_records",
+                "session_background_wake_state",
+                "subagent_links",
+                "session_compaction_items",
+                "session_turn_attempts",
+                "session_working_sets",
+            }
+            self.assertTrue(expected_tables.issubset(tables))
+
+            # Unsupported schema versions (such as historical pre-alpha v43) fail clearly.
+            old_v43 = Path(directory) / "legacy-v43.db"
+            connection = sqlite3.connect(old_v43)
+            try:
+                connection.executescript(
+                    """
+                    CREATE TABLE schema_meta (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                        version INTEGER NOT NULL
+                    );
+                    INSERT INTO schema_meta(singleton, version) VALUES (1, 43);
+                    """
+                )
+                connection.commit()
+            finally:
+                connection.close()
+            with self.assertRaisesRegex(SessionError, "unsupported session schema version: 43"):
+                await SqliteSessionStore(old_v43).initialize()
+
+            # Incompatible pre-alpha v1 tables missing baseline columns fail clearly.
+            old_v1 = Path(directory) / "legacy-v1.db"
+            connection = sqlite3.connect(old_v1)
+            try:
+                connection.executescript(
+                    """
+                    CREATE TABLE schema_meta (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                        version INTEGER NOT NULL
+                    );
+                    INSERT INTO schema_meta(singleton, version) VALUES (1, 1);
+                    CREATE TABLE sessions (
+                        id TEXT PRIMARY KEY,
+                        cwd TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        model TEXT NOT NULL
+                    );
+                    """
+                )
+                connection.commit()
+            finally:
+                connection.close()
+            with self.assertRaisesRegex(SessionError, "incompatible legacy pre-alpha"):
+                await SqliteSessionStore(old_v1).initialize()
+
+    async def test_peek_session_sandbox_profile_is_read_only_without_mutating_database(
+        self,
+    ) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "sessions.db"
             connection = sqlite3.connect(database)
-            connection.executescript(
-                """
-                CREATE TABLE schema_meta (
-                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                    version INTEGER NOT NULL
-                );
-                INSERT INTO schema_meta(singleton, version) VALUES (1, 2);
-                CREATE TABLE sessions (
-                    id TEXT PRIMARY KEY,
-                    cwd TEXT NOT NULL,
-                    provider TEXT NOT NULL,
-                    model TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    messages_json TEXT NOT NULL DEFAULT '[]',
-                    context_affinity TEXT
-                );
-                CREATE TABLE events (
-                    session_id TEXT NOT NULL,
-                    sequence INTEGER NOT NULL,
-                    kind TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    data_json TEXT NOT NULL,
-                    PRIMARY KEY (session_id, sequence)
-                );
-                INSERT INTO sessions(id, cwd, provider, model, context_affinity)
-                VALUES ('v2-id', '/legacy', 'fixture', 'model', 'profile-v1:old');
-                """
-            )
-            connection.commit()
-            connection.close()
+            try:
+                connection.executescript(
+                    """
+                    CREATE TABLE schema_meta (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                        version INTEGER NOT NULL
+                    );
+                    INSERT INTO schema_meta(singleton, version) VALUES (1, 2);
+                    CREATE TABLE sessions (
+                        id TEXT PRIMARY KEY,
+                        cwd TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        model TEXT NOT NULL,
+                        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                        messages_json TEXT NOT NULL DEFAULT '[]',
+                        context_affinity TEXT
+                    );
+                    INSERT INTO sessions(id, cwd, provider, model, context_affinity)
+                    VALUES ('v2-id', '/legacy', 'fixture', 'model', 'profile-v1:old');
+                    """
+                )
+                connection.commit()
+            finally:
+                connection.close()
             before = database.read_bytes()
 
             store = SqliteSessionStore(database)
             self.assertIsNone(await store.peek_session_sandbox_profile("v2-id"))
             self.assertEqual(database.read_bytes(), before)
-            before_migration = sqlite3.connect(database)
-            self.assertEqual(
-                before_migration.execute(
-                    "SELECT version FROM schema_meta WHERE singleton = 1"
-                ).fetchone(),
-                (2,),
-            )
-            before_migration.close()
-
-            await store.initialize()
-            summary = await store.get_session("v2-id")
-            self.assertEqual(summary.context_affinity, "profile-v1:old")
-            self.assertIsNone(summary.sandbox_profile)
-            migrated = sqlite3.connect(database)
-            self.assertEqual(
-                migrated.execute("SELECT version FROM schema_meta WHERE singleton = 1").fetchone(),
-                (SCHEMA_VERSION,),
-            )
-            migrated.close()
-
-    async def test_schema_v3_migration_backfills_escaped_content_search(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "sessions.db"
-            messages = [
-                {
-                    "role": "user",
-                    "content": 'debug escaped newlines\nand "quoted" sqlite content',
-                }
-            ]
-            connection = sqlite3.connect(database)
-            connection.executescript(
-                """
-                CREATE TABLE schema_meta (
-                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                    version INTEGER NOT NULL
-                );
-                INSERT INTO schema_meta(singleton, version) VALUES (1, 3);
-                CREATE TABLE sessions (
-                    id TEXT PRIMARY KEY,
-                    cwd TEXT NOT NULL,
-                    provider TEXT NOT NULL,
-                    model TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    messages_json TEXT NOT NULL DEFAULT '[]',
-                    context_affinity TEXT,
-                    sandbox_profile TEXT
-                );
-                CREATE TABLE events (
-                    session_id TEXT NOT NULL,
-                    sequence INTEGER NOT NULL,
-                    kind TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    data_json TEXT NOT NULL,
-                    PRIMARY KEY (session_id, sequence)
-                );
-                """
-            )
-            connection.execute(
-                """
-                INSERT INTO sessions(
-                    id, cwd, provider, model, messages_json, sandbox_profile
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    "v3-id",
-                    "/workspace",
-                    "fixture",
-                    "model",
-                    json.dumps(messages),
-                    "workspace",
-                ),
-            )
-            connection.commit()
-            connection.close()
-
-            store = SqliteSessionStore(database)
-            await store.initialize()
-
-            summary = await store.get_session("v3-id")
-            self.assertEqual(
-                summary.title,
-                'debug escaped newlines and "quoted" sqlite content',
-            )
-            page = await store.search_sessions(
-                "escaped quoted",
-                cwd="/workspace",
-                include_content=True,
-            )
-            self.assertEqual([hit.summary.id for hit in page.results], ["v3-id"])
-            self.assertIn("content", page.results[0].matched_fields)
-            self.assertIsNotNone(page.results[0].snippet)
-
-            migrated = sqlite3.connect(database)
-            self.assertEqual(
-                migrated.execute("SELECT version FROM schema_meta WHERE singleton = 1").fetchone(),
-                (SCHEMA_VERSION,),
-            )
-            tables = {
-                row[0]
-                for row in migrated.execute(
-                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
-                ).fetchall()
-            }
-            migrated.close()
-            self.assertIn("session_search_documents", tables)
-            self.assertIn("session_search_fts", tables)
-
-    async def test_schema_v4_migration_adds_session_aliases_without_rewriting_sessions(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "sessions.db"
-            store = SqliteSessionStore(database)
-            await store.initialize()
-            session_id = await store.create_session("/workspace", "fixture", "model")
-            await store.save_messages(session_id, [Message(Role.USER, "preserved")])
-            connection = sqlite3.connect(database)
-            connection.execute("DROP TABLE session_aliases")
-            connection.execute("UPDATE schema_meta SET version = 4 WHERE singleton = 1")
-            connection.commit()
-            connection.close()
-
-            migrated = SqliteSessionStore(database)
-            await migrated.initialize()
-            self.assertEqual(
-                await migrated.load_messages(session_id),
-                [Message(Role.USER, "preserved")],
-            )
-            await migrated.bind_session_alias("acp-v1", "acp-visible", session_id)
-            self.assertEqual(
-                await migrated.resolve_session_alias("acp-v1", "acp-visible"),
-                session_id,
-            )
-            connection = sqlite3.connect(database)
-            self.assertEqual(
-                connection.execute(
-                    "SELECT version FROM schema_meta WHERE singleton = 1"
-                ).fetchone(),
-                (SCHEMA_VERSION,),
-            )
-            connection.close()
 
     async def test_initialize_is_atomic_when_search_backfill_fails(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "sessions.db"
-            connection = sqlite3.connect(database)
-            connection.executescript(
-                """
-                CREATE TABLE schema_meta (
-                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                    version INTEGER NOT NULL
-                );
-                INSERT INTO schema_meta(singleton, version) VALUES (1, 3);
-                CREATE TABLE sessions (
-                    id TEXT PRIMARY KEY,
-                    cwd TEXT NOT NULL,
-                    provider TEXT NOT NULL,
-                    model TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    messages_json TEXT NOT NULL DEFAULT '[]',
-                    context_affinity TEXT,
-                    sandbox_profile TEXT
-                );
-                CREATE TABLE events (
-                    session_id TEXT NOT NULL,
-                    sequence INTEGER NOT NULL,
-                    kind TEXT NOT NULL,
-                    created_at TEXT NOT NULL,
-                    data_json TEXT NOT NULL,
-                    PRIMARY KEY (session_id, sequence)
-                );
-                """
-            )
-            connection.close()
-
             store = SqliteSessionStore(database)
             with (
                 patch(
@@ -2363,29 +1946,30 @@ class SessionStoreTests(unittest.IsolatedAsyncioTestCase):
                 await store.initialize()
 
             failed = sqlite3.connect(database)
-            self.assertEqual(
-                failed.execute("SELECT version FROM schema_meta WHERE singleton = 1").fetchone(),
-                (3,),
-            )
-            columns = {row[1] for row in failed.execute("PRAGMA table_info(sessions)")}
-            tables = {
-                row[0]
-                for row in failed.execute(
-                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
-                )
-            }
-            failed.close()
-            self.assertNotIn("title", columns)
+            try:
+                tables = {
+                    row[0]
+                    for row in failed.execute(
+                        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+                    ).fetchall()
+                }
+            finally:
+                failed.close()
+            self.assertNotIn("sessions", tables)
             self.assertNotIn("session_search_documents", tables)
             self.assertNotIn("session_search_fts", tables)
 
             await store.initialize()
             recovered = sqlite3.connect(database)
-            self.assertEqual(
-                recovered.execute("SELECT version FROM schema_meta WHERE singleton = 1").fetchone(),
-                (SCHEMA_VERSION,),
-            )
-            recovered.close()
+            try:
+                self.assertEqual(
+                    recovered.execute(
+                        "SELECT version FROM schema_meta WHERE singleton = 1"
+                    ).fetchone(),
+                    (SCHEMA_VERSION,),
+                )
+            finally:
+                recovered.close()
 
     async def test_concurrent_initialize_is_serialized_and_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

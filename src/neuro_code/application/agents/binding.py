@@ -371,11 +371,6 @@ def apply_reasoning_policy(requested: ReasoningEffort, profile: AgentProfile) ->
 
     if not isinstance(requested, ReasoningEffort) or not isinstance(profile, AgentProfile):
         raise ConfigurationError("reasoning policy inputs are invalid")
-    # Ultracode is an application-level orchestration strategy. Its provider
-    # projection is MAX, but the runtime must retain ULTRACODE for workflow
-    # selection and durable execution semantics.
-    if requested is ReasoningEffort.ULTRACODE:
-        return requested
     order = (
         ReasoningEffort.LOW,
         ReasoningEffort.MEDIUM,

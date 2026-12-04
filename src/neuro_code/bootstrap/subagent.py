@@ -28,17 +28,8 @@ from neuro_code.application.workflows.subagent import (
 from neuro_code.application.workflows.subagent_capabilities import (
     NetworkAccess,
     SubagentCapabilitySet,
-    WritableSubagentCapabilityGrant,
-)
-from neuro_code.application.workflows.writable_subagent import (
-    RunWritableSubagentRequest,
-    WritableSubagentRuntime,
-    WritableSubagentRuntimeFactory,
-    resolve_writable_execution_profile,
 )
 from neuro_code.domain.conversation.prompt_continuity import ModelRequestSource
-from neuro_code.domain.parent_context_relay import ParentContextRelay
-from neuro_code.domain.worktree import WorktreeWorkspaceBinding
 from neuro_code.shared.errors import ConfigurationError
 
 if TYPE_CHECKING:
@@ -194,157 +185,6 @@ class CompositionReadOnlySubagentRuntimeFactory(IsolatedSubagentRuntimeFactory):
         return _CompositionReadOnlySubagentRuntime(binding, child_session_id, capabilities)
 
 
-class _CompositionWritableSubagentRuntime:
-    __slots__ = ("_binding", "_capability_fingerprint", "_child_session_id", "_closed")
-
-    def __init__(
-        self,
-        binding: ConversationBinding,
-        child_session_id: str,
-        capabilities: WritableSubagentCapabilityGrant,
-    ) -> None:
-        if binding.capabilities != capabilities.capabilities:
-            raise ConfigurationError("writable child binding capability metadata is inconsistent")
-        self._binding = binding
-        self._capability_fingerprint = capabilities.fingerprint
-        self._child_session_id = child_session_id
-        self._closed = False
-
-    @property
-    def child_session_id(self) -> str:
-        return self._child_session_id
-
-    @property
-    def capability_fingerprint(self) -> str:
-        return self._capability_fingerprint
-
-    async def run(
-        self,
-        prompt: str,
-        *,
-        sink: EventSink | None = None,
-    ) -> AgentRunResult:
-        if self._closed:
-            raise ConfigurationError("writable subagent runtime is closed")
-        result = await self._binding.runner.run(
-            prompt,
-            sink=sink,
-            model_request_source=ModelRequestSource.SUBAGENT,
-        )
-        if result.session_id != self._child_session_id:
-            raise ConfigurationError("writable child runtime returned a different child session")
-        return result
-
-    async def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        await self._binding.close()
-
-
-class CompositionWritableSubagentRuntimeFactory(WritableSubagentRuntimeFactory):
-    """Assemble a fresh child binding rooted only at the managed worktree."""
-
-    __slots__ = ("_composition",)
-
-    def __init__(self, composition: CompositionRootMixin) -> None:
-        self._composition = composition
-
-    async def create_session(
-        self,
-        request: RunWritableSubagentRequest,
-        *,
-        capabilities: WritableSubagentCapabilityGrant,
-    ) -> str:
-        if not isinstance(request, RunWritableSubagentRequest):
-            raise ValueError("writable subagent request must be canonical")
-        workspace_binding = _writable_workspace_binding(capabilities)
-        selected_config = replace(
-            _without_provider_builtin_tools(self._composition.config),
-            cwd=workspace_binding.primary_root,
-            sandbox_profile=capabilities.capabilities.sandbox_profile,
-        )
-        provider = selected_config.provider
-        return await self._composition.store.create_session(
-            str(selected_config.cwd),
-            provider.name,
-            provider.model,
-            provider.context_affinity,
-            selected_config.sandbox_profile,
-        )
-
-    async def create(
-        self,
-        request: RunWritableSubagentRequest,
-        *,
-        parent_task_id: str,
-        child_session_id: str,
-        capabilities: WritableSubagentCapabilityGrant,
-        relay: ParentContextRelay,
-    ) -> WritableSubagentRuntime:
-        if not parent_task_id:
-            raise ValueError("parent task id must not be empty")
-        if not child_session_id:
-            raise ValueError("child session id must not be empty")
-        if not isinstance(capabilities, WritableSubagentCapabilityGrant):
-            raise ConfigurationError("writable child capabilities must be canonical")
-        if not isinstance(relay, ParentContextRelay):
-            raise ConfigurationError("writable child parent relay must be canonical")
-        if (
-            relay.child_session_id != child_session_id
-            or relay.capability_fingerprint != capabilities.capabilities.fingerprint
-            or relay.grant_fingerprint != capabilities.workspace_grant.fingerprint
-        ):
-            raise ConfigurationError("writable child parent relay identity is inconsistent")
-        workspace_binding = _writable_workspace_binding(capabilities)
-        selected_config = replace(
-            _without_provider_builtin_tools(self._composition.config),
-            cwd=workspace_binding.primary_root,
-            sandbox_profile=capabilities.capabilities.sandbox_profile,
-        )
-        profile = resolve_writable_execution_profile(request)
-        binding = await self._composition.create_binding(
-            config=selected_config,
-            resume_id=child_session_id,
-            additional_workspace_roots=workspace_binding.additional_roots,
-            capabilities=capabilities.capabilities,
-            agent_profile=profile,
-            enable_background_tasks=False,
-            final_output_gate_enabled=False,
-            normal_requirements_enabled=False,
-            parent_context_relay=relay,
-            dag_result_relay=request.dependency_result_relay,
-        )
-        if request.workflow_execution_intent is not None:
-            try:
-                effective = binding.effective_agent_binding
-                if effective is None or effective.profile != profile:
-                    raise ConfigurationError("Workflow binding profile identity mismatch")
-                required = set(request.workflow_execution_intent.member.required_capabilities)
-                if not required <= effective.capability_resolution.effective:
-                    raise ConfigurationError(
-                        "Workflow required capabilities unavailable in effective binding"
-                    )
-            except BaseException:
-                await binding.close()
-                raise
-        return _CompositionWritableSubagentRuntime(binding, child_session_id, capabilities)
-
-
-def _writable_workspace_binding(
-    capabilities: WritableSubagentCapabilityGrant,
-) -> WorktreeWorkspaceBinding:
-    workspace_binding = capabilities.workspace_grant.workspace_binding
-    if (
-        workspace_binding.primary_root != capabilities.workspace_grant.canonical_child_root
-        or workspace_binding.primary_root != capabilities.capabilities.cwd
-        or workspace_binding.additional_roots
-        or capabilities.capabilities.workspace_roots != (workspace_binding.primary_root,)
-    ):
-        raise ConfigurationError("writable child workspace binding identity is inconsistent")
-    return workspace_binding
-
-
 def _without_provider_builtin_tools(config: AppConfig) -> AppConfig:
     providers = {
         name: replace(profile, builtin_tools=()) for name, profile in config.providers.items()
@@ -355,5 +195,4 @@ def _without_provider_builtin_tools(config: AppConfig) -> AppConfig:
 __all__ = [
     "READ_ONLY_SUBAGENT_TOOL_NAMES",
     "CompositionReadOnlySubagentRuntimeFactory",
-    "CompositionWritableSubagentRuntimeFactory",
 ]

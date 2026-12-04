@@ -785,15 +785,8 @@ class WorkingSetTests(unittest.IsolatedAsyncioTestCase):
             (await child_application.read_working_set(ReadWorkingSetRequest(subagent_id))).is_empty
         )
 
-    async def test_schema_30_migrates_the_additive_working_set_table(self) -> None:
-        with closing(sqlite3.connect(self.database)) as connection:
-            connection.execute("DROP TABLE session_working_sets")
-            connection.execute("UPDATE schema_meta SET version = 30 WHERE singleton = 1")
-            connection.commit()
-
-        migrated = SqliteSessionStore(self.database)
-        await migrated.initialize()
-        self.assertEqual(SCHEMA_VERSION, 43)
+    async def test_v1_schema_includes_working_set_table_and_rejects_legacy_v30(self) -> None:
+        self.assertEqual(SCHEMA_VERSION, 1)
         with closing(sqlite3.connect(self.database)) as connection:
             self.assertEqual(
                 connection.execute("SELECT version FROM schema_meta").fetchone(),
@@ -807,11 +800,18 @@ class WorkingSetTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertTrue(
             (
-                await SessionApplicationService(migrated).read_working_set(
+                await SessionApplicationService(self.store).read_working_set(
                     ReadWorkingSetRequest(self.session_id)
                 )
             ).is_empty
         )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("UPDATE schema_meta SET version = 30 WHERE singleton = 1")
+            connection.commit()
+
+        with self.assertRaisesRegex(SessionError, "unsupported session schema version: 30"):
+            await SqliteSessionStore(self.database).initialize()
 
 
 if __name__ == "__main__":

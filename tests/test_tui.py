@@ -173,7 +173,6 @@ from neuro_code.interfaces.tui.theme import (
     MONO_COLORS,
     MONO_SYNTAX_THEME,
     TEXT_BODY,
-    TEXT_DISABLED,
     TEXT_EMPHASIS,
     TEXT_MUTED,
     TEXT_PLACEHOLDER,
@@ -1116,7 +1115,6 @@ class ProfileTuiController:
             requested=effort,
             effective=effort.effective,
             changed=changed,
-            workflow_orchestration_active=effort.requires_workflow_orchestration,
         )
 
     async def set_interaction_mode(
@@ -2941,110 +2939,6 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await app._discard_pending_assistant()
             self.assertFalse(app._model_loading)
 
-    async def test_ultracode_runtime_bar_shows_only_product_route(
-        self,
-    ) -> None:
-        app = NeuroCodeApp(
-            TuiConversation(),
-            reasoning_effort=ReasoningEffort.ULTRACODE,
-            provider_name="fixture",
-            model_name="fixture-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(120, 30)) as pilot:
-            primary = app.query_one("#runtime-primary", Static)
-            self.assertIn(
-                "UltraCode · Auto",
-                rendered_text(app, primary.renderable),
-            )
-            self.assertNotIn("Provider max", rendered_text(app, primary.renderable))
-            self.assertNotIn("→", rendered_text(app, primary.renderable))
-
-            await app._handle_event(
-                AgentEvent.create(
-                    1,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "MAIN_MAX", "state": "running"},
-                )
-            )
-            self.assertIn(
-                "UltraCode · MAIN_MAX",
-                rendered_text(app, primary.renderable),
-            )
-            self.assertNotIn("Provider max", rendered_text(app, primary.renderable))
-
-            await app._handle_event(
-                AgentEvent.create(
-                    2,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "BOUNDED_SWARM", "state": "running"},
-                )
-            )
-            self.assertIn(
-                "UltraCode · Swarm",
-                rendered_text(app, primary.renderable),
-            )
-            self.assertNotIn("Provider max", rendered_text(app, primary.renderable))
-
-            await app._handle_event(
-                AgentEvent.create(
-                    3,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "unrecognized", "state": "running"},
-                )
-            )
-            self.assertIn(
-                "UltraCode · Swarm",
-                rendered_text(app, primary.renderable),
-            )
-            await pilot.pause()
-
-    async def test_ultracode_orchestration_activity_is_localized_in_english(self) -> None:
-        app = NeuroCodeApp(
-            TuiConversation(),
-            provider_name="fixture",
-            model_name="fixture-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(100, 30)):
-            app._begin_pending_assistant()
-            await app._handle_event(
-                AgentEvent.create(
-                    1,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "BOUNDED_SWARM", "state": "running"},
-                )
-            )
-
-            activity = app.query_one("#turn-activity", Static)
-            self.assertIn("Orchestrating", str(activity.renderable))
-
-    async def test_ultracode_orchestration_activity_is_localized_in_simplified_chinese(
-        self,
-    ) -> None:
-        app = NeuroCodeApp(
-            TuiConversation(),
-            language=UiLanguage.SIMPLIFIED_CHINESE,
-            provider_name="fixture",
-            model_name="fixture-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(100, 30)):
-            app._begin_pending_assistant()
-            await app._handle_event(
-                AgentEvent.create(
-                    1,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "MAIN_MAX", "state": "running"},
-                )
-            )
-
-            activity = app.query_one("#turn-activity", Static)
-            self.assertIn("正在进行任务编排", str(activity.renderable))
-
     async def test_settings_switches_and_persists_the_interface_language(self) -> None:
         preferences = UiPreferencesFixture()
         app = NeuroCodeApp(
@@ -4422,7 +4316,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             )
             await pilot.press("ctrl+c")
 
-    async def test_effort_picker_switches_all_levels_and_marks_ultracode_delegation(
+    async def test_effort_picker_switches_all_levels(
         self,
     ) -> None:
         profiles = ProfileTuiController()
@@ -4455,14 +4349,6 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(effort.glyph in current_text for effort in ReasoningEffort))
             max_effort = app.screen.query_one("#effort-choice-4", Button)
             self.assertIn("maximum", rendered_text(app, max_effort.render(), width=72).lower())
-            ultracode = app.screen.query_one("#effort-choice-5", Button)
-            ultracode_segments = list(
-                app.console.render(ultracode.render(), app.console.options.update(width=72))
-            )
-            bounded_path = next(
-                segment for segment in ultracode_segments if "bounded path" in segment.text
-            )
-            self.assertNotIn(TEXT_DISABLED.lower(), str(bounded_path.style).lower())
             clicked = await pilot.click("#effort-choice-4")
             self.assertTrue(clicked)
             for _ in range(20):
@@ -4478,32 +4364,24 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             )
 
             prompt = app.query_one("#prompt", PromptInput)
-            prompt.value = "/effort ultracode"
+            prompt.value = "/effort xhigh"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertEqual(profiles.effort_selections[-1], ReasoningEffort.ULTRACODE)
+            self.assertEqual(profiles.effort_selections[-1], ReasoningEffort.XHIGH)
             self.assertEqual(
                 app.entries[-1].text,
-                "Reasoning effort changed to ultracode; it applies from the next model step.",
-            )
-            self.assertIn(
-                "UltraCode · Auto",
-                rendered_text(app, app.query_one("#runtime-primary", Static).renderable),
-            )
-            self.assertNotIn(
-                "Provider max",
-                rendered_text(app, app.query_one("#runtime-primary", Static).renderable),
+                "Reasoning effort changed to ⬤ xhigh; it applies from the next model step.",
             )
 
-            prompt.value = "/effort ultracode"
+            prompt.value = "/effort xhigh"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertEqual(app.entries[-1].text, "Reasoning effort is already ultracode.")
+            self.assertEqual(app.entries[-1].text, "Reasoning effort is already ⬤ xhigh.")
 
             prompt.value = "/status"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("Effort: UltraCode · Auto Routing · Provider max", app.entries[-1].text)
+            self.assertIn("Effort: ⬤ xhigh", app.entries[-1].text)
 
     async def test_transcript_scrollbar_is_hidden_until_scrolling_then_hides_when_idle(
         self,
@@ -4546,80 +4424,6 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
 
         assert hide_timer is not None
         self.assertIsNone(hide_timer._task)
-
-    async def test_tui_effort_switch_reaches_the_dormant_ultracode_entry(self) -> None:
-        runner = SwitchingTuiConversation()
-        profiles = ProfileTuiController(runner=runner)
-        delegate_started = asyncio.Event()
-        delegate_finished = asyncio.Event()
-        delegate_calls: list[str] = []
-
-        async def delegate(request, sink) -> AgentRunResult:
-            del sink
-            delegate_calls.append(request.prompt)
-            delegate_started.set()
-            result = AgentRunResult(
-                "session-fixture",
-                "delegated after runtime switch",
-                (),
-                (),
-                (),
-                1,
-            )
-            delegate_finished.set()
-            return result
-
-        turn_service = SessionTurnService(runner, ultracode_delegate=delegate)
-        app = NeuroCodeApp(
-            runner,
-            turn_service=turn_service,
-            provider_controller=profiles,
-            provider_name="first",
-            model_name="first-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(90, 24)) as pilot:
-            prompt = app.query_one("#prompt", PromptInput)
-            prompt.value = "/effort ultracode"
-            await pilot.press("enter")
-            self.assertEqual(runner.reasoning_effort, ReasoningEffort.ULTRACODE)
-            self.assertEqual(profiles.effort_selections, [ReasoningEffort.ULTRACODE])
-
-            prompt.value = "execute after the runtime switch"
-            await pilot.press("enter")
-            await asyncio.wait_for(delegate_started.wait(), timeout=1)
-            await asyncio.wait_for(delegate_finished.wait(), timeout=1)
-            await pilot.pause()
-
-            self.assertEqual(delegate_calls, ["execute after the runtime switch"])
-            self.assertEqual(runner.prompts, [])
-            self.assertNotIn(
-                "entry is not configured", "\n".join(entry.text for entry in app.entries)
-            )
-            self.assertIn(
-                "delegated after runtime switch", "\n".join(entry.text for entry in app.entries)
-            )
-
-    async def test_ultracode_switch_feedback_is_concise_in_simplified_chinese(self) -> None:
-        profiles = ProfileTuiController()
-        app = NeuroCodeApp(
-            TuiConversation(),
-            provider_controller=profiles,
-            language=UiLanguage.SIMPLIFIED_CHINESE,
-            provider_name="first",
-            model_name="first-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(80, 24)):
-            await app._apply_reasoning_effort(ReasoningEffort.ULTRACODE)
-            self.assertEqual(
-                app.entries[-1].text,
-                "思考强度已切换为 ultracode\N{FULLWIDTH SEMICOLON}从下一次模型步骤开始生效。",
-            )
-            await app._apply_reasoning_effort(ReasoningEffort.ULTRACODE)
-            self.assertEqual(app.entries[-1].text, "思考强度已经是 ultracode。")
 
     async def test_effort_validation_and_running_turn_guard_do_not_change_policy(self) -> None:
         runner = CancellableTuiConversation()

@@ -39,7 +39,6 @@ class AgentEventKind(StrEnum):
     EXECUTION_SEGMENT_CHECKPOINTED = "execution_segment_checkpointed"
     WORKSPACE_UNDO_STATE = "workspace_undo_state"
     FINALIZING_STARTED = "finalizing_started"
-    ULTRACODE_DELEGATION_PROGRESS = "ultracode_delegation_progress"
     BACKGROUND_TASK_COMPLETION_REMINDER = "background_task_completion_reminder"
     BACKGROUND_TASK_AUTO_WAKE_STARTED = "background_task_auto_wake_started"
     PROVIDER_ATTEMPT_FAILED = "provider_attempt_failed"

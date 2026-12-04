@@ -17,26 +17,14 @@ from neuro_code.application.checkpoints import (
     WorkspaceCheckpointApplicationService,
 )
 from neuro_code.application.git_inspection import GitInspectionService
-from neuro_code.application.ports.agent_swarm import AgentSwarmStore
 from neuro_code.application.ports.background_tasks import BackgroundTaskManager
 from neuro_code.application.ports.configuration import AppConfig
-from neuro_code.application.ports.result_adoption import ResultAdoptionStore
-from neuro_code.application.ports.task_dag import TaskDagStore
 from neuro_code.application.ports.terminal import InteractiveTerminalManager
-from neuro_code.application.ports.workflow_activity import WorkflowActivityStore
-from neuro_code.application.ports.workflow_projection import WorkflowProjectionStore
-from neuro_code.application.ports.workflow_repair import WorkflowRepairStore
-from neuro_code.application.ports.workflow_verification import (
-    ApprovedWorkflowVerification,
-    WorkflowVerificationStore,
-)
-from neuro_code.application.ports.writable_subagent import WritableSubagentLeaseStore
 from neuro_code.application.providers.service import (
     ProviderChangeService,
     ProviderProfileController,
 )
 from neuro_code.application.sessions import SessionApplicationService
-from neuro_code.application.sessions.binding import ConversationBinding
 from neuro_code.application.sessions.library import (
     SessionLibraryOwner,
     SessionLibraryService,
@@ -48,7 +36,6 @@ from neuro_code.application.sessions.selection import (
 )
 from neuro_code.application.sessions.summary import SessionSummaryQueryService
 from neuro_code.application.tools.service import SessionToolOutputArtifactApplicationService
-from neuro_code.application.workflows.completed_dag_adoption import CompletedDagSourceAdapters
 from neuro_code.application.workflows.plan_execution import (
     PlanExecutionController,
     PlanExecutionService,
@@ -57,16 +44,10 @@ from neuro_code.application.workflows.plan_scheduling import (
     PlanSchedulingController,
     PlanSchedulingService,
 )
-from neuro_code.application.workflows.result_adoption import ResultAdoptionApplicationService
 from neuro_code.application.workflows.session_task_execution import (
     QueuedPlanExecutionController,
     QueuedPlanExecutionService,
 )
-from neuro_code.application.workflows.workflow_repair import (
-    BoundWorkflowRepairTurn,
-    WorkflowRepairActivityAdapter,
-)
-from neuro_code.application.workflows.workflow_verify import WorkflowVerifyActivityAdapter
 from neuro_code.application.worktrees import WorktreeApplicationService
 from neuro_code.bootstrap.composition_contracts import CompositionRootMixin
 from neuro_code.infrastructure.git.inspection import LocalGitInspectionAdapter
@@ -78,10 +59,6 @@ from neuro_code.infrastructure.persistence.workspace_checkpoints import (
     SqliteWorkspaceCheckpointStore,
 )
 from neuro_code.infrastructure.workspace.checkpoints import LocalWorkspaceStateAdapter
-from neuro_code.infrastructure.workspace.projection import LocalParentWorkspaceProjectionReader
-from neuro_code.infrastructure.workspace.repair import LocalWorkflowRepairWorkspace
-from neuro_code.infrastructure.workspace.verification import LocalWorkflowVerificationWorkspace
-from neuro_code.shared.errors import ConfigurationError
 
 
 def build_git_inspection_service(config: AppConfig) -> GitInspectionService:
@@ -177,104 +154,6 @@ class CompositionServicesMixin(CompositionRootMixin):
             enabled=enabled,
             background_tasks=background_tasks,
             interactive_terminals=interactive_terminals,
-        )
-
-    def create_result_adoption_service(
-        self: CompositionRootMixin,
-        *,
-        parent_binding: ConversationBinding,
-    ) -> ResultAdoptionApplicationService:
-        """Create the explicit durable parent-result adoption capability.
-
-        The service is assembled from the active composition and binding; it
-        is not a model-facing tool or a second provider path.
-
-        创建显式且持久化的父结果采纳能力.服务由当前组合根和绑定组装,不是模型工具或第二条 provider 路径.
-        """
-
-        if not isinstance(parent_binding, ConversationBinding):
-            raise ConfigurationError("result adoption parent binding is required")
-        if parent_binding.workspace_mutation is None:
-            raise ConfigurationError("result adoption parent mutation authority is missing")
-        git = LocalGitWorktreeAdapter(hooks_directory=self.config.state_dir / "git-hooks")
-        managed_worktrees = SqliteManagedWorktreeStore(self.config.state_dir / "worktrees.db")
-        checkpoint_store = SqliteWorkspaceCheckpointStore(self.config.state_dir / "checkpoints.db")
-        state = LocalWorkspaceStateAdapter(git=git, workspace_git=git)
-        worktrees = WorktreeApplicationService(
-            git=git,
-            store=managed_worktrees,
-            managed_root=self.config.state_dir / "worktrees",
-        )
-        checkpoints = WorkspaceCheckpointApplicationService(
-            git=git,
-            workspace_git=git,
-            worktrees=managed_worktrees,
-            state=state,
-            checkpoints=checkpoint_store,
-            artifacts=LocalCheckpointArtifactStore(self.config.state_dir),
-        )
-        parent_reader = LocalParentWorkspaceProjectionReader(git=git, state=state)
-        return ResultAdoptionApplicationService(
-            store=cast(ResultAdoptionStore, self.store),
-            source_adapter=CompletedDagSourceAdapters(
-                swarms=cast(AgentSwarmStore, self.store),
-                dags=cast(TaskDagStore, self.store),
-                projections=cast(WorkflowProjectionStore, self.store),
-                leases=cast(WritableSubagentLeaseStore, self.store),
-            ),
-            dags=cast(TaskDagStore, self.store),
-            leases=cast(WritableSubagentLeaseStore, self.store),
-            worktrees=worktrees,
-            checkpoints=checkpoints,
-            parent_reader=parent_reader,
-            mutation=parent_binding.workspace_mutation,
-            parent_binding=parent_binding,
-        )
-
-    def create_workflow_verify_service(
-        self: CompositionRootMixin,
-        *,
-        parent_binding: ConversationBinding,
-    ) -> WorkflowVerifyActivityAdapter:
-        """Explicit configured command, no Workflow-JSON command authority."""
-        if (
-            parent_binding.verification_executor is None
-            or parent_binding.workspace_root is None
-            or parent_binding.runner.session_id is None
-        ):
-            raise ConfigurationError("VERIFY needs a real parent executor/session/workspace")
-        git = LocalGitWorktreeAdapter(hooks_directory=self.config.state_dir / "git-hooks")
-        state = LocalWorkspaceStateAdapter(git=git, workspace_git=git)
-        configured = self.settings.verification_command
-        return WorkflowVerifyActivityAdapter(
-            store=cast(WorkflowVerificationStore, self.store),
-            activities=cast(WorkflowActivityStore, self.store),
-            command=parent_binding.verification_executor,
-            workspace=LocalWorkflowVerificationWorkspace(
-                LocalParentWorkspaceProjectionReader(git=git, state=state)
-            ),
-            parent_session_id=parent_binding.runner.session_id,
-            parent_workspace_root=parent_binding.workspace_root,
-            configuration=ApprovedWorkflowVerification(configured)
-            if configured is not None
-            else None,
-        )
-
-    def create_workflow_repair_service(
-        self: CompositionRootMixin,
-        *,
-        parent_binding: ConversationBinding,
-    ) -> WorkflowRepairActivityAdapter:
-        """One internal turn on the exact parent authority; no UI/model entry."""
-        git = LocalGitWorktreeAdapter(hooks_directory=self.config.state_dir / "git-hooks")
-        state = LocalWorkspaceStateAdapter(git=git, workspace_git=git)
-        return WorkflowRepairActivityAdapter(
-            store=cast(WorkflowRepairStore, self.store),
-            activities=cast(WorkflowActivityStore, self.store),
-            turn=BoundWorkflowRepairTurn(parent_binding),
-            workspace=LocalWorkflowRepairWorkspace(
-                LocalParentWorkspaceProjectionReader(git=git, state=state)
-            ),
         )
 
     def create_tool_output_artifact_service(

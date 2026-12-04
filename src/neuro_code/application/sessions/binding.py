@@ -25,11 +25,9 @@ from neuro_code.application.memory.compaction_runtime import (
 from neuro_code.application.ports.agent_profiles import EffectiveAgentBinding
 from neuro_code.application.ports.background_tasks import BackgroundTaskManager
 from neuro_code.application.ports.model import ModelProvider
-from neuro_code.application.ports.result_adoption import WorkspaceMutationPort
 from neuro_code.application.ports.runtime_capabilities import RuntimeWebCapabilityInspection
 from neuro_code.application.ports.terminal import InteractiveTerminalManager
 from neuro_code.application.ports.tools import Tool
-from neuro_code.application.ports.workflow_verification import WorkflowVerificationCommand
 from neuro_code.application.runtime.agent import AgentRunResult, EventSink
 from neuro_code.application.sessions.recovery import TurnRecoveryInspection
 from neuro_code.application.workflows.subagent_capabilities import SubagentCapabilitySet
@@ -46,7 +44,6 @@ from neuro_code.domain.execution import (
 )
 from neuro_code.domain.plans import PlanComment, SessionPlan
 from neuro_code.domain.session_tasks import SessionTask
-from neuro_code.domain.ultracode import UltracodeDelegationDecision
 from neuro_code.domain.workspace_undo import WorkspaceUndoResult
 
 _T = TypeVar("_T")
@@ -162,7 +159,6 @@ class ConversationRunner(Protocol):
         turn_source: TurnSource = TurnSource.USER,
         model_request_source: ModelRequestSource | None = None,
         turn_id: str | None = None,
-        ultracode_execution_id: str | None = None,
         verification_requirements: VerificationRequirementsSnapshot | None = None,
         verification_workspace_mutation_id: str | None = None,
         resume_existing_attempt: bool = False,
@@ -170,34 +166,6 @@ class ConversationRunner(Protocol):
     ) -> AgentRunResult: ...
 
     async def ensure_persisted_session(self) -> str: ...
-
-    async def commit_external_turn(
-        self,
-        prompt: str,
-        *,
-        response: str,
-        turn_id: str,
-        execution_id: str,
-        decision: UltracodeDelegationDecision,
-        content_parts: Sequence[ContentPart] = (),
-        sink: EventSink | None = None,
-    ) -> AgentRunResult: ...
-
-    async def commit_deterministic_turn(
-        self,
-        prompt: str,
-        *,
-        turn_id: str,
-        execution_id: str,
-        decision: UltracodeDelegationDecision,
-        content_parts: Sequence[ContentPart] = (),
-        verification_requirements: VerificationRequirementsSnapshot | None = None,
-        verification_workspace_mutation_id: str | None = None,
-        workspace_changes: Sequence[str] = (),
-        unverified_items: Sequence[str] = (),
-        blocker: str | None = None,
-        sink: EventSink | None = None,
-    ) -> AgentRunResult: ...
 
     async def trigger_context_compaction(
         self,
@@ -281,8 +249,6 @@ class ConversationBinding:
         kw_only=True,
     )
     workspace_root: Path | None = field(default=None, kw_only=True)
-    workspace_mutation: WorkspaceMutationPort | None = field(default=None, kw_only=True)
-    verification_executor: WorkflowVerificationCommand | None = field(default=None, kw_only=True)
     runtime_web_capabilities: RuntimeWebCapabilityInspection | None = field(
         default=None,
         kw_only=True,

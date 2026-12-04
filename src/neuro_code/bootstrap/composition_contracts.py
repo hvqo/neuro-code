@@ -45,19 +45,10 @@ if TYPE_CHECKING:
     )
     from neuro_code.application.sessions.summary import SessionSummaryQueryService
     from neuro_code.application.settings import ApplicationSettings
-    from neuro_code.application.workflows.agent_swarm import AgentSwarmApplicationService
-    from neuro_code.application.workflows.leader import LeaderApplicationService
-    from neuro_code.application.workflows.model_planning import ModelDagPlanningApplicationService
-    from neuro_code.application.workflows.result_adoption import ResultAdoptionApplicationService
     from neuro_code.application.workflows.subagent import (
         IsolatedSubagentExecutionService,
     )
     from neuro_code.application.workflows.subagent_capabilities import SubagentCapabilitySet
-    from neuro_code.application.workflows.task_dag import TaskDagApplicationService
-    from neuro_code.application.workflows.task_dag_replan import TaskDagReplanApplicationService
-    from neuro_code.application.workflows.writable_subagent import (
-        WritableSubagentApplicationService,
-    )
     from neuro_code.application.worktrees import WorktreeApplicationService
     from neuro_code.bootstrap.factories import (
         LocalProcessSandboxFactory,
@@ -66,8 +57,6 @@ if TYPE_CHECKING:
     )
     from neuro_code.domain.agents.profile import AgentCapability, AgentProfile, AgentProfileOverride
     from neuro_code.domain.conversation.reasoning import ReasoningEffort
-    from neuro_code.domain.parent_context_relay import ParentContextRelay
-    from neuro_code.domain.task_dag_result_relay import TaskDagDependencyResultRelay
     from neuro_code.infrastructure.lsp.manager import LanguageServerManager
 
 
@@ -118,8 +107,6 @@ class CompositionRootMixin:
             agent_profile_override: AgentProfileOverride | None = None,
             agent_application_capabilities: Collection[AgentCapability] = (),
             user_interaction: UserInteractionPort | None = None,
-            parent_context_relay: ParentContextRelay | None = None,
-            dag_result_relay: TaskDagDependencyResultRelay | None = None,
             final_output_gate_enabled: bool = True,
             normal_requirements_enabled: bool = True,
             enable_local_attached_terminals: bool = False,
@@ -148,12 +135,6 @@ class CompositionRootMixin:
             interactive_terminals: InteractiveTerminalManager | None = None,
         ) -> TurnWorkspaceCheckpointCoordinator: ...
 
-        def create_result_adoption_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-        ) -> ResultAdoptionApplicationService: ...
-
         def subagent_global_policy(self) -> SubagentCapabilitySet: ...
 
         def create_read_only_subagent_service(
@@ -161,48 +142,6 @@ class CompositionRootMixin:
             *,
             timeout_seconds: float = 120.0,
         ) -> IsolatedSubagentExecutionService: ...
-
-        def create_writable_subagent_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> WritableSubagentApplicationService: ...
-
-        def create_task_dag_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> TaskDagApplicationService: ...
-
-        async def create_leader_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> LeaderApplicationService: ...
-
-        async def create_model_planning_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> ModelDagPlanningApplicationService: ...
-
-        async def create_task_dag_replan_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> TaskDagReplanApplicationService: ...
-
-        async def create_agent_swarm_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> AgentSwarmApplicationService: ...
 
 
 __all__ = ["CompositionRootMixin"]
