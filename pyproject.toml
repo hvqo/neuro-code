@@ -76,6 +76,7 @@ docstring-code-format = true
 
 [tool.mypy]
 python_version = "3.12"
+platform = "linux"
 strict = true
 warn_unreachable = true
 show_error_codes = true

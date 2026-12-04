@@ -238,14 +238,15 @@ class PreferencesControllerMixin(TuiAppControllerMixin):
             )
 
     def _apply_agent_preferences_to_ui(self) -> None:
-        if not self.is_mounted:
+        if not self.is_running:
             return
         with suppress(Exception):
             from neuro_code.interfaces.tui.widgets import PromptInput
 
-            prompt = self.query_one("#prompt", PromptInput)
-            prompt.enter_behavior = self._agent_preferences.enter_behavior or "send"
-            prompt.soft_wrap = self._agent_preferences.prompt_soft_wrap is not False
+            prompt = self._main_screen_query_optional("#prompt", PromptInput)
+            if prompt is not None:
+                prompt.enter_behavior = self._agent_preferences.enter_behavior or "send"
+                prompt.soft_wrap = self._agent_preferences.prompt_soft_wrap is not False
             if self._agent_preferences.text_arrival_animation is False:
                 pending = self._pending_assistant
                 if isinstance(pending, AssistantMessage):
