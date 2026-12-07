@@ -23,6 +23,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, cast
 
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _native_function,
+)
 from neuro_code.shared.errors import SandboxError
 
 
@@ -241,22 +244,6 @@ class InMemoryWindowsSandboxAccountApi:
             raise WindowsSandboxAccountError("in-memory account is missing or has a different SID")
         existing[1].validate(expected_username=username)
         return existing[1]
-
-
-class _NativeFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _native_function(
-    library: object, name: str, args: list[object], result: object
-) -> _NativeFunction:
-    function = cast(_NativeFunction, getattr(library, name))
-    function.argtypes = args
-    function.restype = result
-    return function
 
 
 class _USER_INFO_1(ctypes.Structure):

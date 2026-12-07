@@ -26,6 +26,12 @@ import tempfile
 from pathlib import Path
 from typing import Protocol, cast
 
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    CFunction as _CFunction,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _load_function,
+)
 from neuro_code.infrastructure.sandbox.windows_sandbox_diagnostics import (
     WindowsSandboxOperationDiagnostic,
     diagnostic_for_exception,
@@ -63,25 +69,6 @@ class WindowsDpapiApi(Protocol):
 
 class _DataBlob(ctypes.Structure):
     _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_ubyte))]
-
-
-class _CFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _load_function(
-    library: object,
-    name: str,
-    argtypes: list[object],
-    restype: object,
-) -> _CFunction:
-    function = cast(_CFunction, getattr(library, name))
-    function.argtypes = argtypes
-    function.restype = restype
-    return function
 
 
 class _NativeWindowsDpapiApi:  # pragma: no cover - exercised by Windows native CI

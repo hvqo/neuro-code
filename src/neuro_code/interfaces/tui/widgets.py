@@ -737,6 +737,42 @@ class AssistantMessage(ConversationMessage):
             self.fence_presentation.reset()
         self.content = content
 
+    def append_stream_delta(
+        self,
+        delta: str,
+        renderer: Callable[[str], AssistantMarkdown],
+        *,
+        animate: bool,
+    ) -> None:
+        """Append one streamed text chunk without O(N^2) prefix joins or scans."""
+
+        now = monotonic()
+        new_generation = self._response_complete
+        if new_generation:
+            self.fence_presentation.reset()
+        enabled = animate and self._motion_allowed() and self.screen is self.app.screen
+        if new_generation or enabled != self._arrival_enabled:
+            self.stop_arrival(flush=False)
+        previous_text = "" if new_generation else self.__dict__.pop("content", "")
+        previous_len = len(previous_text)
+        updated_text = previous_text + delta
+        self.content = updated_text  # Canonical source is always immediate and whole.
+        self._response_complete = False
+        self._stream_renderer = renderer
+        self._arrival_enabled = enabled
+        if enabled:
+            self._arrival.receive(0 if new_generation else previous_len, len(updated_text), now)
+        self._stream_dirty = True
+        if self._stream_commit_at < 0 or now - self._stream_commit_at >= VIEW_COMMIT_SECONDS:
+            self._cancel_view_timer()
+            self._commit_stream_view(now)
+        elif self._stream_view_timer is None:
+            generation = self._stream_generation
+            self._stream_view_timer = self._schedule_stream_commit(
+                max(0, self._stream_commit_at + VIEW_COMMIT_SECONDS - now),
+                generation,
+            )
+
     def finalize_response(self) -> None:
         """Mark the current assistant response stable for final code rendering."""
         self._response_complete = True
@@ -947,6 +983,25 @@ class AssistantMessage(ConversationMessage):
         self.fence_cache.clear()
         self.fence_presentation.reset()
 
+    def _materialize_plan_for(
+        self,
+        style: Style,
+        background_rgb: tuple[int, int, int] | None,
+        plans: dict[tuple[Color | None, tuple[int, int, int] | None], MaterializePlan | None],
+    ) -> MaterializePlan | None:
+        key = (style.color, background_rgb)
+        if key not in plans:
+            plans[key] = (
+                materialize_plan(
+                    style.color,
+                    background_rgb,
+                    self.app.console.color_system,
+                )
+                if not (style.bold or style.italic or style.underline or style.link)
+                else None
+            )
+        return plans[key]
+
     def render_lines(self, crop: Region) -> list[Strip]:
         strips = super().render_lines(crop)
         if not self._arrival_enabled or not self._arrival.arrivals:
@@ -995,43 +1050,20 @@ class AssistantMessage(ConversationMessage):
                     exact_visible_glyph = segment.text == self.content[slice(*source)]
                     age = self._arrival.age(source, now) if exact_visible_glyph else None
                     background_rgb = self._arrival_background_rgb(style, canvas_rgb)
-                    key = (style.color, background_rgb)
                     if (
                         exact_visible_glyph
                         and source in visible_sources
                         and source[0] not in self._arrival.births
                     ):
-                        if source not in sources:
+                        if (
+                            source not in sources
+                            or self._materialize_plan_for(style, background_rgb, plans) is None
+                        ):
                             self._arrival.skip_visual(source)
                         else:
-                            if key not in plans:
-                                plans[key] = (
-                                    materialize_plan(
-                                        style.color,
-                                        background_rgb,
-                                        self.app.console.color_system,
-                                    )
-                                    if not (
-                                        style.bold or style.italic or style.underline or style.link
-                                    )
-                                    else None
-                                )
-                            if plans[key] is None:
-                                self._arrival.skip_visual(source)
-                            else:
-                                age = self._arrival.start_visual(source, now)
+                            age = self._arrival.start_visual(source, now)
                     if age is not None:
-                        if key not in plans:
-                            plans[key] = (
-                                materialize_plan(
-                                    style.color,
-                                    background_rgb,
-                                    self.app.console.color_system,
-                                )
-                                if not (style.bold or style.italic or style.underline or style.link)
-                                else None
-                            )
-                        plan = plans[key]
+                        plan = self._materialize_plan_for(style, background_rgb, plans)
                         if plan is not None:
                             animated_style = ink_style(style, age, plan)
                             if animated_style != style:

@@ -414,6 +414,32 @@ class TranscriptControllerMixin(TuiAppControllerMixin):
             if follow:
                 transcript.scroll_end(animate=False)
 
+    def _append_pending_assistant_delta(self, delta: str) -> None:
+        """Append one streamed text delta without O(N^2) prefix re-joins."""
+
+        if delta:
+            identity = self._main_screen_query_optional("#empty-state-identity", EmptyStateIdentity)
+            if identity is not None:
+                identity.consume()
+        if self._pending_assistant is None:
+            self._begin_pending_assistant()
+        pending = self._pending_assistant
+        assert pending is not None
+        pending.set_pending(False)
+        pending.display = True
+        if isinstance(pending, AssistantMessage):
+            pending.append_stream_delta(
+                delta,
+                lambda text: cast(AssistantMarkdown, self._render_entry("assistant", text)),
+                animate=self._agent_preferences.text_arrival_animation is not False,
+            )
+            return
+        transcript = self._main_screen_query_one("#transcript", VerticalScroll)
+        follow = transcript.is_vertical_scroll_end
+        pending.update(self._render_entry("assistant", "".join(self._assistant_parts)))
+        if follow:
+            transcript.scroll_end(animate=False)
+
     def _seal_pending_assistant(self) -> bool:
         """Commit streamed text for the current model step without ending the turn.
 

@@ -9,7 +9,6 @@ without making the runtime depend on untyped event payloads.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from collections.abc import Callable, Mapping, Sequence
@@ -39,6 +38,7 @@ from neuro_code.domain.execution import (
     ToolCallCount,
     ToolInteractionFingerprint,
 )
+from neuro_code.shared.primitives import sha256_hex as _sha256
 from neuro_code.shared.redaction import redact_sensitive_text
 
 MAX_OBSERVATION_SUMMARY_BYTES = 512
@@ -103,10 +103,6 @@ def _validate_token_name(value: object, *, field_name: str) -> str:
     ):
         raise ValueError(f"{field_name} must be a non-empty safe name")
     return value
-
-
-def _sha256(payload: str) -> str:
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _safe_text(value: str, *, redaction_values: Sequence[str] = ()) -> str:

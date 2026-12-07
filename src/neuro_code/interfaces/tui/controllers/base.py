@@ -200,6 +200,7 @@ class TuiAppControllerMixin(_TuiAppMixinBase):
         _queued_interjections: deque[str]
         _active_prompt: str | None
         _active_prompt_entry_index: int | None
+        _active_prompt_entry_text: str | None
         _pending_attachment_paths: tuple[str, ...]
         _pending_attachments: tuple[Attachment, ...]
         _submitted_attachment_paths: tuple[str, ...]
@@ -450,6 +451,8 @@ class TuiAppControllerMixin(_TuiAppMixinBase):
         def _tool_summary_line(self, state: ToolFeedbackState) -> str: ...
 
         def _update_pending_assistant(self, content: str) -> None: ...
+
+        def _append_pending_assistant_delta(self, delta: str) -> None: ...
 
         def _upsert_plan_entry(
             self,

@@ -12,6 +12,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn, Protocol, Self, cast
 
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    CFunction as _CFunction,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    ProcessInformation as _ProcessInformation,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    SecurityAttributes as _SecurityAttributes,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    StartupInfoExW as _StartupInfoExW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _load_function,
+)
 from neuro_code.infrastructure.sandbox.shell_contract import WINDOWS_SYSTEM_SHELL_NAME
 from neuro_code.infrastructure.sandbox.windows_process import (
     windows_environment_block as _environment_block,
@@ -37,53 +52,6 @@ _INFINITE = 0xFFFFFFFF
 _STILL_ACTIVE = 259
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
-
-
-class _SecurityAttributes(ctypes.Structure):
-    _fields_ = [
-        ("nLength", ctypes.c_uint32),
-        ("lpSecurityDescriptor", ctypes.c_void_p),
-        ("bInheritHandle", ctypes.c_int32),
-    ]
-
-
-class _StartupInfoW(ctypes.Structure):
-    _fields_ = [
-        ("cb", ctypes.c_uint32),
-        ("lpReserved", ctypes.c_wchar_p),
-        ("lpDesktop", ctypes.c_wchar_p),
-        ("lpTitle", ctypes.c_wchar_p),
-        ("dwX", ctypes.c_uint32),
-        ("dwY", ctypes.c_uint32),
-        ("dwXSize", ctypes.c_uint32),
-        ("dwYSize", ctypes.c_uint32),
-        ("dwXCountChars", ctypes.c_uint32),
-        ("dwYCountChars", ctypes.c_uint32),
-        ("dwFillAttribute", ctypes.c_uint32),
-        ("dwFlags", ctypes.c_uint32),
-        ("wShowWindow", ctypes.c_uint16),
-        ("cbReserved2", ctypes.c_uint16),
-        ("lpReserved2", ctypes.c_void_p),
-        ("hStdInput", ctypes.c_void_p),
-        ("hStdOutput", ctypes.c_void_p),
-        ("hStdError", ctypes.c_void_p),
-    ]
-
-
-class _StartupInfoExW(ctypes.Structure):
-    _fields_ = [
-        ("StartupInfo", _StartupInfoW),
-        ("lpAttributeList", ctypes.c_void_p),
-    ]
-
-
-class _ProcessInformation(ctypes.Structure):
-    _fields_ = [
-        ("hProcess", ctypes.c_void_p),
-        ("hThread", ctypes.c_void_p),
-        ("dwProcessId", ctypes.c_uint32),
-        ("dwThreadId", ctypes.c_uint32),
-    ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,25 +93,6 @@ class _WindowsJobProcessApi(Protocol):
     def terminate_process(self, handle: int, exit_code: int) -> None: ...
 
     def close_handle(self, handle: int) -> None: ...
-
-
-class _CFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _load_function(
-    library: object,
-    name: str,
-    argtypes: list[object],
-    restype: object,
-) -> _CFunction:
-    function = cast(_CFunction, getattr(library, name))
-    function.argtypes = argtypes
-    function.restype = restype
-    return function
 
 
 class _NativeWindowsJobProcessApi:

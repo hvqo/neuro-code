@@ -109,6 +109,20 @@ class _ToolUseBuffer:
     partial_json: str = ""
 
 
+@dataclass(slots=True)
+class _AnthropicStreamTurnState:
+    buffers: dict[int, _ToolUseBuffer] = field(default_factory=dict)
+    server_buffers: dict[int, _ToolUseBuffer] = field(default_factory=dict)
+    blocks_by_index: dict[int, dict[str, Any]] = field(default_factory=dict)
+    block_order: list[int] = field(default_factory=list)
+    stop_reason: str = "end_turn"
+    message_start: Mapping[str, Any] = field(default_factory=dict)
+    start_usage: Mapping[str, Any] | None = None
+    output_tokens: int | None = None
+    saw_message_stop: bool = False
+    response_tool_calls: list[ToolCall] = field(default_factory=list)
+
+
 def _known_anthropic_server_model(model: str) -> bool:
     """Return conservative capability evidence for documented model families."""
 
@@ -799,6 +813,284 @@ class AnthropicProvider:
             return ""
         return "\n\nSources:\n" + "\n".join(f"- {title}: {url}" for title, url in sources)
 
+    def _handle_content_block_start(
+        self,
+        event: Mapping[str, Any],
+        *,
+        state: _AnthropicStreamTurnState,
+        started_server_calls: dict[str, str],
+        completed_server_calls: set[str],
+        all_text_parts: list[str],
+    ) -> list[ModelEvent]:
+        index = event.get("index")
+        block = event.get("content_block")
+        if not isinstance(index, int) or not isinstance(block, dict):
+            return []
+        block_copy = copy.deepcopy(block)
+        block_type = block_copy.get("type")
+        state.blocks_by_index[index] = block_copy
+        state.block_order.append(index)
+        emitted: list[ModelEvent] = []
+        if block_type == "tool_use":
+            raw_initial_input = block_copy.get("input")
+            if raw_initial_input is None:
+                initial_input: dict[str, Any] = {}
+            elif isinstance(raw_initial_input, dict):
+                initial_input = dict(raw_initial_input)
+            else:
+                raise ProviderError.protocol("Anthropic tool input must be a JSON object")
+            raw_identifier = block_copy.get("id")
+            raw_name = block_copy.get("name")
+            state.buffers[index] = _ToolUseBuffer(
+                identifier=raw_identifier if isinstance(raw_identifier, str) else "",
+                name=raw_name if isinstance(raw_name, str) else "",
+                initial_input=initial_input,
+            )
+            return emitted
+        if block_type == "server_tool_use":
+            identity = self._server_identity(block_copy)
+            if identity is None or identity[1] not in self._builtin_tools:
+                raise ProviderError.protocol("Anthropic emitted an unsupported server tool call")
+            call_id, name = identity
+            if call_id not in started_server_calls:
+                started_server_calls[call_id] = name
+                emitted.append(ModelBackendToolStarted(call_id, name))
+            initial_input = block_copy.get("input", {})
+            if not isinstance(initial_input, dict):
+                raise ProviderError.protocol("Anthropic server tool input must be a JSON object")
+            state.server_buffers[index] = _ToolUseBuffer(
+                identifier=call_id,
+                name=name,
+                initial_input=dict(initial_input),
+            )
+            return emitted
+        if block_type in _SERVER_RESULT_TYPES:
+            tool_call_id = block_copy.get("tool_use_id")
+            name = _SERVER_RESULT_TYPES[block_type]
+            result_content = block_copy.get("content")
+            result_content_type = (
+                result_content.get("type") if isinstance(result_content, Mapping) else None
+            )
+            result_error = (
+                block_copy.get("is_error") is True
+                or isinstance(block_copy.get("error_code"), str)
+                or (
+                    isinstance(result_content, Mapping)
+                    and (
+                        (
+                            isinstance(result_content_type, str)
+                            and result_content_type in _SERVER_ERROR_TYPES
+                        )
+                        or isinstance(result_content.get("error_code"), str)
+                    )
+                )
+            )
+            if result_error:
+                raise ProviderError.classified(
+                    self._server_error_kind(block_copy),
+                    "Anthropic server tool failed: " + self._server_error_detail(block_copy),
+                )
+            if (
+                not isinstance(tool_call_id, str)
+                or not tool_call_id
+                or name not in self._builtin_tools
+            ):
+                raise ProviderError.protocol("Anthropic emitted an invalid server tool result")
+            started_name = started_server_calls.get(tool_call_id)
+            if started_name is not None and started_name != name:
+                raise ProviderError.protocol("Anthropic server tool result did not match its call")
+            if started_name is None:
+                started_server_calls[tool_call_id] = name
+                emitted.append(ModelBackendToolStarted(tool_call_id, name))
+            if tool_call_id not in completed_server_calls:
+                completed_server_calls.add(tool_call_id)
+                emitted.append(ModelBackendToolCompleted(tool_call_id, name))
+            return emitted
+        if block_type in _SERVER_ERROR_TYPES:
+            raise ProviderError.classified(
+                self._server_error_kind(block_copy),
+                "Anthropic server tool failed: " + self._server_error_detail(block_copy),
+            )
+        if block_type == "text" and isinstance(block_copy.get("text"), str) and block_copy["text"]:
+            all_text_parts.append(block_copy["text"])
+            emitted.append(ModelTextDelta(block_copy["text"]))
+        elif (
+            block_type == "thinking"
+            and isinstance(block_copy.get("thinking"), str)
+            and block_copy["thinking"]
+        ):
+            emitted.append(ModelReasoningDelta(block_copy["thinking"]))
+        return emitted
+
+    @staticmethod
+    def _handle_content_block_delta(
+        event: Mapping[str, Any],
+        *,
+        state: _AnthropicStreamTurnState,
+        all_text_parts: list[str],
+    ) -> list[ModelEvent]:
+        index = event.get("index")
+        delta = event.get("delta")
+        if not isinstance(index, int) or not isinstance(delta, dict):
+            return []
+        block = state.blocks_by_index.get(index)
+        delta_type = delta.get("type")
+        if delta_type == "text_delta" and isinstance(delta.get("text"), str):
+            text = delta["text"]
+            if isinstance(block, dict):
+                block["text"] = str(block.get("text", "")) + text
+            if text:
+                all_text_parts.append(text)
+                return [ModelTextDelta(text)]
+            return []
+        if delta_type == "thinking_delta" and isinstance(delta.get("thinking"), str):
+            thinking = delta["thinking"]
+            if isinstance(block, dict):
+                block["thinking"] = str(block.get("thinking", "")) + thinking
+            return [ModelReasoningDelta(thinking)] if thinking else []
+        if delta_type == "signature_delta" and isinstance(delta.get("signature"), str):
+            if isinstance(block, dict):
+                block["signature"] = str(block.get("signature", "")) + delta["signature"]
+            return []
+        if delta_type == "citations_delta" and isinstance(block, dict):
+            citation = delta.get("citation")
+            if isinstance(citation, Mapping):
+                citations = block.setdefault("citations", [])
+                if isinstance(citations, list):
+                    citations.append(copy.deepcopy(dict(citation)))
+            return []
+        if delta_type == "input_json_delta" and isinstance(delta.get("partial_json"), str):
+            if index in state.server_buffers:
+                state.server_buffers[index].partial_json += delta["partial_json"]
+            else:
+                state.buffers.setdefault(index, _ToolUseBuffer()).partial_json += delta[
+                    "partial_json"
+                ]
+        return []
+
+    def _handle_content_block_stop(
+        self,
+        event: Mapping[str, Any],
+        *,
+        state: _AnthropicStreamTurnState,
+    ) -> list[ModelEvent]:
+        index = event.get("index")
+        if not isinstance(index, int):
+            return []
+        if index in state.server_buffers:
+            buffer = state.server_buffers.pop(index)
+            arguments = self._finish_arguments(buffer)
+            if index in state.blocks_by_index:
+                state.blocks_by_index[index]["input"] = arguments
+            return []
+        if index in state.buffers:
+            buffer = state.buffers.pop(index)
+            call = self._finish_tool(buffer)
+            state.response_tool_calls.append(call)
+            if index in state.blocks_by_index:
+                state.blocks_by_index[index]["input"] = dict(call.arguments)
+            return [ModelToolCall(call)]
+        return []
+
+    def _dispatch_stream_event(
+        self,
+        event: Mapping[str, Any],
+        *,
+        state: _AnthropicStreamTurnState,
+        started_server_calls: dict[str, str],
+        completed_server_calls: set[str],
+        all_text_parts: list[str],
+    ) -> list[ModelEvent]:
+        event_type = event.get("type")
+        if event_type == "error":
+            detail = json.dumps(event.get("error"), ensure_ascii=False)
+            raise ProviderError.classified(
+                classify_provider_failure(
+                    ProviderFailureProtocol.ANTHROPIC,
+                    json.dumps(event, ensure_ascii=False),
+                )
+                or ProviderFailureKind.UNKNOWN,
+                f"Anthropic stream error: {self._safe_detail(detail)}",
+                provider=self._provider_name,
+                model=self._model,
+                origin=ProviderFailureOrigin.PROVIDER,
+                redaction_values=self._redaction_values,
+            )
+        if event_type == "message_start":
+            raw_message = event.get("message")
+            if isinstance(raw_message, Mapping):
+                state.message_start = dict(raw_message)
+                usage = raw_message.get("usage")
+                if isinstance(usage, Mapping):
+                    state.start_usage = usage
+                    state.output_tokens = self._token_count(usage.get("output_tokens"))
+            return []
+        if event_type == "content_block_start":
+            return self._handle_content_block_start(
+                event,
+                state=state,
+                started_server_calls=started_server_calls,
+                completed_server_calls=completed_server_calls,
+                all_text_parts=all_text_parts,
+            )
+        if event_type == "content_block_delta":
+            return self._handle_content_block_delta(
+                event,
+                state=state,
+                all_text_parts=all_text_parts,
+            )
+        if event_type == "content_block_stop":
+            return self._handle_content_block_stop(event, state=state)
+        if event_type == "message_delta":
+            delta = event.get("delta")
+            usage = event.get("usage")
+            if isinstance(delta, Mapping) and isinstance(delta.get("stop_reason"), str):
+                state.stop_reason = delta["stop_reason"]
+            if isinstance(usage, Mapping):
+                updated_output_tokens = self._token_count(usage.get("output_tokens"))
+                if updated_output_tokens is not None:
+                    state.output_tokens = updated_output_tokens
+            return []
+        if event_type == "message_stop":
+            state.saw_message_stop = True
+        return []
+
+    def _notify_response_observer(
+        self,
+        state: _AnthropicStreamTurnState,
+        response_blocks: list[dict[str, Any]],
+        *,
+        input_tokens: int | None,
+        cache_read: int | None,
+        cache_write: int | None,
+    ) -> None:
+        if self._response_observer is None:
+            return
+        terminal_usage: dict[str, int] = {}
+        if input_tokens is not None:
+            terminal_usage["input_tokens"] = input_tokens
+        if state.output_tokens is not None:
+            terminal_usage["output_tokens"] = state.output_tokens
+        if cache_read is not None:
+            terminal_usage["cache_read_input_tokens"] = cache_read
+        if cache_write is not None:
+            terminal_usage["cache_creation_input_tokens"] = cache_write
+        terminal: dict[str, Any] = {
+            "type": "message",
+            "id": state.message_start.get("id", ""),
+            "role": "assistant",
+            "model": state.message_start.get("model", self._model),
+            "content": copy.deepcopy(response_blocks),
+            "stop_reason": state.stop_reason,
+            "usage": terminal_usage,
+        }
+        try:
+            self._response_observer(terminal)
+        except Exception as error:
+            raise ProviderError.local(
+                f"Anthropic response observer failed: {type(error).__name__}"
+            ) from error
+
     async def stream(
         self,
         context: ModelContext,
@@ -848,17 +1140,7 @@ class AnthropicProvider:
             )
             async with httpx.AsyncClient(**options) as client:
                 while True:
-                    buffers: dict[int, _ToolUseBuffer] = {}
-                    blocks_by_index: dict[int, dict[str, Any]] = {}
-                    block_order: list[int] = []
-                    stop_reason = "end_turn"
-                    message_start: Mapping[str, Any] = {}
-                    start_usage: Mapping[str, Any] | None = None
-                    output_tokens: int | None = None
-                    saw_message_stop = False
-                    response_tool_calls: list[ToolCall] = []
-                    server_buffers: dict[int, _ToolUseBuffer] = {}
-
+                    state = _AnthropicStreamTurnState()
                     async with client.stream(
                         "POST",
                         self._endpoint,
@@ -897,296 +1179,65 @@ class AnthropicProvider:
                                 ) from error
                             if not isinstance(event, dict):
                                 continue
-                            event_type = event.get("type")
-                            if event_type == "error":
-                                error_data = event.get("error")
-                                detail = json.dumps(error_data, ensure_ascii=False)
-                                raise ProviderError.classified(
-                                    classify_provider_failure(
-                                        ProviderFailureProtocol.ANTHROPIC,
-                                        json.dumps(event, ensure_ascii=False),
-                                    )
-                                    or ProviderFailureKind.UNKNOWN,
-                                    f"Anthropic stream error: {self._safe_detail(detail)}",
-                                    provider=self._provider_name,
-                                    model=self._model,
-                                    origin=ProviderFailureOrigin.PROVIDER,
-                                    redaction_values=self._redaction_values,
-                                )
-                            if event_type == "message_start":
-                                raw_message = event.get("message")
-                                if isinstance(raw_message, Mapping):
-                                    message_start = dict(raw_message)
-                                    usage = raw_message.get("usage")
-                                    if isinstance(usage, Mapping):
-                                        start_usage = usage
-                                        output_tokens = self._token_count(
-                                            usage.get("output_tokens")
-                                        )
-                                continue
-                            if event_type == "content_block_start":
-                                index = event.get("index")
-                                block = event.get("content_block")
-                                if not isinstance(index, int) or not isinstance(block, dict):
-                                    continue
-                                block_copy = copy.deepcopy(block)
-                                block_type = block_copy.get("type")
-                                blocks_by_index[index] = block_copy
-                                block_order.append(index)
-                                if block_type == "tool_use":
-                                    raw_initial_input = block_copy.get("input")
-                                    if raw_initial_input is None:
-                                        initial_input: dict[str, Any] = {}
-                                    elif isinstance(raw_initial_input, dict):
-                                        initial_input = dict(raw_initial_input)
-                                    else:
-                                        raise ProviderError.protocol(
-                                            "Anthropic tool input must be a JSON object"
-                                        )
-                                    raw_identifier = block_copy.get("id")
-                                    raw_name = block_copy.get("name")
-                                    buffers[index] = _ToolUseBuffer(
-                                        identifier=(
-                                            raw_identifier
-                                            if isinstance(raw_identifier, str)
-                                            else ""
-                                        ),
-                                        name=raw_name if isinstance(raw_name, str) else "",
-                                        initial_input=initial_input,
-                                    )
-                                elif block_type == "server_tool_use":
-                                    identity = self._server_identity(block_copy)
-                                    if identity is None or identity[1] not in self._builtin_tools:
-                                        raise ProviderError.protocol(
-                                            "Anthropic emitted an unsupported server tool call"
-                                        )
-                                    call_id, name = identity
-                                    if call_id not in started_server_calls:
-                                        started_server_calls[call_id] = name
-                                        yield ModelBackendToolStarted(call_id, name)
-                                    initial_input = block_copy.get("input", {})
-                                    if not isinstance(initial_input, dict):
-                                        raise ProviderError.protocol(
-                                            "Anthropic server tool input must be a JSON object"
-                                        )
-                                    server_buffers[index] = _ToolUseBuffer(
-                                        identifier=call_id,
-                                        name=name,
-                                        initial_input=dict(initial_input),
-                                    )
-                                elif block_type in _SERVER_RESULT_TYPES:
-                                    tool_call_id = block_copy.get("tool_use_id")
-                                    name = _SERVER_RESULT_TYPES[block_type]
-                                    result_content = block_copy.get("content")
-                                    result_content_type = (
-                                        result_content.get("type")
-                                        if isinstance(result_content, Mapping)
-                                        else None
-                                    )
-                                    result_error = (
-                                        block_copy.get("is_error") is True
-                                        or isinstance(block_copy.get("error_code"), str)
-                                        or (
-                                            isinstance(result_content, Mapping)
-                                            and (
-                                                (
-                                                    isinstance(result_content_type, str)
-                                                    and result_content_type in _SERVER_ERROR_TYPES
-                                                )
-                                                or isinstance(result_content.get("error_code"), str)
-                                            )
-                                        )
-                                    )
-                                    if result_error:
-                                        raise ProviderError.classified(
-                                            self._server_error_kind(block_copy),
-                                            "Anthropic server tool failed: "
-                                            + self._server_error_detail(block_copy),
-                                        )
-                                    if (
-                                        not isinstance(tool_call_id, str)
-                                        or not tool_call_id
-                                        or name not in self._builtin_tools
-                                    ):
-                                        raise ProviderError.protocol(
-                                            "Anthropic emitted an invalid server tool result"
-                                        )
-                                    started_name = started_server_calls.get(tool_call_id)
-                                    if started_name is not None and started_name != name:
-                                        raise ProviderError.protocol(
-                                            "Anthropic server tool result did not match its call"
-                                        )
-                                    if started_name is None:
-                                        started_server_calls[tool_call_id] = name
-                                        yield ModelBackendToolStarted(tool_call_id, name)
-                                    if tool_call_id not in completed_server_calls:
-                                        completed_server_calls.add(tool_call_id)
-                                        yield ModelBackendToolCompleted(tool_call_id, name)
-                                elif block_type in _SERVER_ERROR_TYPES:
-                                    raise ProviderError.classified(
-                                        self._server_error_kind(block_copy),
-                                        "Anthropic server tool failed: "
-                                        + self._server_error_detail(block_copy),
-                                    )
-                                elif block_type == "text" and isinstance(
-                                    block_copy.get("text"), str
-                                ):
-                                    if block_copy["text"]:
-                                        all_text_parts.append(block_copy["text"])
-                                        yield ModelTextDelta(block_copy["text"])
-                                elif block_type == "thinking" and isinstance(
-                                    block_copy.get("thinking"), str
-                                ):
-                                    if block_copy["thinking"]:
-                                        yield ModelReasoningDelta(block_copy["thinking"])
-                                continue
-                            if event_type == "content_block_delta":
-                                index = event.get("index")
-                                delta = event.get("delta")
-                                if not isinstance(index, int) or not isinstance(delta, dict):
-                                    continue
-                                block = blocks_by_index.get(index)
-                                delta_type = delta.get("type")
-                                if delta_type == "text_delta" and isinstance(
-                                    delta.get("text"), str
-                                ):
-                                    text = delta["text"]
-                                    if isinstance(block, dict):
-                                        block["text"] = str(block.get("text", "")) + text
-                                    if text:
-                                        all_text_parts.append(text)
-                                        yield ModelTextDelta(text)
-                                elif delta_type == "thinking_delta" and isinstance(
-                                    delta.get("thinking"), str
-                                ):
-                                    thinking = delta["thinking"]
-                                    if isinstance(block, dict):
-                                        block["thinking"] = (
-                                            str(block.get("thinking", "")) + thinking
-                                        )
-                                    if thinking:
-                                        yield ModelReasoningDelta(thinking)
-                                elif delta_type == "signature_delta" and isinstance(
-                                    delta.get("signature"), str
-                                ):
-                                    signature = delta["signature"]
-                                    if isinstance(block, dict):
-                                        block["signature"] = (
-                                            str(block.get("signature", "")) + signature
-                                        )
-                                elif delta_type == "citations_delta" and isinstance(block, dict):
-                                    citation = delta.get("citation")
-                                    if isinstance(citation, Mapping):
-                                        citations = block.setdefault("citations", [])
-                                        if isinstance(citations, list):
-                                            citations.append(copy.deepcopy(dict(citation)))
-                                elif delta_type == "input_json_delta" and isinstance(
-                                    delta.get("partial_json"), str
-                                ):
-                                    if index in server_buffers:
-                                        server_buffers[index].partial_json += delta["partial_json"]
-                                    else:
-                                        buffers.setdefault(
-                                            index, _ToolUseBuffer()
-                                        ).partial_json += delta["partial_json"]
-                                continue
-                            if event_type == "content_block_stop":
-                                index = event.get("index")
-                                if isinstance(index, int) and index in server_buffers:
-                                    buffer = server_buffers.pop(index)
-                                    arguments = self._finish_arguments(buffer)
-                                    if index in blocks_by_index:
-                                        blocks_by_index[index]["input"] = arguments
-                                    continue
-                                if isinstance(index, int) and index in buffers:
-                                    buffer = buffers.pop(index)
-                                    call = self._finish_tool(buffer)
-                                    response_tool_calls.append(call)
-                                    if index in blocks_by_index:
-                                        blocks_by_index[index]["input"] = dict(call.arguments)
-                                    yield ModelToolCall(call)
-                                continue
-                            if event_type == "message_delta":
-                                delta = event.get("delta")
-                                usage = event.get("usage")
-                                if isinstance(delta, Mapping) and isinstance(
-                                    delta.get("stop_reason"), str
-                                ):
-                                    stop_reason = delta["stop_reason"]
-                                if isinstance(usage, Mapping):
-                                    updated_output_tokens = self._token_count(
-                                        usage.get("output_tokens")
-                                    )
-                                    if updated_output_tokens is not None:
-                                        output_tokens = updated_output_tokens
-                                continue
-                            if event_type == "message_stop":
-                                saw_message_stop = True
+                            for emitted in self._dispatch_stream_event(
+                                event,
+                                state=state,
+                                started_server_calls=started_server_calls,
+                                completed_server_calls=completed_server_calls,
+                                all_text_parts=all_text_parts,
+                            ):
+                                yield emitted
 
-                    for index, buffer in server_buffers.items():
+                    for index, buffer in state.server_buffers.items():
                         arguments = self._finish_arguments(buffer)
-                        if index in blocks_by_index:
-                            blocks_by_index[index]["input"] = arguments
-                    if buffers:
+                        if index in state.blocks_by_index:
+                            state.blocks_by_index[index]["input"] = arguments
+                    if state.buffers:
                         raise ProviderError.protocol(
                             "Anthropic stream ended during a tool call",
                             provider=self._provider_name,
                             model=self._model,
                         )
-                    if not saw_message_stop:
+                    if not state.saw_message_stop:
                         raise ProviderError.protocol(
                             "Anthropic stream ended without message_stop",
                             provider=self._provider_name,
                             model=self._model,
                         )
                     response_blocks = [
-                        blocks_by_index[index] for index in block_order if index in blocks_by_index
+                        state.blocks_by_index[index]
+                        for index in state.block_order
+                        if index in state.blocks_by_index
                     ]
-                    final_stop_reason = stop_reason
-                    native_item = self._native_context_item(response_blocks, stop_reason)
+                    final_stop_reason = state.stop_reason
+                    native_item = self._native_context_item(response_blocks, state.stop_reason)
                     if native_item is not None:
                         all_native_items.append(native_item)
 
-                    input_tokens = self._usage_value(start_usage, "input_tokens")
-                    cache_read = self._usage_value(start_usage, "cache_read_input_tokens")
-                    cache_write = self._usage_value(start_usage, "cache_creation_input_tokens")
+                    input_tokens = self._usage_value(state.start_usage, "input_tokens")
+                    cache_read = self._usage_value(state.start_usage, "cache_read_input_tokens")
+                    cache_write = self._usage_value(
+                        state.start_usage, "cache_creation_input_tokens"
+                    )
                     total_input_tokens = self._add_optional(total_input_tokens, input_tokens)
-                    total_output_tokens = self._add_optional(total_output_tokens, output_tokens)
+                    total_output_tokens = self._add_optional(
+                        total_output_tokens, state.output_tokens
+                    )
                     total_cache_read_tokens = self._add_optional(
                         total_cache_read_tokens, cache_read
                     )
                     total_cache_write_tokens = self._add_optional(
-                        total_cache_write_tokens,
-                        cache_write,
+                        total_cache_write_tokens, cache_write
+                    )
+                    self._notify_response_observer(
+                        state,
+                        response_blocks,
+                        input_tokens=input_tokens,
+                        cache_read=cache_read,
+                        cache_write=cache_write,
                     )
 
-                    terminal_usage: dict[str, int] = {}
-                    if input_tokens is not None:
-                        terminal_usage["input_tokens"] = input_tokens
-                    if output_tokens is not None:
-                        terminal_usage["output_tokens"] = output_tokens
-                    if cache_read is not None:
-                        terminal_usage["cache_read_input_tokens"] = cache_read
-                    if cache_write is not None:
-                        terminal_usage["cache_creation_input_tokens"] = cache_write
-                    terminal: dict[str, Any] = {
-                        "type": "message",
-                        "id": message_start.get("id", ""),
-                        "role": "assistant",
-                        "model": message_start.get("model", self._model),
-                        "content": copy.deepcopy(response_blocks),
-                        "stop_reason": stop_reason,
-                        "usage": terminal_usage,
-                    }
-                    if self._response_observer is not None:
-                        try:
-                            self._response_observer(terminal)
-                        except Exception as error:
-                            raise ProviderError.local(
-                                f"Anthropic response observer failed: {type(error).__name__}"
-                            ) from error
-
-                    if stop_reason == "pause_turn" and not response_tool_calls:
+                    if state.stop_reason == "pause_turn" and not state.response_tool_calls:
                         continuations += 1
                         if continuations > MAX_SERVER_TOOL_CONTINUATIONS:
                             raise ProviderError.protocol(

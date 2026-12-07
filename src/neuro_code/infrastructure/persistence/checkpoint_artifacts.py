@@ -31,17 +31,13 @@ from neuro_code.domain.checkpoints import (
 )
 from neuro_code.domain.worktree import WorktreeHandle
 from neuro_code.shared.async_utils import run_blocking
+from neuro_code.shared.primitives import canonical_json
 
 _FORMAT_VERSION = 1
 
 
 def _canonical_json(value: object) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=True,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    return canonical_json(value, ensure_ascii=True).encode("utf-8")
 
 
 def _hash_files(files: Mapping[str, bytes]) -> str:

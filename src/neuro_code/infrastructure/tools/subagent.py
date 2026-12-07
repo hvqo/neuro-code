@@ -36,6 +36,7 @@ from neuro_code.shared.errors import (
     SubagentTimeoutError,
     ToolError,
 )
+from neuro_code.shared.primitives import bounded_utf8_text
 from neuro_code.shared.redaction import redact_sensitive_text
 
 MAX_SUBAGENT_TOOL_PROMPT_BYTES = 16 * 1024
@@ -92,18 +93,6 @@ def _safe_tool_label(value: object) -> str:
     return cleaned[:_MAX_PROGRESS_TOOL_NAME_CHARS] or "tool"
 
 
-def _bounded_utf8(text: str, *, limit: int) -> tuple[str, bool]:
-    encoded = text.encode("utf-8")
-    if len(encoded) <= limit:
-        return text, False
-    suffix = "\n...[truncated]"
-    suffix_bytes = len(suffix.encode("utf-8"))
-    if limit <= suffix_bytes:
-        return encoded[:limit].decode("utf-8", errors="ignore"), True
-    prefix = encoded[: limit - suffix_bytes].decode("utf-8", errors="ignore")
-    return f"{prefix}{suffix}", True
-
-
 def _format_summary(
     run_result: SubagentToolRunResult,
     *,
@@ -127,7 +116,11 @@ def _format_summary(
     )
     rendered = "\n".join(header_lines) + "\n\n" + body
     effective_limit = min(MAX_SUBAGENT_TOOL_OUTPUT_BYTES, max(256, output_byte_limit))
-    bounded, newly_truncated = _bounded_utf8(rendered, limit=effective_limit)
+    bounded, newly_truncated = bounded_utf8_text(
+        rendered,
+        limit=effective_limit,
+        suffix="\n...[truncated]",
+    )
     return bounded, (run_result.truncated or newly_truncated)
 
 

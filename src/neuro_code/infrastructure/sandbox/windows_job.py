@@ -6,6 +6,13 @@ import os
 import threading
 from typing import NoReturn, Protocol, Self, cast
 
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    CFunction as _CFunction,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _load_function,
+)
+
 _DWORD_MAX = (1 << 32) - 1
 _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
@@ -83,25 +90,6 @@ class _WindowsJobApi(Protocol):
     def close_handle(self, handle: int) -> bool: ...
 
     def get_last_error(self) -> int: ...
-
-
-class _CFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _load_function(
-    library: object,
-    name: str,
-    argtypes: list[object],
-    restype: object,
-) -> _CFunction:
-    function = cast(_CFunction, getattr(library, name))
-    function.argtypes = argtypes
-    function.restype = restype
-    return function
 
 
 class _NativeWindowsJobApi:

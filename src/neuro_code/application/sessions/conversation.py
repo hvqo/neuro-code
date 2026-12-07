@@ -13,7 +13,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from neuro_code.application.checkpoints.turn_undo import TurnWorkspaceCheckpointCoordinator
+from neuro_code.application.checkpoints.turn_undo import (
+    TurnWorkspaceCheckpointCoordinator,
+    WorkspaceVerificationHandoff,
+)
 from neuro_code.application.execution_policy import ExecutionBudgetSource
 from neuro_code.application.memory.compaction import ProviderContextWindow
 from neuro_code.application.memory.compaction_runtime import (
@@ -33,15 +36,8 @@ from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.tools import Tool
 from neuro_code.application.ports.workspace import WorkspaceIdentity
 from neuro_code.application.runtime.agent import AgentRunResult, AgentRuntime, EventSink
-from neuro_code.application.sessions.execution_queries import (
-    LoadExecutionRecordRequest,
-    SessionExecutionQueryService,
-)
-from neuro_code.application.sessions.item_queries import (
-    LoadSessionItemsRequest,
-    SessionItemQueryService,
-)
 from neuro_code.application.sessions.lifecycle import SessionLifecycleService, StartSessionRequest
+from neuro_code.application.sessions.queries import SessionQueryService
 from neuro_code.application.sessions.recovery import (
     TurnRecoveryInspection,
     TurnRecoveryService,
@@ -51,15 +47,6 @@ from neuro_code.application.sessions.service import (
     ListPlanCommentsRequest,
     LoadSessionPlanRequest,
     SessionApplicationService,
-)
-from neuro_code.application.sessions.summary import (
-    GetSessionSummaryRequest,
-    SessionSummaryQueryService,
-)
-from neuro_code.application.sessions.task_queries import (
-    GetSessionTaskRequest,
-    ListSessionTasksRequest,
-    SessionTaskQueryService,
 )
 from neuro_code.domain.background_tasks.models import BackgroundWakeState
 from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
@@ -122,6 +109,10 @@ class AgentConversation:
     ) -> None:
         self._runtime = runtime
         self._store = store
+        self._session_service = SessionApplicationService(store)
+        self._queries = SessionQueryService(store)
+        self._lifecycle = SessionLifecycleService(store)
+        self._recovery = TurnRecoveryService(store)
         self._items = tuple(items)
         self._session_id = session_id
         self._source_provider = source_provider
@@ -155,9 +146,8 @@ class AgentConversation:
             )
 
         session_service = SessionApplicationService(store)
-        summary = await SessionSummaryQueryService(store).get_session_summary(
-            GetSessionSummaryRequest(resume_id)
-        )
+        queries = SessionQueryService(store)
+        summary = await queries.get_session_summary(resume_id)
         if not workspace_identity.matches(summary.cwd, cwd):
             raise ConfigurationError(
                 f"session workspace is {summary.cwd}, not the requested cwd {cwd}"
@@ -180,16 +170,12 @@ class AgentConversation:
         return cls(
             runtime=runtime,
             store=store,
-            items=await SessionItemQueryService(store).load_session_items(
-                LoadSessionItemsRequest(resume_id)
-            ),
+            items=await queries.load_session_items(resume_id),
             session_id=resume_id,
             source_provider=summary.provider,
             source_model=summary.model,
             source_context_affinity=summary.context_affinity,
-            execution_record=await SessionExecutionQueryService(store).load_execution_record(
-                LoadExecutionRecordRequest(resume_id)
-            ),
+            execution_record=await queries.load_execution_record(resume_id),
             project_memory_extraction=project_memory_extraction,
         )
 
@@ -226,10 +212,9 @@ class AgentConversation:
         try:
             scheduler.schedule(result.session_id, project_id)
         except Exception as error:
-            # Extraction is best effort and must not change an already committed
-            # user turn into a failed turn.
             LOGGER.info(
-                "project_memory_extraction_schedule_failed error_type=%s", type(error).__name__
+                "project_memory_extraction_schedule_failed error_type=%s",
+                type(error).__name__,
             )
 
     @property
@@ -246,16 +231,12 @@ class AgentConversation:
 
     @property
     def execution_record(self) -> SessionExecutionRecord | None:
-        """Return the latest safe terminal execution state restored for this session.
-
-        返回当前会话恢复的最新安全终端执行状态."""
+        """Return the latest safe terminal execution state restored for this session."""
 
         return self._execution_record
 
     async def add_plan_comment(self, step_index: int, content: str) -> PlanComment:
-        """Persist user feedback for one current-plan step without starting a turn.
-
-        持久化当前计划步骤的一条用户反馈,但不启动模型回合."""
+        """Persist user feedback for one current-plan step without starting a turn."""
 
         if self.plan is None or self._session_id is None:
             raise ConfigurationError("cannot comment on a plan that has not been saved")
@@ -278,32 +259,24 @@ class AgentConversation:
     async def list_plan_comments(self) -> tuple[PlanComment, ...]:
         if self.plan is None or self._session_id is None:
             return ()
-        return await SessionApplicationService(self._store).list_plan_comments(
+        return await self._session_service.list_plan_comments(
             ListPlanCommentsRequest(self._session_id, self.plan)
         )
 
     async def list_session_tasks(self) -> tuple[SessionTask, ...]:
         if self._session_id is None:
             return ()
-        return await SessionTaskQueryService(self._store).list_session_tasks(
-            ListSessionTasksRequest(self._session_id)
-        )
+        return await self._queries.list_session_tasks(self._session_id)
 
     async def get_session_task(self, task_id: str) -> SessionTask | None:
-        """Read one durable task from this conversation without starting a turn.
-
-        从当前会话读取一个持久化任务,但不启动模型回合."""
+        """Read one durable task from this conversation without starting a turn."""
 
         if self._session_id is None:
             return None
-        return await SessionTaskQueryService(self._store).get_session_task(
-            GetSessionTaskRequest(self._session_id, task_id)
-        )
+        return await self._queries.get_session_task(self._session_id, task_id)
 
     async def schedule_plan(self) -> SessionTask:
-        """Persist a bounded plan task without starting a model turn.
-
-        持久化一个有界计划任务,但不启动模型回合."""
+        """Persist a bounded plan task without starting a model turn."""
 
         if self.plan is None:
             raise ConfigurationError("cannot schedule a plan that has not been saved")
@@ -313,9 +286,7 @@ class AgentConversation:
             plan = self.plan
             if plan is None or self._session_id is None:
                 raise ConfigurationError("cannot schedule a plan that has not been saved")
-            tasks = await SessionTaskQueryService(self._store).list_session_tasks(
-                ListSessionTasksRequest(self._session_id)
-            )
+            tasks = await self._queries.list_session_tasks(self._session_id)
             queued_count = sum(
                 task.status is SessionTaskStatus.QUEUED
                 for task in tasks
@@ -376,14 +347,6 @@ class AgentConversation:
         *,
         turn_source: TurnSource,
     ) -> VerificationRequirementsSnapshot | None:
-        """Produce requirements only for fresh, user-facing normal turns.
-
-        SessionTurnService normally resolves this before reaching the
-        conversation.  The conversation keeps the same policy at the lower
-        application seam for direct plan/session callers, while recovery
-        paths remain explicit pass-throughs.
-        """
-
         if (
             requirements is None
             and self._runtime.normal_requirements_enabled
@@ -391,6 +354,52 @@ class AgentConversation:
         ):
             return NormalTurnRequirementsPolicy.resolve(None)
         return requirements
+
+    async def _execute_runtime_turn(
+        self,
+        prompt: str,
+        *,
+        sink: EventSink | None,
+        turn_source: TurnSource,
+        runtime_kwargs: dict[str, Any],
+        verification_handoff: WorkspaceVerificationHandoff | None = None,
+    ) -> AgentRunResult:
+        """Run one locked runtime turn, capturing session ID and syncing persisted state."""
+
+        async def capture_session(event: AgentEvent) -> None:
+            if event.kind is AgentEventKind.SESSION_STARTED:
+                session_id = event.data.get("session_id")
+                if isinstance(session_id, str) and session_id:
+                    self._session_id = session_id
+            if sink is not None:
+                outcome = sink(event)
+                if inspect.isawaitable(outcome):
+                    await outcome
+
+        call_kwargs: dict[str, Any] = {
+            "sink": capture_session,
+            "initial_items": self._items,
+            "source_provider": self._source_provider,
+            "source_model": self._source_model,
+            "source_context_affinity": self._source_context_affinity,
+            "session_id": self._session_id,
+            **runtime_kwargs,
+        }
+        try:
+            result = await self._runtime.run(prompt, **call_kwargs)
+        except asyncio.CancelledError:
+            await self._reload_persisted_state()
+            raise
+        except Exception:
+            await self._reload_persisted_state()
+            raise
+        self._items = result.items
+        self._session_id = result.session_id
+        if verification_handoff is not None:
+            await verification_handoff.commit()
+        await self._reload_post_turn_state()
+        self._schedule_project_memory_extraction(result, turn_source=turn_source)
+        return result
 
     async def run(
         self,
@@ -424,56 +433,30 @@ class AgentConversation:
                 if verification_handoff is not None:
                     verification_workspace_mutation_id = verification_handoff.mutation_id
 
-            async def capture_session(event: AgentEvent) -> None:
-                if event.kind is AgentEventKind.SESSION_STARTED:
-                    session_id = event.data.get("session_id")
-                    if isinstance(session_id, str) and session_id:
-                        self._session_id = session_id
-                if sink is not None:
-                    outcome = sink(event)
-                    if inspect.isawaitable(outcome):
-                        await outcome
-
-            try:
-                runtime_kwargs: dict[str, Any] = {
-                    "sink": capture_session,
-                    "content_parts": content_parts,
-                    "initial_items": self._items,
-                    "source_provider": self._source_provider,
-                    "source_model": self._source_model,
-                    "source_context_affinity": self._source_context_affinity,
-                    "session_id": self._session_id,
-                    "turn_id": turn_id,
-                    "cancellation_policy": cancellation_policy,
-                    "turn_source": turn_source,
-                    "model_request_source": model_request_source,
-                }
-                if verification_requirements is not None:
-                    runtime_kwargs["verification_requirements"] = verification_requirements
-                if verification_workspace_mutation_id is not None:
-                    runtime_kwargs["verification_workspace_mutation_id"] = (
-                        verification_workspace_mutation_id
-                    )
-                if resume_existing_attempt:
-                    runtime_kwargs["resume_existing_attempt"] = True
-                if execution_budget_override is not None:
-                    runtime_kwargs["execution_budget_override"] = execution_budget_override
-                result = await self._runtime.run(prompt, **runtime_kwargs)
-            except asyncio.CancelledError:
-                await self._reload_persisted_state()
-                raise
-            except Exception:
-                await self._reload_persisted_state()
-                raise
-            self._items = result.items
-            self._session_id = result.session_id
-            if verification_handoff is not None:
-                await verification_handoff.commit()
-            await self._reload_plan_state()
-            await self._reload_provider_origin()
-            await self._reload_execution_record()
-            self._schedule_project_memory_extraction(result, turn_source=turn_source)
-            return result
+            runtime_kwargs: dict[str, Any] = {
+                "content_parts": content_parts,
+                "turn_id": turn_id,
+                "cancellation_policy": cancellation_policy,
+                "turn_source": turn_source,
+                "model_request_source": model_request_source,
+            }
+            if verification_requirements is not None:
+                runtime_kwargs["verification_requirements"] = verification_requirements
+            if verification_workspace_mutation_id is not None:
+                runtime_kwargs["verification_workspace_mutation_id"] = (
+                    verification_workspace_mutation_id
+                )
+            if resume_existing_attempt:
+                runtime_kwargs["resume_existing_attempt"] = True
+            if execution_budget_override is not None:
+                runtime_kwargs["execution_budget_override"] = execution_budget_override
+            return await self._execute_runtime_turn(
+                prompt,
+                sink=sink,
+                turn_source=turn_source,
+                runtime_kwargs=runtime_kwargs,
+                verification_handoff=verification_handoff,
+            )
 
     async def undo_workspace(
         self,
@@ -501,7 +484,7 @@ class AgentConversation:
         async with self._turn_lock:
             if self._session_id is not None:
                 return self._session_id
-            summary = await SessionLifecycleService(self._store).start_session(
+            summary = await self._lifecycle.start_session(
                 StartSessionRequest(
                     str(self._runtime.cwd),
                     self._runtime.provider_name,
@@ -523,7 +506,7 @@ class AgentConversation:
         if self._session_id is None:
             return ()
         async with self._turn_lock:
-            return await TurnRecoveryService(self._store).inspect(self._session_id)
+            return await self._recovery.inspect(self._session_id)
 
     async def abandon_recovery(
         self,
@@ -539,7 +522,7 @@ class AgentConversation:
                 code="recovery_retry_unavailable",
             )
         async with self._turn_lock:
-            return await TurnRecoveryService(self._store).abandon(
+            return await self._recovery.abandon(
                 self._session_id,
                 turn_id,
                 reason=reason,
@@ -559,82 +542,41 @@ class AgentConversation:
                 code="recovery_retry_unavailable",
             )
         async with self._turn_lock:
-            service = TurnRecoveryService(self._store)
-            handoff = await service.require_safe_retry(self._session_id, turn_id)
+            handoff = await self._recovery.require_safe_retry(self._session_id, turn_id)
             if handoff.input.plan_execution_requested:
                 raise ConfigurationError(
                     "explicit retry is unavailable for plan execution",
                     code="recovery_retry_unavailable",
                 )
-            await service.abandon(
+            await self._recovery.abandon(
                 self._session_id,
                 turn_id,
                 reason="retry_requested",
             )
-
-            async def capture_session(event: AgentEvent) -> None:
-                if event.kind is AgentEventKind.SESSION_STARTED:
-                    session_id = event.data.get("session_id")
-                    if isinstance(session_id, str) and session_id:
-                        self._session_id = session_id
-                if sink is not None:
-                    outcome = sink(event)
-                    if inspect.isawaitable(outcome):
-                        await outcome
-
-            try:
-                runtime_kwargs: dict[str, Any] = {
-                    "sink": capture_session,
-                    "content_parts": handoff.input.content_parts,
-                    "initial_items": self._items,
-                    "source_provider": self._source_provider,
-                    "source_model": self._source_model,
-                    "source_context_affinity": self._source_context_affinity,
-                    "session_id": self._session_id,
-                    # Pass the persisted value even when it is None so a
-                    # current launch setting cannot alter an exact retry.
-                    "verification_command": handoff.input.verification_command,
-                }
-                if handoff.input.verification_requirements is not None:
-                    runtime_kwargs["verification_requirements"] = (
-                        handoff.input.verification_requirements
-                    )
-                if handoff.input.verification_workspace_mutation_id is not None:
-                    runtime_kwargs["verification_workspace_mutation_id"] = (
-                        handoff.input.verification_workspace_mutation_id
-                    )
-                result = await self._runtime.run(handoff.input.prompt, **runtime_kwargs)
-            except asyncio.CancelledError:
-                await self._reload_persisted_state()
-                raise
-            except Exception:
-                await self._reload_persisted_state()
-                raise
-            self._items = result.items
-            self._session_id = result.session_id
-            await self._reload_plan_state()
-            await self._reload_provider_origin()
-            await self._reload_execution_record()
-            self._schedule_project_memory_extraction(result, turn_source=handoff.input.source)
-            return result
+            runtime_kwargs: dict[str, Any] = {
+                "content_parts": handoff.input.content_parts,
+                "verification_command": handoff.input.verification_command,
+            }
+            if handoff.input.verification_requirements is not None:
+                runtime_kwargs["verification_requirements"] = (
+                    handoff.input.verification_requirements
+                )
+            if handoff.input.verification_workspace_mutation_id is not None:
+                runtime_kwargs["verification_workspace_mutation_id"] = (
+                    handoff.input.verification_workspace_mutation_id
+                )
+            return await self._execute_runtime_turn(
+                handoff.input.prompt,
+                sink=sink,
+                turn_source=handoff.input.source,
+                runtime_kwargs=runtime_kwargs,
+            )
 
     async def trigger_context_compaction(
         self,
         request: ContextCompactionRuntimeRequest,
     ) -> ContextCompactionRuntimeResult:
-        """Run one explicit compaction request under the session turn lock.
-
-        The immutable request is the caller-owned context snapshot.  A normal
-        turn and an explicit compaction cannot overlap on this conversation;
-        the trigger's source fingerprint remains the stale-snapshot guard.
-        Compaction rows are separate from canonical session items, so a
-        successful call does not mutate this conversation's transcript.
-
-        在会话回合锁下运行一次显式压缩请求。
-
-        不可变请求是调用方拥有的上下文快照。普通回合与显式压缩不能在当前会话上重叠;
-        触发请求的源指纹继续负责过期快照防护。压缩记录独立于规范会话条目,因此成功调用不会修改当前会话 transcript。
-        """
+        """Run one explicit compaction request under the session turn lock."""
 
         async with self._turn_lock:
             self._validate_context_compaction_request(request)
@@ -647,11 +589,7 @@ class AgentConversation:
         provider_window: ProviderContextWindow | None = None,
         protected_item_count: int = 0,
     ) -> ContextCompactionCommandResult:
-        """Expose one safe, user-invoked compaction command.
-
-        The command owns the live-context snapshot and returns only the bounded
-        public projection. It never starts an ordinary model turn.
-        """
+        """Expose one safe, user-invoked compaction command."""
 
         effective_boundary = boundary or ContextCompactionRuntimeBoundary(
             ContextCompactionSafePoint.BEFORE_MODEL_REQUEST,
@@ -689,19 +627,7 @@ class AgentConversation:
         request: ContextCompactionRuntimeRequest,
         owner: Callable[[ContextCompactionTurnProjection], Awaitable[_T]],
     ) -> _T:
-        """Run compaction and its explicit owner under one session lock.
-
-        Successful gate results are projected before the owner is called. A
-        timeout is offered to the owner as its bounded terminal projection;
-        cancellation, Provider, storage, and unknown failures are re-raised.
-        The owner callback must perform any turn finalization itself, and this
-        method never enters the normal Agent loop.
-
-        在同一个会话锁下运行压缩及其显式所有者。
-
-        门控成功结果会在调用所有者前先完成投影。超时会以自身的有界终态投影交给所有者;取消、Provider、存储和未知失败会重新抛出。
-        所有者回调必须自行完成回合最终化,本方法不会进入普通 Agent loop。
-        """
+        """Run compaction and its explicit owner under one session lock."""
 
         if not callable(owner):
             raise TypeError("owner must be callable")
@@ -720,18 +646,7 @@ class AgentConversation:
         compaction_id: str | None = None,
         created_at: datetime | None = None,
     ) -> _T:
-        """Build and run one explicit compaction command under the turn lock.
-
-        The live context is built inside the existing lock, then the current
-        trigger service computes the plan and stale-source guard from that
-        exact snapshot.  The owner receives only the same bounded projection
-        used by the lower-level request API; no normal Agent turn is started.
-
-        在现有回合锁下构建并运行一次显式压缩命令。
-
-        实时上下文会在现有锁内构建,随后由当前触发服务根据这份精确快照计算计划和过期源保护值。
-        所有者只会收到与底层请求 API 相同的有界投影;不会启动普通 Agent 回合。
-        """
+        """Build and run one explicit compaction command under the turn lock."""
 
         if not callable(owner):
             raise TypeError("owner must be callable")
@@ -778,9 +693,7 @@ class AgentConversation:
         return await owner(projection)
 
     async def run_background_wake(self, *, sink: EventSink | None = None) -> AgentRunResult:
-        """Run one model turn for pending background completions without a user prompt.
-
-        针对待处理的后台完成事件运行一个没有用户提示的模型回合."""
+        """Run one model turn for pending background completions without a user prompt."""
 
         return await self.run(
             "",
@@ -789,18 +702,14 @@ class AgentConversation:
         )
 
     async def load_background_wake_state(self) -> BackgroundWakeState:
-        """Load the bounded wake ledger for the current durable session.
-
-        加载当前持久化会话的有界唤醒账本."""
+        """Load the bounded wake ledger for the current durable session."""
 
         if self._session_id is None:
             return BackgroundWakeState()
         return await self._store.load_background_wake_state(self._session_id)
 
     async def save_background_wake_state(self, state: BackgroundWakeState) -> None:
-        """Persist the bounded wake ledger without retaining task output.
-
-        持久化有界唤醒账本,不保留任务输出."""
+        """Persist the bounded wake ledger without retaining task output."""
 
         if self._session_id is None:
             return
@@ -812,9 +721,7 @@ class AgentConversation:
         sink: EventSink | None = None,
         task_id: str | None = None,
     ) -> AgentRunResult:
-        """Record an explicit user handoff from a saved plan to one agent turn.
-
-        记录用户将已保存计划明确交给一个 Agent 回合执行."""
+        """Record an explicit user handoff from a saved plan to one agent turn."""
 
         if self.plan is None:
             raise ConfigurationError("cannot execute a plan that has not been saved")
@@ -822,9 +729,7 @@ class AgentConversation:
             if task_id is not None:
                 if self._session_id is None:
                     raise ConfigurationError("a session is required before running a plan task")
-                task = await SessionTaskQueryService(self._store).get_session_task(
-                    GetSessionTaskRequest(self._session_id, task_id)
-                )
+                task = await self._queries.get_session_task(self._session_id, task_id)
                 if task is None:
                     raise ConfigurationError(f"unknown queued plan task: {task_id}")
                 if task.kind is not SessionTaskKind.PLAN_EXECUTION:
@@ -835,46 +740,20 @@ class AgentConversation:
                     raise ConfigurationError(f"plan task {task_id} has no saved plan snapshot")
                 self._runtime.set_plan(task.plan_snapshot)
 
-            async def capture_session(event: AgentEvent) -> None:
-                if event.kind is AgentEventKind.SESSION_STARTED:
-                    session_id = event.data.get("session_id")
-                    if isinstance(session_id, str) and session_id:
-                        self._session_id = session_id
-                if sink is not None:
-                    outcome = sink(event)
-                    if inspect.isawaitable(outcome):
-                        await outcome
-
-            try:
-                verification_requirements = self._resolve_new_normal_turn_requirements(
-                    None,
-                    turn_source=TurnSource.USER,
-                )
-                result = await self._runtime.run(
-                    PLAN_EXECUTION_PROMPT,
-                    sink=capture_session,
-                    plan_execution_requested=True,
-                    plan_execution_task_id=task_id,
-                    initial_items=self._items,
-                    source_provider=self._source_provider,
-                    source_model=self._source_model,
-                    source_context_affinity=self._source_context_affinity,
-                    session_id=self._session_id,
-                    verification_requirements=verification_requirements,
-                )
-            except asyncio.CancelledError:
-                await self._reload_persisted_state()
-                raise
-            except Exception:
-                await self._reload_persisted_state()
-                raise
-            self._items = result.items
-            self._session_id = result.session_id
-            await self._reload_plan_state()
-            await self._reload_provider_origin()
-            await self._reload_execution_record()
-            self._schedule_project_memory_extraction(result, turn_source=TurnSource.USER)
-            return result
+            verification_requirements = self._resolve_new_normal_turn_requirements(
+                None,
+                turn_source=TurnSource.USER,
+            )
+            return await self._execute_runtime_turn(
+                PLAN_EXECUTION_PROMPT,
+                sink=sink,
+                turn_source=TurnSource.USER,
+                runtime_kwargs={
+                    "plan_execution_requested": True,
+                    "plan_execution_task_id": task_id,
+                    "verification_requirements": verification_requirements,
+                },
+            )
 
     async def run_session_task(
         self,
@@ -882,21 +761,20 @@ class AgentConversation:
         *,
         sink: EventSink | None = None,
     ) -> AgentRunResult:
-        """Start one queued plan task after explicit user selection.
-
-        在用户明确选择后启动一个排队中的计划任务."""
+        """Start one queued plan task after explicit user selection."""
 
         return await self.execute_plan(sink=sink, task_id=task_id)
+
+    async def _reload_post_turn_state(self) -> None:
+        await self._reload_plan_state()
+        await self._reload_provider_origin()
+        await self._reload_execution_record()
 
     async def _reload_persisted_state(self) -> None:
         if self._session_id is None:
             return
-        self._items = await SessionItemQueryService(self._store).load_session_items(
-            LoadSessionItemsRequest(self._session_id)
-        )
-        await self._reload_plan_state()
-        await self._reload_provider_origin()
-        await self._reload_execution_record()
+        self._items = await self._queries.load_session_items(self._session_id)
+        await self._reload_post_turn_state()
 
     def _validate_context_compaction_request(
         self,
@@ -914,13 +792,13 @@ class AgentConversation:
         if self._session_id is None:
             self._runtime.set_plan(None)
             return
-        plan = await SessionApplicationService(self._store).load_session_plan(
+        plan = await self._session_service.load_session_plan(
             LoadSessionPlanRequest(self._session_id)
         )
         self._runtime.set_plan(plan)
         if plan is not None:
             self._runtime.set_plan_comments(
-                await SessionApplicationService(self._store).list_plan_comments(
+                await self._session_service.list_plan_comments(
                     ListPlanCommentsRequest(self._session_id, plan)
                 )
             )
@@ -928,9 +806,7 @@ class AgentConversation:
     async def _reload_provider_origin(self) -> None:
         if self._session_id is None:
             return
-        summary = await SessionSummaryQueryService(self._store).get_session_summary(
-            GetSessionSummaryRequest(self._session_id)
-        )
+        summary = await self._queries.get_session_summary(self._session_id)
         self._source_provider = summary.provider
         self._source_model = summary.model
         self._source_context_affinity = summary.context_affinity
@@ -939,9 +815,7 @@ class AgentConversation:
         if self._session_id is None:
             self._execution_record = None
             return
-        self._execution_record = await SessionExecutionQueryService(
-            self._store
-        ).load_execution_record(LoadExecutionRecordRequest(self._session_id))
+        self._execution_record = await self._queries.load_execution_record(self._session_id)
 
 
 __all__ = ["PLAN_EXECUTION_PROMPT", "AgentConversation"]

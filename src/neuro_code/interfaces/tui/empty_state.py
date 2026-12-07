@@ -23,7 +23,7 @@ from textual.timer import Timer
 from textual.widgets import Static
 
 from neuro_code.interfaces.tui.empty_state_logo import LOGO_ROWS
-from neuro_code.interfaces.tui.empty_state_reveal import FRAME_DEADLINES, VORTEX_FRAMES
+from neuro_code.interfaces.tui.empty_state_reveal import frame_deadlines, vortex_frames
 from neuro_code.interfaces.tui.terminal_palette import TerminalColorLevel, TerminalPalette
 
 # Core-only artwork stays within the accepted empty-state geometry.
@@ -135,16 +135,18 @@ class EmptyStateIdentity(Static):
         if not self.display or not self.is_attached or self.screen is not self.app.screen:
             self.cancel_animation()
             return
+        deadlines = frame_deadlines()
+        frames = vortex_frames()
         elapsed_ms = (monotonic() - self._started_at) * 1000
-        index = bisect_right(FRAME_DEADLINES, elapsed_ms)
-        if index >= len(VORTEX_FRAMES) - 1:
+        index = bisect_right(deadlines, elapsed_ms)
+        if index >= len(frames) - 1:
             self.cancel_animation()
             return
         if self._frame_index != index:
             self._frame_index = index
             self.refresh(layout=False)
         self._timer = self.set_timer(
-            max(0.001, (FRAME_DEADLINES[index] - elapsed_ms) / 1000),
+            max(0.001, (deadlines[index] - elapsed_ms) / 1000),
             lambda: self._advance_animation(generation),
             name="empty-state-vortex",
         )
@@ -170,7 +172,7 @@ class EmptyStateIdentity(Static):
     def render(self) -> RenderResult:
         if self._frame_index is None or self.asset_size is None:
             return super().render()
-        frame = VORTEX_FRAMES[self._frame_index]
+        frame = vortex_frames()[self._frame_index]
         if self._frame_index == 0:
             return super().render()
         if self._frame_styles is None:

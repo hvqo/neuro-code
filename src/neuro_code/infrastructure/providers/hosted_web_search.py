@@ -981,6 +981,24 @@ class ResponsesHostedWebSearchBackend:
             http_status=http_status,
         )
 
+    def _extract_captured_evidence(
+        self,
+        capture: _ResponseCapture,
+        request: WebSearchRequest,
+    ) -> tuple[str, tuple[WebSearchSource, ...], tuple[WebSearchCitation, ...], bool]:
+        if capture.response is None:
+            raise ProviderError("hosted search response did not expose structured evidence")
+        if not _has_completed_web_search_execution(capture.response):
+            raise WebSearchError(
+                WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
+                "hosted search provider returned no completed web_search_call",
+            )
+        return extract_web_search_evidence(
+            capture.response,
+            provider=self.provider_profile,
+            request=request,
+        )
+
     async def search(
         self,
         request: WebSearchRequest,
@@ -1005,7 +1023,7 @@ class ResponsesHostedWebSearchBackend:
                 )
             )
             completion: ModelCompleted | None = None
-            streamed_text = ""
+            streamed_parts: list[str] = []
             async for event in provider.stream(
                 context,
                 (),
@@ -1023,25 +1041,17 @@ class ResponsesHostedWebSearchBackend:
                             )
                         )
                 elif isinstance(event, ModelTextDelta):
-                    streamed_text += event.text
+                    streamed_parts.append(event.text)
                 elif isinstance(event, ModelCompleted):
                     completion = event
             if completion is None:
                 raise ProviderError("hosted search stream ended without completion")
-            if capture.response is None:
-                raise ProviderError("hosted search response did not expose structured evidence")
-            if not _has_completed_web_search_execution(capture.response):
-                raise WebSearchError(
-                    WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
-                    "hosted search provider returned no completed web_search_call",
-                )
-            evidence_text, sources, citations, truncated = extract_web_search_evidence(
-                capture.response,
-                provider=self.provider_profile,
-                request=request,
+            evidence_text, sources, citations, truncated = self._extract_captured_evidence(
+                capture,
+                request,
             )
             if not evidence_text:
-                evidence_text = completion.response_text or streamed_text
+                evidence_text = completion.response_text or "".join(streamed_parts)
             return WebSearchResult(
                 query=request.query,
                 evidence_text=evidence_text,
@@ -1079,83 +1089,23 @@ class AnthropicHostedWebSearchBackend(ResponsesHostedWebSearchBackend):
             )
         )
 
-    async def search(
+    def _extract_captured_evidence(
         self,
+        capture: _ResponseCapture,
         request: WebSearchRequest,
-        *,
-        event_sink: HostedWebSearchEventSink | None = None,
-    ) -> WebSearchResult:
-        if (
-            self._capabilities.status(ModelCapability.HOSTED_WEB_SEARCH)
-            is not CapabilityStatus.SUPPORTED
-        ):
+    ) -> tuple[str, tuple[WebSearchSource, ...], tuple[WebSearchCitation, ...], bool]:
+        if not capture.responses:
+            raise ProviderError("hosted search response did not expose structured evidence")
+        if not _has_completed_anthropic_web_search_execution(capture.responses):
             raise WebSearchError(
-                WebSearchErrorCode.SEARCH_UNSUPPORTED,
-                "hosted web search is not explicitly supported by this profile",
+                WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
+                "hosted search provider returned no completed Anthropic web_search call",
             )
-        capture = _ResponseCapture()
-        try:
-            provider = self._provider_factory(capture.observe, request)
-            context = _sidecar_context(
-                (
-                    Message(Role.SYSTEM, SIDE_CAR_SEARCH_SYSTEM_PROMPT),
-                    Message(Role.USER, _bounded_prompt(request)),
-                )
-            )
-            completion: ModelCompleted | None = None
-            streamed_text = ""
-            async for event in provider.stream(
-                context,
-                (),
-                tool_policy=ModelToolPolicy.ALLOWED,
-            ):
-                if isinstance(event, (ModelBackendToolStarted, ModelBackendToolCompleted)):
-                    if event_sink is not None:
-                        await event_sink(
-                            HostedWebSearchEvent(
-                                self.provider_profile,
-                                self.model,
-                                event.call_id,
-                                event.name,
-                                isinstance(event, ModelBackendToolCompleted),
-                            )
-                        )
-                elif isinstance(event, ModelTextDelta):
-                    streamed_text += event.text
-                elif isinstance(event, ModelCompleted):
-                    completion = event
-            if completion is None:
-                raise ProviderError("hosted search stream ended without completion")
-            if not capture.responses:
-                raise ProviderError("hosted search response did not expose structured evidence")
-            if not _has_completed_anthropic_web_search_execution(capture.responses):
-                raise WebSearchError(
-                    WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
-                    "hosted search provider returned no completed Anthropic web_search call",
-                )
-            evidence_text, sources, citations, truncated = extract_anthropic_web_search_evidence(
-                capture.responses,
-                provider=self.provider_profile,
-                request=request,
-            )
-            if not evidence_text:
-                evidence_text = completion.response_text or streamed_text
-            return WebSearchResult(
-                query=request.query,
-                evidence_text=evidence_text,
-                sources=sources,
-                citations=citations,
-                provider_profile=self.provider_profile,
-                model=self.model,
-                truncated=truncated,
-                metadata={"auxiliary": True, "source_count": len(sources)},
-            )
-        except asyncio.CancelledError:
-            raise
-        except WebSearchError:
-            raise
-        except (ConfigurationError, ProviderError, OSError, UnicodeError) as error:
-            raise self._normalize_error(error) from error
+        return extract_anthropic_web_search_evidence(
+            capture.responses,
+            provider=self.provider_profile,
+            request=request,
+        )
 
 
 class GeminiHostedWebSearchBackend(ResponsesHostedWebSearchBackend):
@@ -1177,83 +1127,23 @@ class GeminiHostedWebSearchBackend(ResponsesHostedWebSearchBackend):
             )
         )
 
-    async def search(
+    def _extract_captured_evidence(
         self,
+        capture: _ResponseCapture,
         request: WebSearchRequest,
-        *,
-        event_sink: HostedWebSearchEventSink | None = None,
-    ) -> WebSearchResult:
-        if (
-            self._capabilities.status(ModelCapability.HOSTED_WEB_SEARCH)
-            is not CapabilityStatus.SUPPORTED
-        ):
+    ) -> tuple[str, tuple[WebSearchSource, ...], tuple[WebSearchCitation, ...], bool]:
+        if capture.response is None:
+            raise ProviderError("hosted search response did not expose structured evidence")
+        if not _has_completed_gemini_google_search_execution(capture.response):
             raise WebSearchError(
-                WebSearchErrorCode.SEARCH_UNSUPPORTED,
-                "hosted web search is not explicitly supported by this profile",
+                WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
+                "hosted search provider returned no completed google_search result",
             )
-        capture = _ResponseCapture()
-        try:
-            provider = self._provider_factory(capture.observe, request)
-            context = _sidecar_context(
-                (
-                    Message(Role.SYSTEM, SIDE_CAR_SEARCH_SYSTEM_PROMPT),
-                    Message(Role.USER, _bounded_prompt(request)),
-                )
-            )
-            completion: ModelCompleted | None = None
-            streamed_text = ""
-            async for event in provider.stream(
-                context,
-                (),
-                tool_policy=ModelToolPolicy.ALLOWED,
-            ):
-                if isinstance(event, (ModelBackendToolStarted, ModelBackendToolCompleted)):
-                    if event_sink is not None:
-                        await event_sink(
-                            HostedWebSearchEvent(
-                                self.provider_profile,
-                                self.model,
-                                event.call_id,
-                                event.name,
-                                isinstance(event, ModelBackendToolCompleted),
-                            )
-                        )
-                elif isinstance(event, ModelTextDelta):
-                    streamed_text += event.text
-                elif isinstance(event, ModelCompleted):
-                    completion = event
-            if completion is None:
-                raise ProviderError("hosted search stream ended without completion")
-            if capture.response is None:
-                raise ProviderError("hosted search response did not expose structured evidence")
-            if not _has_completed_gemini_google_search_execution(capture.response):
-                raise WebSearchError(
-                    WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
-                    "hosted search provider returned no completed google_search result",
-                )
-            evidence_text, sources, citations, truncated = extract_gemini_web_search_evidence(
-                capture.response,
-                provider=self.provider_profile,
-                request=request,
-            )
-            if not evidence_text:
-                evidence_text = completion.response_text or streamed_text
-            return WebSearchResult(
-                query=request.query,
-                evidence_text=evidence_text,
-                sources=sources,
-                citations=citations,
-                provider_profile=self.provider_profile,
-                model=self.model,
-                truncated=truncated,
-                metadata={"auxiliary": True, "source_count": len(sources)},
-            )
-        except asyncio.CancelledError:
-            raise
-        except WebSearchError:
-            raise
-        except (ConfigurationError, ProviderError, OSError, UnicodeError) as error:
-            raise self._normalize_error(error) from error
+        return extract_gemini_web_search_evidence(
+            capture.response,
+            provider=self.provider_profile,
+            request=request,
+        )
 
 
 class RoutedHostedWebSearchBackend:

@@ -134,10 +134,12 @@ class TurnControllerMixin(TuiAppControllerMixin):
                 self._restore_prompt_draft(prompt)
                 return
         composed_prompt, content_parts = compose_turn_input(prompt, attachments)
+        entry_text = self._entry_text_with_attachments(prompt, attachments)
         self._active_prompt = prompt
         self._active_prompt_entry_index = len(self._entries)
+        self._active_prompt_entry_text = entry_text
         self._turn_pristine_rewound = False
-        self._write_entry("user", self._entry_text_with_attachments(prompt, attachments))
+        self._write_entry("user", entry_text)
         self._context_used_tokens += 4 + estimate_text_tokens(composed_prompt)
         self._context_usage_estimated = True
         self._context_preflight_status = None
@@ -425,16 +427,22 @@ class TurnControllerMixin(TuiAppControllerMixin):
         self._release_clipboard_resources()
 
     async def _restore_pristine_prompt(self) -> None:
-        prompt_text = self._active_prompt
-        if not prompt_text:
+        prompt_text = self._active_prompt or ""
+        had_attachments = bool(self._submitted_attachment_paths)
+        if not prompt_text and not had_attachments:
             return
         await self._restore_submitted_attachments()
         entry_index = self._active_prompt_entry_index
+        expected_entry_text = (
+            self._active_prompt_entry_text
+            if self._active_prompt_entry_text is not None
+            else prompt_text
+        )
         prompt = self._main_screen_query_one("#prompt", PromptInput)
         if not prompt.value:
             if entry_index is not None and 0 <= entry_index < len(self._entries):
                 entry = self._entries[entry_index]
-                if entry.category == "user" and entry.text == prompt_text:
+                if entry.category == "user" and entry.text == expected_entry_text:
                     await self._remove_transcript_entry(entry_index)
             prompt.value = prompt_text
             prompt.cursor_position = len(prompt_text)
@@ -627,6 +635,7 @@ class TurnControllerMixin(TuiAppControllerMixin):
             if completed or self._turn_pristine_rewound or self._active_prompt is not None:
                 self._active_prompt = None
                 self._active_prompt_entry_index = None
+                self._active_prompt_entry_text = None
 
     def _write_turn_failure(self, error: Exception) -> None:
         """Render a failed turn without implying that its durable session was lost.
@@ -656,227 +665,283 @@ class TurnControllerMixin(TuiAppControllerMixin):
 
     async def _handle_event(self, event: AgentEvent) -> None:
         self._trace_collector.observe(event)
-        if event.kind not in {
-            AgentEventKind.TEXT_DELTA,
-            AgentEventKind.REASONING_DELTA,
-            AgentEventKind.TOOL_PROGRESS,
-        }:
+        if event.kind not in _QUIET_TRACE_EVENTS:
             refresh_trace = getattr(self.screen, "refresh_trace", None)
             if callable(refresh_trace):
                 with suppress(Exception):
                     refresh_trace()
-        data = event.data
-        if event.kind is AgentEventKind.USER_INPUT_REQUESTED:
-            request_id = data.get("request_id")
-            question = data.get("question")
-            if isinstance(request_id, str) and isinstance(question, str):
-                self._pending_interaction_request_id = request_id
-                self._turn_activity_kind = "waiting_input"
-                self._turn_activity_started_at = monotonic()
-                self._refresh_turn_activity()
-                options = data.get("options")
-                lines = [question]
-                if isinstance(options, Sequence) and not isinstance(options, str | bytes):
-                    for index, option in enumerate(options, start=1):
-                        if isinstance(option, Mapping) and isinstance(option.get("label"), str):
-                            lines.append(f"{index}. {option['label']}")
-                self._write_entry("status", "\n".join(lines))
-        elif event.kind is AgentEventKind.USER_INPUT_RESOLVED:
-            self._pending_interaction_request_id = None
-            self._turn_activity_kind = "continuing"
-            self._refresh_turn_activity()
-        elif event.kind is AgentEventKind.MODEL_STEP_STARTED:
-            self._seal_pending_assistant()
-            self._turn_activity_kind = "model"
-            self._turn_activity_tool_name = None
-            self._turn_activity_tool_started_at = None
-            self._refresh_turn_activity()
-        elif event.kind is AgentEventKind.TEXT_DELTA:
-            text = data.get("text")
-            if isinstance(text, str):
-                self._finalizing = False
-                if text:
-                    self._active_tool_activity_group = None
-                    self._first_token_seen = True
-                    self._turn_activity_kind = "responding"
-                    self._turn_activity_tool_name = None
-                    self._turn_activity_tool_started_at = None
-                self._assistant_parts.append(text)
-                self._update_pending_assistant("".join(self._assistant_parts))
-                self._refresh_turn_activity()
-        elif event.kind is AgentEventKind.FINALIZING_STARTED:
-            self._finalizing = True
-            self._turn_activity_kind = "finalizing"
-            self._turn_activity_tool_name = None
-            self._turn_activity_tool_started_at = None
-            self._refresh_turn_activity()
-        elif event.kind is AgentEventKind.REASONING_DELTA:
-            text = data.get("text")
-            if isinstance(text, str) and text:
-                self._first_token_seen = True
-                self._turn_activity_kind = "reasoning"
-                self._refresh_turn_activity()
-        elif event.kind is AgentEventKind.MODEL_THINKING_COMPLETED:
-            self._turn_activity_kind = "continuing"
-            self._refresh_turn_activity()
-        elif event.kind is AgentEventKind.CONTEXT_USAGE_UPDATED:
-            used_tokens = data.get("used_tokens")
-            if isinstance(used_tokens, int) and not isinstance(used_tokens, bool):
-                self._context_used_tokens = max(0, used_tokens)
-                self._context_usage_estimated = data.get("estimated") is not False
-                self._context_preflight_status = None
-                self._context_preflight_capacity_tokens = None
-                self._context_preflight_total_tokens = False
-                self._context_preflight_notice = None
-                self._turn_usage_reported = not self._context_usage_estimated
-                self._refresh_runtime_bar()
-        elif event.kind is AgentEventKind.EXECUTION_BUDGET_UPDATED:
-            usage = BudgetUsageProjection.from_event_data(data)
-            if usage is not None:
-                self._terminal_budget_usage = usage
-        elif event.kind is AgentEventKind.CONTEXT_PREFLIGHT:
-            status = data.get("status")
-            if isinstance(status, str):
-                self._context_preflight_status = status
-            capacity_tokens = data.get("capacity_tokens")
-            self._context_preflight_capacity_tokens = (
-                capacity_tokens
-                if isinstance(capacity_tokens, int)
-                and not isinstance(capacity_tokens, bool)
-                and capacity_tokens > 0
-                else None
-            )
-            estimated_input_tokens = data.get("estimated_input_tokens")
-            if isinstance(estimated_input_tokens, int) and not isinstance(
-                estimated_input_tokens,
-                bool,
-            ):
-                estimated_total_tokens = data.get("estimated_total_tokens")
-                if (
-                    isinstance(estimated_total_tokens, int)
-                    and not isinstance(
-                        estimated_total_tokens,
-                        bool,
-                    )
-                    and estimated_total_tokens >= 0
-                ):
-                    self._context_used_tokens = max(0, estimated_total_tokens)
-                    has_request_total = True
-                else:
-                    self._context_used_tokens = max(0, estimated_input_tokens)
-                    has_request_total = False
-                self._context_usage_estimated = True
-                self._context_preflight_total_tokens = has_request_total
-                self._turn_usage_reported = False
-                self._refresh_runtime_bar()
-            if isinstance(status, str):
-                notice_key = {
-                    "compaction_required": "context.preflight.compaction_required",
-                    "blocked": "context.preflight.blocked",
-                    "unknown": "context.preflight.unknown",
-                }.get(status)
-                if notice_key != self._context_preflight_notice:
-                    if notice_key is not None:
-                        self._write_ui_entry("status", notice_key)
-                    self._context_preflight_notice = notice_key
-        elif event.kind is AgentEventKind.CONTEXT_COMPACTION_COMPLETED:
-            self._write_ui_entry("status", "context.compaction_result", status="completed")
-        elif event.kind is AgentEventKind.BACKGROUND_TASK_COMPLETION_REMINDER:
-            raw_task_ids = data.get("task_ids")
-            if (
-                self._background_wake_active
-                and isinstance(raw_task_ids, Sequence)
-                and not isinstance(raw_task_ids, str | bytes)
-            ):
-                task_ids = tuple(task_id for task_id in raw_task_ids if isinstance(task_id, str))
-                self._background_wake_task_ids = task_ids
-        elif event.kind is AgentEventKind.PROVIDER_ATTEMPT_FAILED:
-            provider = self._field(data, "provider")
-            message = self._field(data, "message")
-            self._write_ui_entry(
-                "error",
-                "provider.failed",
-                provider=provider,
-                message=message,
-            )
-        elif event.kind is AgentEventKind.PROVIDER_SELECTED:
-            provider = self._field(data, "provider")
-            model = self._field(data, "model")
-            self._provider_name = provider
-            self._model_name = model
-            context_window_tokens = data.get("context_window_tokens")
-            self._context_window_tokens = (
-                context_window_tokens
-                if isinstance(context_window_tokens, int)
-                and not isinstance(context_window_tokens, bool)
-                and context_window_tokens > 0
-                else None
-            )
-            self._context_preflight_status = None
-            self._context_preflight_capacity_tokens = None
-            self._context_preflight_total_tokens = False
-            self._context_preflight_notice = None
-            self._refresh_runtime_bar()
-            key = (
-                "provider.fallback_selected"
-                if data.get("failover") is True
-                else "provider.selected"
-            )
-            self._write_ui_entry("status", key, provider=provider, model=model)
-        elif event.kind in {
-            AgentEventKind.BACKEND_TOOL_STARTED,
-            AgentEventKind.BACKEND_TOOL_COMPLETED,
-            AgentEventKind.TOOL_REQUESTED,
-            AgentEventKind.TOOL_PERMISSION,
-            AgentEventKind.TOOL_APPROVAL_REQUESTED,
-            AgentEventKind.TOOL_APPROVAL_RESOLVED,
-            AgentEventKind.TOOL_STARTED,
-            AgentEventKind.TOOL_PROGRESS,
-            AgentEventKind.TOOL_COMPLETED,
-            AgentEventKind.TOOL_FAILED,
-        }:
-            if event.kind in {
-                AgentEventKind.BACKEND_TOOL_STARTED,
-                AgentEventKind.TOOL_REQUESTED,
-            }:
+        if event.kind in _TOOL_FEEDBACK_EVENTS:
+            if event.kind in _TOOL_SEAL_EVENTS:
                 self._seal_pending_assistant()
             self._handle_tool_feedback_event(event)
-        elif event.kind is AgentEventKind.PLAN_UPDATED:
-            try:
-                self._plan = SessionPlan.from_dict(data)
-            except ValueError:
-                return
-            self._plan_comments = ()
-            self._upsert_plan_entry(self._plan)
-        elif event.kind is AgentEventKind.PLAN_EXECUTION_REQUESTED:
-            self._write_ui_entry("status", "plan.execution_requested")
-        elif event.kind is AgentEventKind.TURN_COMPLETED:
-            self._finalizing = False
-            self._turn_activity_kind = "completed"
+            return
+        handler = _EVENT_HANDLERS.get(event.kind)
+        if handler is not None:
+            handler(self, event.data)
+
+    def _on_user_input_requested(self, data: Mapping[str, object]) -> None:
+        request_id = data.get("request_id")
+        question = data.get("question")
+        if not (isinstance(request_id, str) and isinstance(question, str)):
+            return
+        self._pending_interaction_request_id = request_id
+        self._turn_activity_kind = "waiting_input"
+        self._turn_activity_started_at = monotonic()
+        self._refresh_turn_activity()
+        options = data.get("options")
+        lines = [question]
+        if isinstance(options, Sequence) and not isinstance(options, str | bytes):
+            for index, option in enumerate(options, start=1):
+                if isinstance(option, Mapping) and isinstance(option.get("label"), str):
+                    lines.append(f"{index}. {option['label']}")
+        self._write_entry("status", "\n".join(lines))
+
+    def _on_user_input_resolved(self, data: Mapping[str, object]) -> None:
+        del data
+        self._pending_interaction_request_id = None
+        self._turn_activity_kind = "continuing"
+        self._refresh_turn_activity()
+
+    def _on_model_step_started(self, data: Mapping[str, object]) -> None:
+        del data
+        self._seal_pending_assistant()
+        self._turn_activity_kind = "model"
+        self._turn_activity_tool_name = None
+        self._turn_activity_tool_started_at = None
+        self._refresh_turn_activity()
+
+    def _on_text_delta(self, data: Mapping[str, object]) -> None:
+        text = data.get("text")
+        if not isinstance(text, str):
+            return
+        self._finalizing = False
+        if text:
+            self._active_tool_activity_group = None
+            self._first_token_seen = True
+            self._turn_activity_kind = "responding"
+            self._turn_activity_tool_name = None
+            self._turn_activity_tool_started_at = None
+        self._assistant_parts.append(text)
+        self._append_pending_assistant_delta(text)
+        self._refresh_turn_activity()
+
+    def _on_finalizing_started(self, data: Mapping[str, object]) -> None:
+        del data
+        self._finalizing = True
+        self._turn_activity_kind = "finalizing"
+        self._turn_activity_tool_name = None
+        self._turn_activity_tool_started_at = None
+        self._refresh_turn_activity()
+
+    def _on_reasoning_delta(self, data: Mapping[str, object]) -> None:
+        text = data.get("text")
+        if isinstance(text, str) and text:
+            self._first_token_seen = True
+            self._turn_activity_kind = "reasoning"
             self._refresh_turn_activity()
-            self._turn_completion = (
-                self._event_duration(data),
-                self._positive_int(data.get("step"), fallback=1),
-            )
-            execution_status = recoverable_terminal_status(data)
-            if execution_status is not None:
-                self._terminal_execution_status = execution_status.value
-                self._terminal_execution_recoverable = True
-                self._terminal_execution_reason = recoverable_execution_reason(data)
-                if self._terminal_budget_usage is None:
-                    self._terminal_budget_usage = BudgetUsageProjection.from_event_data(data)
-                else:
-                    detail = budget_limited_detail(data)
-                    if detail is not None:
-                        self._terminal_budget_usage = replace(
-                            self._terminal_budget_usage, per_tool=detail
-                        )
+
+    def _on_model_thinking_completed(self, data: Mapping[str, object]) -> None:
+        del data
+        self._turn_activity_kind = "continuing"
+        self._refresh_turn_activity()
+
+    def _on_context_usage_updated(self, data: Mapping[str, object]) -> None:
+        used_tokens = data.get("used_tokens")
+        if not (isinstance(used_tokens, int) and not isinstance(used_tokens, bool)):
+            return
+        self._context_used_tokens = max(0, used_tokens)
+        self._context_usage_estimated = data.get("estimated") is not False
+        self._context_preflight_status = None
+        self._context_preflight_capacity_tokens = None
+        self._context_preflight_total_tokens = False
+        self._context_preflight_notice = None
+        self._turn_usage_reported = not self._context_usage_estimated
+        self._refresh_runtime_bar()
+
+    def _on_execution_budget_updated(self, data: Mapping[str, object]) -> None:
+        usage = BudgetUsageProjection.from_event_data(data)
+        if usage is not None:
+            self._terminal_budget_usage = usage
+
+    def _on_context_preflight(self, data: Mapping[str, object]) -> None:
+        status = data.get("status")
+        if isinstance(status, str):
+            self._context_preflight_status = status
+        capacity_tokens = data.get("capacity_tokens")
+        self._context_preflight_capacity_tokens = (
+            capacity_tokens
+            if isinstance(capacity_tokens, int)
+            and not isinstance(capacity_tokens, bool)
+            and capacity_tokens > 0
+            else None
+        )
+        estimated_input_tokens = data.get("estimated_input_tokens")
+        if isinstance(estimated_input_tokens, int) and not isinstance(estimated_input_tokens, bool):
+            estimated_total_tokens = data.get("estimated_total_tokens")
+            if (
+                isinstance(estimated_total_tokens, int)
+                and not isinstance(estimated_total_tokens, bool)
+                and estimated_total_tokens >= 0
+            ):
+                self._context_used_tokens = max(0, estimated_total_tokens)
+                has_request_total = True
             else:
-                self._terminal_execution_status = None
-                self._terminal_execution_recoverable = False
-                self._terminal_execution_reason = None
-                self._terminal_budget_usage = None
-        elif event.kind is AgentEventKind.TURN_FAILED:
-            self._turn_activity_kind = "failed"
-            self._refresh_turn_activity()
-            self._turn_pristine_rewound = data.get("pristine_rewound") is True
+                self._context_used_tokens = max(0, estimated_input_tokens)
+                has_request_total = False
+            self._context_usage_estimated = True
+            self._context_preflight_total_tokens = has_request_total
+            self._turn_usage_reported = False
+            self._refresh_runtime_bar()
+        if isinstance(status, str):
+            notice_key = _PREFLIGHT_NOTICE_KEYS.get(status)
+            if notice_key != self._context_preflight_notice:
+                if notice_key is not None:
+                    self._write_ui_entry("status", notice_key)
+                self._context_preflight_notice = notice_key
+
+    def _on_context_compaction_completed(self, data: Mapping[str, object]) -> None:
+        del data
+        self._write_ui_entry("status", "context.compaction_result", status="completed")
+
+    def _on_background_task_completion_reminder(self, data: Mapping[str, object]) -> None:
+        raw_task_ids = data.get("task_ids")
+        if (
+            self._background_wake_active
+            and isinstance(raw_task_ids, Sequence)
+            and not isinstance(raw_task_ids, str | bytes)
+        ):
+            self._background_wake_task_ids = tuple(
+                task_id for task_id in raw_task_ids if isinstance(task_id, str)
+            )
+
+    def _on_provider_attempt_failed(self, data: Mapping[str, object]) -> None:
+        self._write_ui_entry(
+            "error",
+            "provider.failed",
+            provider=self._field(data, "provider"),
+            message=self._field(data, "message"),
+        )
+
+    def _on_provider_selected(self, data: Mapping[str, object]) -> None:
+        provider = self._field(data, "provider")
+        model = self._field(data, "model")
+        self._provider_name = provider
+        self._model_name = model
+        context_window_tokens = data.get("context_window_tokens")
+        self._context_window_tokens = (
+            context_window_tokens
+            if isinstance(context_window_tokens, int)
+            and not isinstance(context_window_tokens, bool)
+            and context_window_tokens > 0
+            else None
+        )
+        self._context_preflight_status = None
+        self._context_preflight_capacity_tokens = None
+        self._context_preflight_total_tokens = False
+        self._context_preflight_notice = None
+        self._refresh_runtime_bar()
+        key = "provider.fallback_selected" if data.get("failover") is True else "provider.selected"
+        self._write_ui_entry("status", key, provider=provider, model=model)
+
+    def _on_plan_updated(self, data: Mapping[str, object]) -> None:
+        try:
+            self._plan = SessionPlan.from_dict(data)
+        except ValueError:
+            return
+        self._plan_comments = ()
+        self._upsert_plan_entry(self._plan)
+
+    def _on_plan_execution_requested(self, data: Mapping[str, object]) -> None:
+        del data
+        self._write_ui_entry("status", "plan.execution_requested")
+
+    def _on_turn_completed(self, data: Mapping[str, object]) -> None:
+        self._finalizing = False
+        self._turn_activity_kind = "completed"
+        self._refresh_turn_activity()
+        self._turn_completion = (
+            self._event_duration(data),
+            self._positive_int(data.get("step"), fallback=1),
+        )
+        execution_status = recoverable_terminal_status(data)
+        if execution_status is not None:
+            self._terminal_execution_status = execution_status.value
+            self._terminal_execution_recoverable = True
+            self._terminal_execution_reason = recoverable_execution_reason(data)
+            if self._terminal_budget_usage is None:
+                self._terminal_budget_usage = BudgetUsageProjection.from_event_data(data)
+            else:
+                detail = budget_limited_detail(data)
+                if detail is not None:
+                    self._terminal_budget_usage = replace(
+                        self._terminal_budget_usage, per_tool=detail
+                    )
+        else:
+            self._terminal_execution_status = None
+            self._terminal_execution_recoverable = False
+            self._terminal_execution_reason = None
+            self._terminal_budget_usage = None
+
+    def _on_turn_failed(self, data: Mapping[str, object]) -> None:
+        self._turn_activity_kind = "failed"
+        self._refresh_turn_activity()
+        self._turn_pristine_rewound = data.get("pristine_rewound") is True
+
+
+_QUIET_TRACE_EVENTS = frozenset(
+    {
+        AgentEventKind.TEXT_DELTA,
+        AgentEventKind.REASONING_DELTA,
+        AgentEventKind.TOOL_PROGRESS,
+    }
+)
+_TOOL_SEAL_EVENTS = frozenset(
+    {
+        AgentEventKind.BACKEND_TOOL_STARTED,
+        AgentEventKind.TOOL_REQUESTED,
+    }
+)
+_TOOL_FEEDBACK_EVENTS = frozenset(
+    {
+        AgentEventKind.BACKEND_TOOL_STARTED,
+        AgentEventKind.BACKEND_TOOL_COMPLETED,
+        AgentEventKind.TOOL_REQUESTED,
+        AgentEventKind.TOOL_PERMISSION,
+        AgentEventKind.TOOL_APPROVAL_REQUESTED,
+        AgentEventKind.TOOL_APPROVAL_RESOLVED,
+        AgentEventKind.TOOL_STARTED,
+        AgentEventKind.TOOL_PROGRESS,
+        AgentEventKind.TOOL_COMPLETED,
+        AgentEventKind.TOOL_FAILED,
+    }
+)
+_PREFLIGHT_NOTICE_KEYS = {
+    "compaction_required": "context.preflight.compaction_required",
+    "blocked": "context.preflight.blocked",
+    "unknown": "context.preflight.unknown",
+}
+_EventHandler = Callable[[TurnControllerMixin, Mapping[str, object]], None]
+_EVENT_HANDLERS: dict[AgentEventKind, _EventHandler] = {
+    AgentEventKind.USER_INPUT_REQUESTED: TurnControllerMixin._on_user_input_requested,
+    AgentEventKind.USER_INPUT_RESOLVED: TurnControllerMixin._on_user_input_resolved,
+    AgentEventKind.MODEL_STEP_STARTED: TurnControllerMixin._on_model_step_started,
+    AgentEventKind.TEXT_DELTA: TurnControllerMixin._on_text_delta,
+    AgentEventKind.FINALIZING_STARTED: TurnControllerMixin._on_finalizing_started,
+    AgentEventKind.REASONING_DELTA: TurnControllerMixin._on_reasoning_delta,
+    AgentEventKind.MODEL_THINKING_COMPLETED: TurnControllerMixin._on_model_thinking_completed,
+    AgentEventKind.CONTEXT_USAGE_UPDATED: TurnControllerMixin._on_context_usage_updated,
+    AgentEventKind.EXECUTION_BUDGET_UPDATED: TurnControllerMixin._on_execution_budget_updated,
+    AgentEventKind.CONTEXT_PREFLIGHT: TurnControllerMixin._on_context_preflight,
+    AgentEventKind.CONTEXT_COMPACTION_COMPLETED: (
+        TurnControllerMixin._on_context_compaction_completed
+    ),
+    AgentEventKind.BACKGROUND_TASK_COMPLETION_REMINDER: (
+        TurnControllerMixin._on_background_task_completion_reminder
+    ),
+    AgentEventKind.PROVIDER_ATTEMPT_FAILED: TurnControllerMixin._on_provider_attempt_failed,
+    AgentEventKind.PROVIDER_SELECTED: TurnControllerMixin._on_provider_selected,
+    AgentEventKind.PLAN_UPDATED: TurnControllerMixin._on_plan_updated,
+    AgentEventKind.PLAN_EXECUTION_REQUESTED: TurnControllerMixin._on_plan_execution_requested,
+    AgentEventKind.TURN_COMPLETED: TurnControllerMixin._on_turn_completed,
+    AgentEventKind.TURN_FAILED: TurnControllerMixin._on_turn_failed,
+}

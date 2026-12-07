@@ -43,6 +43,7 @@ from neuro_code.domain.session_tasks import (
     SubagentLink,
 )
 from neuro_code.shared.errors import ConfigurationError, SubagentTimeoutError
+from neuro_code.shared.primitives import bounded_utf8_text as _bounded_utf8_text
 from neuro_code.shared.redaction import redact_sensitive_text
 
 MAX_SUBAGENT_PROMPT_BYTES = 16 * 1024
@@ -213,16 +214,6 @@ class SubagentRunResult:
                 raise ValueError("subagent result link cannot self-reference")
             if self.link.parent_task_id != self.task.task_id:
                 raise ValueError("subagent result link must reference its task")
-
-
-def _bounded_utf8_text(value: str, *, limit: int) -> tuple[str, bool]:
-    encoded = value.encode("utf-8")
-    if len(encoded) <= limit:
-        return value, False
-    suffix = "..."
-    suffix_bytes = len(suffix.encode("utf-8"))
-    prefix = encoded[: limit - suffix_bytes].decode("utf-8", errors="ignore")
-    return f"{prefix}{suffix}", True
 
 
 def _validate_result_limit(value: object) -> int:

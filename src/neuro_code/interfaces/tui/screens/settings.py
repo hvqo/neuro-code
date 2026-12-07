@@ -138,6 +138,7 @@ class SettingsScreen(ModalScreen[str | None]):
         self._initial_category = initial_category
         self._group = "all"
         self._settings_view_ready = False
+        self._cached_entries: dict[str, tuple[str, str]] | None = None
 
     GROUPS: ClassVar[dict[str, tuple[str, ...]]] = {
         "appearance": ("language", "theme", "syntax-theme", "input"),
@@ -158,6 +159,8 @@ class SettingsScreen(ModalScreen[str | None]):
     }
 
     def _entries(self) -> dict[str, tuple[str, str]]:
+        if self._cached_entries is not None:
+            return self._cached_entries
         effective = self.preference_resolution.effective()
 
         def setting_value(name: str) -> str:
@@ -303,6 +306,7 @@ class SettingsScreen(ModalScreen[str | None]):
                 ),
             ):
                 entries[category] = (entries[category][0], value)
+        self._cached_entries = entries
         return entries
 
     def _search_status_summary(self, mode: str | None) -> str:
@@ -465,12 +469,13 @@ class SettingsScreen(ModalScreen[str | None]):
     def _filter_entries(self) -> None:
         if not self._settings_view_ready:
             return
+        entries = self._entries()
         search = self.query_one("#settings-search", Input).value.casefold().strip()
         count = 0
         for group, categories in self.GROUPS.items():
             visible = 0
             for category in categories:
-                key, value = self._entries()[category]
+                key, value = entries[category]
                 terms = " ".join(
                     (
                         category,

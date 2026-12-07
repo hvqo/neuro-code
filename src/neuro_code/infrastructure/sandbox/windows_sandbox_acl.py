@@ -27,6 +27,18 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from neuro_code.application.ports.windows_sandbox import WindowsSandboxSetupRequest
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    CFunction as _NativeAclFunction,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    ExplicitAccessW as _ExplicitAccessW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    TrusteeW as _TrusteeW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _load_acl_function,
+)
 from neuro_code.infrastructure.sandbox.windows_sandbox_accounts import WindowsAccountSid
 from neuro_code.infrastructure.sandbox.windows_sandbox_diagnostics import (
     WindowsSandboxOperationDiagnostic,
@@ -450,25 +462,6 @@ class WindowsFilesystemAclAuthority:
             self._api.reconcile(path, desired=(), remove=entries)
 
 
-class _NativeAclFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _load_acl_function(
-    library: object,
-    name: str,
-    argtypes: list[object],
-    restype: object,
-) -> _NativeAclFunction:
-    function = cast(_NativeAclFunction, getattr(library, name))
-    function.argtypes = argtypes
-    function.restype = restype
-    return function
-
-
 class _AceHeader(ctypes.Structure):
     _fields_ = [
         ("AceType", ctypes.c_ubyte),
@@ -482,25 +475,6 @@ class _AclSizeInformation(ctypes.Structure):
         ("AceCount", ctypes.c_uint32),
         ("AclBytesInUse", ctypes.c_uint32),
         ("AclBytesFree", ctypes.c_uint32),
-    ]
-
-
-class _TrusteeW(ctypes.Structure):
-    _fields_ = [
-        ("pMultipleTrustee", ctypes.c_void_p),
-        ("MultipleTrusteeOperation", ctypes.c_uint32),
-        ("TrusteeForm", ctypes.c_uint32),
-        ("TrusteeType", ctypes.c_uint32),
-        ("ptstrName", ctypes.c_void_p),
-    ]
-
-
-class _ExplicitAccessW(ctypes.Structure):
-    _fields_ = [
-        ("grfAccessPermissions", ctypes.c_uint32),
-        ("grfAccessMode", ctypes.c_uint32),
-        ("grfInheritance", ctypes.c_uint32),
-        ("Trustee", _TrusteeW),
     ]
 
 

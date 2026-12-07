@@ -15,13 +15,13 @@ snapshot 由执行领域拥有,使应用运行时可以消费稳定声明而不�
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from neuro_code.shared.primitives import canonical_json
 from neuro_code.shared.redaction import redact_sensitive_text
 
 MAX_VERIFICATION_REQUIREMENTS = 32
@@ -64,12 +64,7 @@ class RequirementSource(StrEnum):
 
 
 def _canonical_json(value: object) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    return canonical_json(value, ensure_ascii=False).encode("utf-8")
 
 
 def _safe_text(
