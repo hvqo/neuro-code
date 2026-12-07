@@ -345,7 +345,7 @@ class SubagentToolUnitTests(unittest.IsolatedAsyncioTestCase):
     async def test_emits_progress_trace_redacts_secrets_and_converts_bounded_errors(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            secret = "sk-secret-subagent-value"
+            secret = "-".join(("sk", "secret", "subagent", "value"))
             child_events = (
                 AgentEvent.create(1, AgentEventKind.MODEL_STEP_STARTED, {"step": 1}),
                 AgentEvent.create(

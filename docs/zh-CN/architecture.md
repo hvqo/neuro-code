@@ -788,7 +788,7 @@ ConPTY 创建会原子组合伪控制台与 Job 列表属性，终止/关闭作�
 `terminal_wait` 和 `terminal_kill`。它们访问同一个由 binding 拥有的 manager；终端 ID
 和游标输出是不透明、有界、仅存于内存且仅限同一进程的。binding 替换或关闭时会关闭其
 所有终端，进程崩溃后不会恢复终端。TUI 只展示一个选中的会话，而不是终端模拟器；附加
-终端也不是验证证据。ACP、子代理、planner 和 UltraCode worker 不会获得这组本地工具；
+终端也不是验证证据。ACP 和子代理不会获得这组本地工具；
 ACP 现有的 client-terminal 契约保持不变。
 
 运行时计时使用单调时钟。`MODEL_THINKING_COMPLETED` 测量每个模型步骤从发出请求到首个
@@ -927,10 +927,8 @@ profile 时，组合根创建不恢复任何会话的新供应商/运行时/会�
 
 该控制器还持有一项进程内 `ReasoningEffort` 选择，并让强度切换与轮次串行。profile 或
 会话切换安装新对话绑定时，会把请求等级重新应用到新绑定。`low`、`medium`、`high`、
-`xhigh` 与 `max` 对应应用层审查指引；`max` 仍然是普通单智能体的最深策略。显式选择
-`ultracode` 会进入应用层有界委派服务，由它持久化地准确选择 `MAIN_MAX` 或
-`BOUNDED_SWARM` 中的一条路径。普通主路径继续使用兼容供应商的 `max` 投影；不会向任何
-供应商发送编造的原生 `ultracode` 值。TUI 通过 `Ctrl+E`、`/effort` 和 `/reasoning` 暴露选择，
+`xhigh` 与 `max` 对应应用层审查指引；`max` 是单智能体的最深策略。
+TUI 通过 `Ctrl+E`、`/effort` 和 `/reasoning` 暴露选择，
 CLI 则使用 `--effort`。选择不会改写供应商配置，也不成为会话身份。
 
 每次模型步骤开始时，`AgentRuntime` 会把所选指引加入仅用于本次请求的系统消息，并将
@@ -1197,15 +1195,8 @@ Runtime 与协议行为仍由 service 及其端口/适配器负责。
 
 SQLite 是会话及其有序事件的规范事务存储。JSON 和 Markdown 用作交换/导出格式。
 数据库暴露整数 schema 版本；每次变更必须包含前向迁移、fixture 覆盖和已记录的兼容
-决策。schema v3 新增可空的规范沙箱 profile：新会话保存值，迁移后的旧会话保留
-`NULL`。schema v4 新增稳定的可选标题和由触发器同步的外部内容 FTS5 投影；迁移会在
-没有导入标题时从第一条可见用户消息生成十词标题，并回填包含转义字符的对话内容，但
-不索引供应商私有项。启动时可通过 immutable 只读连接检查沙箱字段，且发生在创建/迁移数据库或
-激活进程沙箱之前。schema v5 新增带 namespace、外键和一对一约束的外部 session
-alias，供协议适配器使用；JSON export schema version 4 不变。schema v6 增加有界 JSON
-计划列：该值由领域值校验，不进入可见内容搜索或会话导出，在恢复轮次前载入，并且只会作为持久
-会话分叉的一部分复制。schema v7 新增带外键的会话任务表，用于保存不透明的计划执行生命周期
-元数据。一个任务拥有一个开始时间和可选的终态时间；其中不含提示词、命令、模型输出或凭据，不会
+决策。基线 schema（规范版本号见兼容矩阵）统一包含可空规范沙箱 profile、稳定可选标题与触发器同步的外部内容 FTS5 投影、带命名空间的外部 session alias、有界 JSON 计划列、不透明会话任务表、计划评论、最后安全终态执行记录、后台唤醒状态、子代理链接、持久化压缩条目、回合崩溃恢复索引和结构化 Working Set。启动时可通过 immutable 只读连接检查沙箱字段，且发生在创建数据库或激活进程沙箱之前。JSON 导出使用 schema version 4。
+在早期 pre-alpha 演进历史上，这些能力曾按阶段引入并最终收敛为统一的基线 schema：包括可空沙箱 profile、从第一条可见用户消息生成十词标题且不索引供应商私有项的 FTS5 投影、外部 session alias、在恢复轮次前载入且仅随分叉复制的有界 JSON 计划列，以及用于保存不透明计划执行生命周期元数据的带外键会话任务表。一个任务拥有一个开始时间和可选的终态时间；其中不含提示词、命令、模型输出或凭据，不会
 进入 FTS、导出或导入，也刻意不会随分叉复制。schema v8 新增带外键的 `session_plan_comments`
 表，用于保存最多 48 条、按当前计划规范指纹作用域划分的有界评论。它不进入索引、导出或导入；
 带计划的分叉会以新的不透明 ID 复制它，而替换或清除计划会删除它。schema v9 会为每个计划执行任务增加可选的不可变计划快照。该快照标识被交接的准确
@@ -1764,7 +1755,7 @@ session schema 契约均不改变。
 Required 失败产生顶层 `FAIL`；Required 的不完整、过期或 blocked 产生 `INCOMPLETE`；只有所有 active Required
 要求满足时才产生 `PASS`。Advisory 要求会被投影，但不能单独把完成表述为已充分验证。没有结构化 snapshot 的
 Legacy 回合继续使用 VF-1 的最新 evidence 语义。本切片不增加 request propagation、持久化 schema、发现、
-TestRunner、UI contract 或 UltraCode 集成；这些属于后续工作。
+TestRunner 或 UI contract；这些属于独立关注点。
 
 ## VF-3b：结构化要求传播
 
@@ -1776,20 +1767,16 @@ TestRunner、UI contract 或 UltraCode 集成；这些属于后续工作。
 
 `TurnInput` 在规范 JSON payload 中持久化结构化 snapshot，因此 safe retry 与崩溃恢复会保留相同的 requirement
 身份、strength、activation、provenance 和 fingerprint。缺少该字段仍兼容旧行并保持历史 fingerprint 形状；存在但
-损坏的 snapshot 会被视为无效恢复输入并失败关闭，不会退化为 Legacy 模式。不增加数据库列或 migration。保存的
+损坏的 snapshot 会被视为无效恢复输入并失败关闭，不会退化为 Legacy 模式。保存的
 plan 执行不会推断 task-specific requirements；面向用户的 plan handoff 遵循 VF-3c 描述的普通回合 default policy。
-
-VF-3b 的 propagation boundary 现在由下方严格限定的 VF-4a MAIN_MAX 集成扩展。结构化 `BOUNDED_SWARM`
-request 仍会在创建 parent session 或 durable execution claim 之前被拒绝；Legacy UltraCode request 保持既有行为。
-Requirement discovery、acquisition、blocker producer 和 BOUNDED_SWARM verification execution 不属于本切片。
 
 ## VF-3c：普通 Agent 验证获取边界
 
-`NormalTurnRequirementsPolicy` 是第一版普通 Agent 验证要求唯一的 application-owned producer。在 UltraCode 路由之后、
+`NormalTurnRequirementsPolicy` 是第一版普通 Agent 验证要求唯一的 application-owned producer。在
 TurnInput 持久化、第一次 Provider 请求或工具执行之前，若新的普通用户回合没有显式 snapshot，策略会提供一个不可变的
 Required `ON_WORKSPACE_MUTATION` 要求，其稳定 criterion 为：`After a workspace mutation, a recognized verification command must produce a current result.`
 该策略不会检查 prompt 或工作区，也不会发现或选择测试运行器。显式非空 snapshot、显式空 snapshot、旧 TurnInput 行、恢复、
-后台任务、子代理和 UltraCode 路径继续保持各自既有语义。
+后台任务与子代理路径继续保持各自既有语义。
 
 `resolve_verification_coverage` 是 runtime-owned 的可信 linkage 接缝。它复用现有保守的 `verification_scope_for_tool`
 分类器，只能将规范 generic requirement ID 关联到已经识别为 `bash:test` 或 `bash:static_check` 的命令。分类 scope 仍是
@@ -1801,7 +1788,7 @@ Required `ON_WORKSPACE_MUTATION` 要求，其稳定 criterion 为：`After a wor
 generic finalizer projection 使用保守文案：当前检查成功时只能描述为
 `A recognized verification check passed after the workspace changes.`，不会声称所有测试或所有行为都已验证。
 现有 `VerificationTracker` 仍是唯一可变 verification truth owner，VF-2 仍是 final-response boundary。本切片不增加自动发现、
-framework/package-manager detection、专用 TestRunner、UI/schema 变更或 UltraCode verification integration。
+framework/package-manager detection、专用 TestRunner 或 UI/schema 变更。
 
 ## 面向 Prompt Cache 的模型请求投影与用量
 
@@ -2012,7 +1999,7 @@ Agent 偏好还包括 Enter 行为、输入折行、轮次结束与失败铃声�
 
 ## 项目记忆 V1
 
-`SessionProject.id` 是唯一的 Project Memory 身份；`cwd` 仍是工作区绑定。每个可选项目在 Neuro Code state root 下拥有独立目录。`FileProjectMemoryStore` 校验规范 UUID、manifest、正文文件名、文件类型、链接、目录包含性以及严格的数量/字节限制。它保存 manifest、生成的有界 `MEMORY.md` index，以及每条记忆独立的正文文件。Session schema v37 保持不变。
+`SessionProject.id` 是唯一的 Project Memory 身份；`cwd` 仍是工作区绑定。每个可选项目在 Neuro Code state root 下拥有独立目录。`FileProjectMemoryStore` 校验规范 UUID、manifest、正文文件名、文件类型、链接、目录包含性以及严格的数量/字节限制。它保存 manifest、生成的有界 `MEMORY.md` index，以及每条记忆独立的正文文件。基线会话 schema 保持不变。
 
 应用层通过 `ProjectMemoryRecallService` 提供 index 和按精确 ID 召回。只读 `read_project_memory` 工具只接收当前 binding 的可变项目 scope，不接收路径参数。启用 Project Memory 的 Main Agent 无论是否绑定项目，其工具定义都保持注册；未绑定时执行 fail closed。`ContextBuilder` 为当前 active context generation 固定有界的 `PROJECT_MEMORY_INDEX`，位于仓库指令与 Skills 之后、普通历史之前。后台提取更新 store 不会改变当前快照；新建或恢复 Session 会读取最新 index；项目 scope 变化会使快照失效；已提交 Fresh Context Rollover 后重新读取。重命名保留当前快照 identity；项目 detach/delete 会立即清除 scope。Full compaction 不是 generation boundary，因此保留当前快照。Synthetic Memory Context 不进入持久会话历史。Index 和召回正文都明确指出记忆可能过期，当前仓库、Git 和 `AGENTS.md` 状态优先。
 
@@ -2048,4 +2035,12 @@ Execution Efficiency 是现有 Agent loop 上有界、按回合创建的建议�
 
 `EffectiveAgentBinding` 是每次执行不可变的解析结果，由 `AgentRuntime` 消费，明确解析后的 Profile/模型/推理、有效能力及不可用原因、绑定工具、记忆/上下文策略、有界执行预算和安全元数据。生产 composition root 根据真实 conversation binding、Provider 和工具目录创建该对象。Profile-bound tool collection 使用同一目录同时收窄模型可见 schema 与 dispatch；现有 Permission、Workspace、Sandbox 和专用应用服务仍拥有执行时权威。子 Agent binding 还必须与真实父级能力上限求交集。
 
-内建 Profile（`main`、`explorer`、`planner`、`reviewer`、`writable_worker`、`leader`）描述现有 Runtime 角色，不替代 Task DAG、Leader、Ultracode 或可写 Worker 编排。覆盖行为确定且只能收紧能力和执行限制。Profile 指引作为绑定时有界的 synthetic context 投影，不追溯改写稳定 system prefix。上下文或工具契约变化仍须经过现有明确 cache boundary。Trace 只记录安全的 Profile/role/provider/model 标签、有效/不可用能力标识和执行预算元数据，不记录 Prompt、参数、结果或凭据。未来 Dynamic Workflow 可引用相同 Profile ID 与 binding service，同时继续使用现有 Permission 和 Workflow 权威。详见 [ADR 0182](adr/0182-agent-profile-capability-model-v1.md)。
+内建 Profile（`main`、`explorer`、`planner`、`reviewer` 等角色定义）描述现有 Runtime 角色与确定性能力意图。覆盖行为确定且只能收紧能力和执行限制。Profile 指引作为绑定时有界的 synthetic context 投影，不追溯改写稳定 system prefix。上下文或工具契约变化仍须经过现有明确 cache boundary。Trace 只记录安全的 Profile/role/provider/model 标签、有效/不可用能力标识和执行预算元数据，不记录 Prompt、参数、结果或凭据。详见 [ADR 0182](adr/0182-agent-profile-capability-model-v1.md)。
+
+## 模型可自主调用的只读 `subagent` 工具
+
+除显式 CLI（`neuro subagent`）、TUI（`/subagent`）和 ACP（`_neuro-code/session/subagent`）入口外，主 Agent 还拥有只读 `subagent` 工具（`neuro_code.infrastructure.tools.subagent.SubagentTool`），底层由 `BoundSubagentToolController`（`neuro_code.bootstrap.subagent`）和共享的 `ReadOnlySubagentApplicationService` 驱动。该工具声明 `ToolExecutionMode.PARALLEL_SAFE`，支持模型在单个工具批次内并行扇出多项独立的代码库研究任务。每个子绑定强制执行 depth=1 禁止递归（子注册表移除 `subagent`），将能力与真实父级绑定及只读上限求交集，继承父级非 allow 权限规则与当前沙箱配置，持久化 `SessionTask` 与 `SubagentLink` 记录，在超时或父级取消时干净终止，并仅向父回合返回有界脱敏摘要。
+
+## 核心运行时与基础设施模块协作
+
+主回合循环的职责分布在 `neuro_code.application.runtime` 内的内聚模块中：`agent_loop` 协调步骤调度，`turn_state` 维护回合状态机，`turn_context` 管理预检/微压缩/自动压缩与上下文构建，`turn_finalizer` 处理终态响应收敛与验证；共享会话查询位于 `neuro_code.application.sessions.queries`；组合根网页能力解析位于 `neuro_code.bootstrap.web_capabilities`；跨层基础校验位于 `neuro_code.shared.primitives`；Windows 沙箱 Win32 FFI 声明统一收敛于 `neuro_code.infrastructure.sandbox._win32_ffi`。

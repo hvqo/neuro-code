@@ -107,9 +107,9 @@ and the public `ApplicationComposition` facade and shared-state assembly remain
 in `bootstrap.composition`. Its cohesive composition owners are
 `composition_lifecycle` (process resources and shutdown), `composition_bindings`
 (per-conversation binding construction), `composition_services` (application
-facades), `composition_subagents` and `composition_workflows`
-(subagent/workflow factories), and `composition_discovery` (instruction and
-skill discovery).
+facades), `composition_subagents` (read-only subagent factories),
+`composition_discovery` (instruction and skill discovery), and
+`bootstrap.web_capabilities` (web-search/fetch capability resolution).
 Importing an interface module does not assemble bootstrap or concrete
 infrastructure. See [ADR 0145](adr/0145-acp-prompt-content-boundary.md),
 [ADR 0146](adr/0146-acp-update-and-event-projection-boundary.md),
@@ -124,10 +124,15 @@ infrastructure. See [ADR 0145](adr/0145-acp-prompt-content-boundary.md),
 
 Agent harness behavior currently lives in the explicit canonical submodules of
 `neuro_code.application.runtime`: `background_task_reminders`, `agent`,
-`conversation`, and the loop/context/tool/finalization modules. Interactive
-approval coordination is owned by `neuro_code.application.permissions.broker`;
-the former `neuro_code.application.runtime.approval` path is a one-way
-compatibility facade.
+`agent_loop`, `turn_state`, `turn_context`, `turn_finalizer`, `context_builder`,
+`model_step`, `tool_pipeline`, and `finalization`. Shared session query helpers
+live in `neuro_code.application.sessions.queries`, cross-layer validation/utility
+primitives live in `neuro_code.shared.primitives`, and Windows sandbox FFI
+declarations are centralized in `neuro_code.infrastructure.sandbox._win32_ffi`.
+Interactive approval coordination is owned by
+`neuro_code.application.permissions.broker`; the former
+`neuro_code.application.runtime.approval` path is a one-way compatibility
+facade.
 Profile and interactive-terminal session coordination live in the canonical
 `neuro_code.application.sessions` package. Binding-scoped instruction and
 skill trackers live in the canonical `neuro_code.application.memory` package.
@@ -252,9 +257,10 @@ compatibility debt.
 composition root and owns the shared state graph as one explicit aggregate.
 `composition_lifecycle` owns configuration/session-store/background acquisition,
 initialization, and shutdown ordering; `composition_bindings` owns per-binding
-provider/tool/permission/runtime/LSP assembly; `composition_services` owns
-application service facades; `composition_subagents` and
-`composition_workflows` own the subagent and workflow factory families; and
+provider/tool/permission/runtime/LSP assembly (delegating web search/fetch
+resolution to `bootstrap.web_capabilities`); `composition_services` owns
+application service facades; `composition_subagents` owns the read-only subagent
+factory family; and
 `composition_discovery` owns instruction/skill discovery. These are
 method-owning mixins over the same root instance, not additional runtime
 objects or a service locator. `bootstrap.factories` owns only the default
@@ -599,7 +605,7 @@ The filesystem tool adapter is internally split by responsibility: path and
 workspace-boundary policy lives in `filesystem_security`, bounded output in
 `filesystem_output`, targeted reads in `filesystem_read`, directory traversal
 and globbing in `filesystem_discovery`, content search in `filesystem_search`,
-and writes/result adoption in `filesystem_mutation`. The established
+and workspace writes in `filesystem_mutation`. The established
 `filesystem` import path is a thin compatibility facade; the registry and
 composition root assemble the concrete owners directly. `workspace_diff`
 reuses the same link/reparse-point policy rather than defining a second one.
@@ -1095,9 +1101,8 @@ binding-owned manager; terminal IDs and cursor output are opaque, bounded,
 memory-only, and same-process. Binding replacement or shutdown closes every
 owned session, while a process crash does not restore one. The TUI presents
 one selected session rather than a terminal emulator, and attached terminals
-are not verification evidence. ACP, subagents, planners, and UltraCode
-workers do not receive this local tool family; ACP's existing client-terminal
-contract is unchanged.
+are not verification evidence. ACP and subagents do not receive this local tool
+family; ACP's existing client-terminal contract is unchanged.
 
 Runtime timing uses monotonic clocks. `MODEL_THINKING_COMPLETED` measures each
 model step from dispatch to the first visible/actionable result; it does not
@@ -1345,11 +1350,7 @@ The controller also owns one process-local `ReasoningEffort` selection and
 serializes changes with turns. It reapplies the requested value whenever a
 profile or session replacement installs a new conversation binding. `low`,
 `medium`, `high`, `xhigh`, and `max` map to application review guidance;
-`max` remains the deepest ordinary single-agent policy. An explicit
-`ultracode` selection enters the application-owned bounded delegation service,
-which durably selects exactly one `MAIN_MAX` or `BOUNDED_SWARM` branch. The
-provider-compatible projection remains `max` for the ordinary main path; no
-provider receives a fabricated native `ultracode` value. The TUI exposes the
+`max` remains the deepest single-agent policy. The TUI exposes the
 selection through `Ctrl+E`, `/effort`, and `/reasoning`; the CLI exposes
 `--effort`. Selection does not rewrite provider configuration or session
 identity.
@@ -1697,22 +1698,24 @@ pair from terminal backend output when intermediate events were absent.
 SQLite is the canonical transactional store for sessions and their ordered
 events. JSON and Markdown are interchange/export formats. The database exposes
 an integer schema version; every change requires forward migration, fixture
-coverage, and a documented compatibility decision. Schema v3 adds a nullable
-canonical sandbox profile: new sessions store a value, while migrated legacy
-sessions retain `NULL`. Schema v4 adds stable optional titles and a
-trigger-synchronized external-content FTS5 projection. Migration derives a
-ten-word title from the first visible user message when no imported title
-exists and backfills escaped conversation content without indexing private
-provider items. Startup can inspect the sandbox field through an immutable
-read-only connection before any database creation, migration, or process
-sandbox activation. Schema v5 adds namespaced, foreign-keyed, one-to-one
-external session aliases used by protocol adapters; it does not change JSON
-export schema version 4. Schema v6 adds a bounded JSON plan column: it is
-validated by the domain value, remains outside visible-content search and
-session export, is restored before a resumed turn, and is copied only as part
-of a durable session fork. Schema v7 adds a foreign-keyed session-task table
-for opaque plan-execution lifecycle metadata. A task has one start time and an
-optional terminal time; it contains no prompt, command, model output, or
+coverage, and a documented compatibility decision. The baseline schema (see the
+compatibility matrix for the canonical schema version) stores a nullable
+canonical sandbox profile, stable optional titles with a trigger-synchronized
+external-content FTS5 projection, namespaced external session aliases, bounded
+JSON plans, opaque session tasks, plan comments, last safe terminal execution
+records, background wake state, subagent links, durable compaction items,
+turn-attempt recovery indices, and structured Working Sets. Startup can inspect
+the sandbox field through an immutable read-only connection before any database
+creation or process sandbox activation. JSON export uses schema version 4.
+Historically, these capabilities were introduced incrementally across early
+pre-alpha revisions before being consolidated into the clean baseline schema:
+the nullable sandbox profile, FTS5 title/content projection (deriving a
+ten-word title from the first visible user message without indexing private
+provider items), external session aliases, bounded JSON plan column (restored
+before a resumed turn and copied only on durable session fork), and
+foreign-keyed session-task table for opaque plan-execution lifecycle metadata.
+A task has one start time and an optional terminal time; it contains no prompt,
+command, model output, or
 credential, is not included in FTS or export/import, and is deliberately not
 copied by a fork. Schema v8 adds a foreign-keyed `session_plan_comments` table
 for at most 48 bounded comments scoped to the canonical fingerprint of the
@@ -2539,8 +2542,8 @@ blocked requirements produce `INCOMPLETE`; all active required requirements
 must be satisfied for `PASS`. Advisory requirements are projected but do not
 turn into a verified completion on their own. Legacy runs without a structured
 snapshot retain the VF-1 latest-evidence behavior. This slice adds no request
-propagation, persistence schema, discovery, test runner, UI contract, or
-UltraCode integration; those remain later work.
+propagation, persistence schema, discovery, test runner, or UI contract; those
+remain separate concerns.
 
 ## VF-3b structured requirement propagation
 
@@ -2558,29 +2561,21 @@ therefore carries the same requirement identity, strength, activation,
 provenance, and fingerprint through safe retry and crash recovery. The absent
 field remains compatible with legacy rows and retains their historical
 fingerprint shape; a present malformed snapshot is an invalid recovery input
-and fails closed rather than becoming legacy mode. No database column or
-migration is added. Saved-plan execution does not infer task-specific
-requirements; a user-facing plan handoff follows the normal default policy
-described in VF-3c.
-
-The VF-3b propagation boundary is extended first by the narrowly scoped VF-4a
-`MAIN_MAX` integration and then by the VF-4c structured `BOUNDED_SWARM` parent
-integration described below. Requirement discovery and acquisition remain
-outside these slices; worker verification and generic verification execution
-are not inferred from the lower Swarm result.
+and fails closed rather than becoming legacy mode. Saved-plan execution does
+not infer task-specific requirements; a user-facing plan handoff follows the
+normal default policy described in VF-3c.
 
 ## VF-3c normal-agent verification acquisition boundary
 
 `NormalTurnRequirementsPolicy` is the sole application-owned producer for the
-first normal-agent verification requirement. After UltraCode routing and before
-TurnInput persistence, the first provider request, or tool execution, a fresh
-normal user turn with no explicit snapshot receives one immutable required
-`ON_WORKSPACE_MUTATION` requirement with the stable criterion `After a workspace
-mutation, a recognized verification command must produce a current result.`
-The policy does not inspect the prompt or workspace and does not discover or
-select a test runner. Explicit non-empty snapshots, explicit empty snapshots,
-legacy TurnInput rows, recovery, background work, subagents, and UltraCode
-paths keep their existing semantics.
+first normal-agent verification requirement. Before TurnInput persistence, the
+first provider request, or tool execution, a fresh normal user turn with no
+explicit snapshot receives one immutable required `ON_WORKSPACE_MUTATION`
+requirement with the stable criterion `After a workspace mutation, a recognized
+verification command must produce a current result.` The policy does not inspect
+the prompt or workspace and does not discover or select a test runner. Explicit
+non-empty snapshots, explicit empty snapshots, legacy TurnInput rows, recovery,
+background work, and subagents keep their existing semantics.
 
 `resolve_verification_coverage` is the runtime-owned trusted linkage seam. It
 reuses the existing conservative `verification_scope_for_tool` classifier and
@@ -2601,7 +2596,7 @@ the workspace changes.` It does not claim that all tests or all behavior were
 verified. The existing `VerificationTracker` remains the sole mutable truth
 owner, and VF-2 remains the final-response boundary. This slice adds no
 automatic discovery, framework/package-manager detection, dedicated test
-runner, UI/schema change, or UltraCode verification integration.
+runner, or UI/schema change.
 
 ## Cache-friendly model request projection and usage
 
@@ -2929,7 +2924,7 @@ workspace binding. Each optional project owns an isolated directory below the
 Neuro Code state root. `FileProjectMemoryStore` validates the canonical project
 UUID, manifest, body filenames, file types, links, containment, and strict
 count/byte limits. It keeps a manifest, generated bounded `MEMORY.md` index,
-and one body per memory. Session schema v37 remains unchanged.
+and one body per memory. The baseline session schema remains unchanged.
 
 The application exposes index and exact-id recall through
 `ProjectMemoryRecallService`. The read-only `read_project_memory` tool receives
@@ -3084,4 +3079,20 @@ payloads. See [ADR 0181](adr/0181-reasoning-efficiency-phase-gate.md).
 
 `EffectiveAgentBinding` is the immutable, per-execution result consumed by `AgentRuntime`: resolved profile/model/reasoning, exact effective capabilities and unavailable reasons, bound tools, memory/context policy, bounded execution budget, and security metadata. The production composition root creates it from the actual conversation binding, provider and tool catalog. A profile-bound tool collection narrows both model-visible schemas and dispatch against the same catalog; existing permission, workspace, sandbox, and specialized application services remain authoritative at execution time. Child bindings also intersect the actual parent ceiling.
 
-Built-in profiles (`main`, `explorer`, `planner`, `reviewer`, `writable_worker`, `leader`) describe existing runtime roles without replacing Task DAG, Leader, Ultracode, or writable-worker orchestration. Overrides are deterministic and may only narrow declared capabilities and execution limits. Profile guidance is a bounded binding-time synthetic context projection, not a rewrite of the stable system prefix. Context/tool-contract changes still require the existing explicit cache boundary. Trace records only safe profile/role/provider/model labels, effective and unavailable capability identifiers, and execution budget metadata; it excludes prompts, arguments, results, and credentials. Dynamic Workflow can reference the same profile IDs and binding service while continuing to use existing permission and workflow authorities. See [ADR 0182](adr/0182-agent-profile-capability-model-v1.md).
+Built-in profiles (`main`, `explorer`, `planner`, `reviewer`, plus internal role definitions) describe runtime roles and deterministic capability intent. Overrides are deterministic and may only narrow declared capabilities and execution limits. Profile guidance is a bounded binding-time synthetic context projection, not a rewrite of the stable system prefix. Context/tool-contract changes still require the existing explicit cache boundary. Trace records only safe profile/role/provider/model labels, effective and unavailable capability identifiers, and execution budget metadata; it excludes prompts, arguments, results, and credentials. See [ADR 0182](adr/0182-agent-profile-capability-model-v1.md).
+
+## Model-invocable read-only `subagent` tool
+
+In addition to explicit CLI (`neuro subagent`), TUI (`/subagent`), and ACP
+(`_neuro-code/session/subagent`) entry points, the Main Agent receives a
+read-only `subagent` tool (`neuro_code.infrastructure.tools.subagent.SubagentTool`)
+backed by `BoundSubagentToolController` (`neuro_code.bootstrap.subagent`) and
+the shared `ReadOnlySubagentApplicationService`. The tool declares
+`ToolExecutionMode.PARALLEL_SAFE`, allowing the model to fan out multiple
+independent codebase research questions in parallel within one tool batch.
+Every child binding enforces depth=1 non-recursion (`subagent` is excluded from
+child registries), intersects capabilities against the actual parent binding
+and read-only ceiling, inherits non-allow parent permission rules and the
+active sandbox profile, persists `SessionTask` and `SubagentLink` records,
+cancels cleanly on timeout or parent cancellation, and returns only a bounded
+redacted summary to the parent turn.

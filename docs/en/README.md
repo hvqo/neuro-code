@@ -42,10 +42,7 @@ Python 3.12 or newer is required. The canonical environment manager is `uv`:
 
 ```bash
 uv sync --extra dev
-uv run pytest
-uv run ruff check .
-uv run ruff format --check .
-uv run mypy
+uv run python scripts/check_all.py
 ```
 
 The package may also be exercised without installation during bootstrap:
@@ -928,10 +925,7 @@ server runs through the canonical local-process boundary, receives a read-only
 workspace, and cannot apply workspace edits. LSP locations are filtered to
 safe local workspace files and existing permission rules; unsafe or unresolved
 cross-file results are omitted. Use `grep` for text search. Rename, formatting,
-code actions, and workspace edits remain unsupported. The explicit internal
-writable-worker runtime may compose this same read-only LSP service into its
-managed child worktree; it does not turn worktree or checkpoint lifecycle into
-LSP tools. See [ADR 0132](adr/0132-worker-scoped-lsp-runtime-integration.md).
+code actions, and workspace edits remain unsupported.
 
 ## Project status
 

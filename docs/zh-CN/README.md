@@ -85,12 +85,12 @@ TUI 启动也通过共享的应用设置边界使用该选项；本切片不向 
 
 ## 核心能力
 
-- **Coding workflow** — 无头 prompt 和 Textual TUI 共享同一个事件驱动运行时。内置工具覆盖受边界约束的文件查看与搜索、精确替换编辑、Bash、后台任务和计划。
+- **Coding workflow** — 无头 prompt 和 Textual TUI 共享同一个事件驱动运行时。内置工具覆盖受边界约束的文件查看与搜索、`apply_patch` 与精确 `search_replace` 编辑、工作区 `/undo` 回退、Bash、后台任务与计划。
 - **Model providers** — 命名 profile 使用 OpenAI Responses、OpenAI-compatible Chat、Anthropic Messages 或 Gemini 适配器，并执行 provider 和 model 级别的能力检查。
-- **Tools** — 内置仓库和 shell 工具；在受支持配置下，还可使用可选的 web search、公开网页获取和只读 LSP 集成。
-- **Sessions** — 基于 SQLite 的会话支持恢复、工作区范围内的搜索、标题、分叉、导出/导入以及持久化的计划/任务元数据。
-- **TUI** — Textual 界面提供流式对话、provider 和 session 选择器、审批提示、斜杠命令、Markdown 渲染以及持久化的 UI 偏好设置。
-- **Read-only subagents** — 支持显式有界的只读子代理隔离执行与父子会话生命周期控制（resume/fork/delete），严格遵循能力、工作区和 sandbox 上限。
+- **Tools** — 内置仓库和 shell 工具；在受支持配置下，还可使用可选的 web search、公开网页获取、只读 LSP，以及通过用户/项目 `[mcp.servers.<name>]` 或 ACP 接入的 MCP 服务器。
+- **Sessions & memory** — 基于 SQLite 的会话支持恢复、工作区范围内的搜索、标题、分叉、导出/导入、持久化计划/任务元数据、跨会话 Project Memory 提取与召回，以及长对话自动上下文压缩。
+- **TUI** — Textual 界面提供流式对话、provider 和 session 选择器、审批提示、斜杠命令（包含 `/undo`、`/subagent`、`/trace`、`/sessions`）、Markdown 渲染以及持久化的 UI 偏好设置。
+- **Read-only subagents** — 主 Agent 可在单轮工具批次内自主并发调用只读 `subagent` 工具开展多模块代码调研，并与 CLI `neuro subagent`、TUI `/subagent`、ACP 扩展共享统一的隔离执行与生命周期控制（resume/fork/delete），严格遵循只读、depth=1 非递归、工作区和 sandbox 上限。
 
 ## 安全与控制
 
