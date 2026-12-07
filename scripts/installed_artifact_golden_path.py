@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -210,7 +211,10 @@ class _FixtureState:
 
         if request_number == 2:
             inspection = _completed_call(messages, name="git_inspect", call_id="inspect-1")
-            if str(self.workspace) not in inspection or '"view": "all"' not in inspection:
+            workspace_present = (
+                str(self.workspace) in inspection or json.dumps(str(self.workspace)) in inspection
+            )
+            if not workspace_present or '"view": "all"' not in inspection:
                 raise GoldenPathError("inspection result was not delivered to the model")
             self.stages.extend(("inspection_result", "edit_tool_call"))
             patch = """*** Begin Patch
@@ -732,6 +736,15 @@ def _write_report(path: Path | None, payload: Mapping[str, object]) -> None:
         )
 
 
+def _remove_tree(path: Path) -> None:
+    def _handle_readonly(func: object, target: str, _exc: BaseException) -> None:
+        os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
+        if callable(func):
+            func(target)
+
+    shutil.rmtree(path, onexc=_handle_readonly)
+
+
 def run_golden_path(wheel: Path, *, report_path: Path | None = None) -> dict[str, object]:
     checkout = Path(__file__).resolve().parents[1]
     wheel = wheel.expanduser().resolve()
@@ -746,7 +759,7 @@ def run_golden_path(wheel: Path, *, report_path: Path | None = None) -> dict[str
     except zipfile.BadZipFile as error:
         raise GoldenPathError("candidate wheel is not a valid ZIP archive") from error
 
-    root = Path(tempfile.mkdtemp(prefix="neuro-code-r2-"))
+    root = Path(tempfile.mkdtemp(prefix="neuro-code-r2-")).resolve()
     cleanup_errors: list[str] = []
     primary_error: BaseException | None = None
     fixture: _LoopbackFixture | None = None
@@ -896,7 +909,7 @@ def run_golden_path(wheel: Path, *, report_path: Path | None = None) -> dict[str
             except BaseException as error:
                 cleanup_errors.append(f"provider cleanup: {type(error).__name__}: {error}")
         try:
-            shutil.rmtree(root)
+            _remove_tree(root)
             report.setdefault("cleanup", {})["temporary_paths_deleted"] = True
         except BaseException as error:
             cleanup_errors.append(f"temporary cleanup: {type(error).__name__}: {error}")
