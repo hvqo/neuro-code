@@ -9,7 +9,7 @@ runtime object or a generic service locator.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from neuro_code.application.memory.project_memory_extraction import (
         ProjectMemoryExtractionManager,
     )
+    from neuro_code.application.permissions.policy import PermissionRule
     from neuro_code.application.ports.approval import PermissionApprover
     from neuro_code.application.ports.background_tasks import (
         BackgroundTaskManager,
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
     from neuro_code.application.settings import ApplicationSettings
     from neuro_code.application.workflows.subagent import (
         IsolatedSubagentExecutionService,
+        ReadOnlySubagentApplicationService,
     )
     from neuro_code.application.workflows.subagent_capabilities import SubagentCapabilitySet
     from neuro_code.application.worktrees import WorktreeApplicationService
@@ -110,6 +112,8 @@ class CompositionRootMixin:
             final_output_gate_enabled: bool = True,
             normal_requirements_enabled: bool = True,
             enable_local_attached_terminals: bool = False,
+            enable_configured_mcp: bool = True,
+            inherited_permission_rules: Sequence[PermissionRule] = (),
         ) -> ConversationBinding: ...
 
         def create_worktree_service(self) -> WorktreeApplicationService: ...
@@ -141,7 +145,18 @@ class CompositionRootMixin:
             self,
             *,
             timeout_seconds: float = 120.0,
+            max_concurrent: int = 4,
+            inherited_permission_rules: Callable[[], Sequence[PermissionRule]] | None = None,
         ) -> IsolatedSubagentExecutionService: ...
+
+        def create_read_only_subagent_application_service(
+            self,
+            *,
+            timeout_seconds: float = 120.0,
+            max_result_bytes: int = 32 * 1024,
+            max_concurrent: int = 4,
+            inherited_permission_rules: Callable[[], Sequence[PermissionRule]] | None = None,
+        ) -> ReadOnlySubagentApplicationService: ...
 
 
 __all__ = ["CompositionRootMixin"]

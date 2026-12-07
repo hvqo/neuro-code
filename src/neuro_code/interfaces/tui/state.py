@@ -139,6 +139,7 @@ class ToolFeedbackState:
     duration: str | None = None
     duration_seconds: float | None = None
     started_at: float | None = None
+    progress_detail: str | None = None
     content: str | None = None
     is_error: bool = False
     metadata: dict[str, Any] | None = None

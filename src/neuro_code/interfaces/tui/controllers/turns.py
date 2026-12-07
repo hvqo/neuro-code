@@ -656,7 +656,11 @@ class TurnControllerMixin(TuiAppControllerMixin):
 
     async def _handle_event(self, event: AgentEvent) -> None:
         self._trace_collector.observe(event)
-        if event.kind not in {AgentEventKind.TEXT_DELTA, AgentEventKind.REASONING_DELTA}:
+        if event.kind not in {
+            AgentEventKind.TEXT_DELTA,
+            AgentEventKind.REASONING_DELTA,
+            AgentEventKind.TOOL_PROGRESS,
+        }:
             refresh_trace = getattr(self.screen, "refresh_trace", None)
             if callable(refresh_trace):
                 with suppress(Exception):
@@ -827,6 +831,7 @@ class TurnControllerMixin(TuiAppControllerMixin):
             AgentEventKind.TOOL_APPROVAL_REQUESTED,
             AgentEventKind.TOOL_APPROVAL_RESOLVED,
             AgentEventKind.TOOL_STARTED,
+            AgentEventKind.TOOL_PROGRESS,
             AgentEventKind.TOOL_COMPLETED,
             AgentEventKind.TOOL_FAILED,
         }:

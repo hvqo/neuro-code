@@ -1668,6 +1668,7 @@ class AgentLoopRunner:
                     else None
                 ),
                 verification_requirements=verification_requirements,
+                emit_diagnostic=recorder.emit_diagnostic,
             )
             await recorder.emit_diagnostic(
                 AgentEventKind.RUNTIME_TRACE_VERIFICATION,
@@ -3004,6 +3005,7 @@ class AgentLoopRunner:
                                 result_limits[1] if result_limits is not None else None
                             ),
                             intent=intent,
+                            emit_diagnostic=recorder.emit_diagnostic,
                         )
                         return _ScheduledToolOutcome(
                             observation,

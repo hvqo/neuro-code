@@ -100,6 +100,7 @@ from neuro_code.application.web_fetch.service import WebFetchService
 from neuro_code.application.web_search.service import WebSearchService
 from neuro_code.application.workflows.subagent_capabilities import SubagentCapabilitySet
 from neuro_code.bootstrap.composition_contracts import CompositionRootMixin
+from neuro_code.bootstrap.subagent import BoundSubagentToolController
 from neuro_code.domain.agents.profile import (
     AgentCapability,
     AgentProfile,
@@ -413,6 +414,7 @@ class CompositionBindingMixin(CompositionRootMixin):
         normal_requirements_enabled: bool = True,
         enable_local_attached_terminals: bool = False,
         enable_configured_mcp: bool = True,
+        inherited_permission_rules: Sequence[PermissionRule] = (),
     ) -> ConversationBinding:
         if self._closed:
             raise RuntimeError("application composition is closed")
@@ -491,13 +493,18 @@ class CompositionBindingMixin(CompositionRootMixin):
                 raise ConfigurationError(str(error)) from error
         permissions = PermissionManager(
             mode=self.settings.permission_mode,
-            rules=(
-                *persisted_rules,
-                *self.settings.permission_rules,
-                *(
-                    PermissionRule(PermissionEffect.ASK, tool.definition.name)
-                    for tool in additional_tools
-                ),
+            rules=tuple(
+                dict.fromkeys(
+                    (
+                        *persisted_rules,
+                        *self.settings.permission_rules,
+                        *inherited_permission_rules,
+                        *(
+                            PermissionRule(PermissionEffect.ASK, tool.definition.name)
+                            for tool in additional_tools
+                        ),
+                    )
+                )
             ),
             interactive=approval_service is not None,
         )
@@ -544,6 +551,22 @@ class CompositionBindingMixin(CompositionRootMixin):
         project_memory_recall = (
             self.project_memory_recall if project_memory_scope is not None else None
         )
+        subagent_tool_controller: BoundSubagentToolController | None = None
+        if (
+            capabilities is None
+            and client_file_system is None
+            and effective_profile.subagent_policy.allow_spawn
+            and (allowed_tool_names is None or "subagent" in allowed_tool_names)
+        ):
+            subagent_tool_controller = BoundSubagentToolController(
+                self.create_read_only_subagent_application_service(
+                    inherited_permission_rules=lambda: tuple(
+                        rule
+                        for rule in permissions.rules
+                        if rule.effect is not PermissionEffect.ALLOW
+                    ),
+                )
+            )
         preview_tools = default_tool_registry(
             selected_config.sandbox_profile,
             enable_background_tasks=enable_background_tasks,
@@ -558,6 +581,7 @@ class CompositionBindingMixin(CompositionRootMixin):
             context_rollover=session_context_rollover,
             project_memory_recall=project_memory_recall,
             project_memory_scope=project_memory_scope,
+            subagent_controller=subagent_tool_controller,
         )
         for tool in additional_tools:
             if allowed_tool_names is not None and tool.definition.name not in allowed_tool_names:
@@ -806,6 +830,7 @@ class CompositionBindingMixin(CompositionRootMixin):
                     context_rollover=session_context_rollover,
                     project_memory_recall=project_memory_recall,
                     project_memory_scope=project_memory_scope,
+                    subagent_controller=subagent_tool_controller,
                 )
                 if fetch_path is WebFetchExecutionPath.LOCAL and (
                     allowed_tool_names is None or "web_fetch" in allowed_tool_names
@@ -1229,6 +1254,8 @@ class CompositionBindingMixin(CompositionRootMixin):
                 raise ConfigurationError(
                     "child binding capabilities exceed their parent capability metadata"
                 )
+            if subagent_tool_controller is not None:
+                subagent_tool_controller.bind_parent_capabilities(binding_capabilities)
 
             async def close_binding_resources() -> None:
                 self._lsp_services.discard(lsp_service)

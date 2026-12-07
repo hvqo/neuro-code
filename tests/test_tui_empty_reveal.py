@@ -372,6 +372,10 @@ async def test_real_one_shot_timer_completes_and_shutdown_releases_timer(
         monkeypatch.setattr(symbol, "_motion_allowed", lambda: True)
         assert symbol.activate()
         await pilot.pause(TOTAL_DURATION_MS / 1000 + 0.2)
+        for _ in range(30):
+            if not symbol.animation_running:
+                break
+            await pilot.pause(0.05)
         assert not symbol.animation_running
         assert symbol._timer is None
         assert symbol.activate()

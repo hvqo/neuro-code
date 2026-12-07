@@ -52,6 +52,7 @@ class AgentEventKind(StrEnum):
     TOOL_APPROVAL_REQUESTED = "tool_approval_requested"
     TOOL_APPROVAL_RESOLVED = "tool_approval_resolved"
     TOOL_STARTED = "tool_started"
+    TOOL_PROGRESS = "tool_progress"
     TOOL_COMPLETED = "tool_completed"
     TOOL_FAILED = "tool_failed"
     USER_INPUT_REQUESTED = "user_input_requested"

@@ -38,6 +38,7 @@ _EPHEMERAL_TRACE_EVENTS = frozenset(
         AgentEventKind.RUNTIME_TRACE_VERIFICATION,
         AgentEventKind.RUNTIME_TRACE_FINALIZER,
         AgentEventKind.RUNTIME_TRACE_SUBAGENT,
+        AgentEventKind.TOOL_PROGRESS,
     }
 )
 

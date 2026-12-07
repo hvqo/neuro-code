@@ -11,6 +11,7 @@ conversation, and a fixed read-only tool capability set.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -18,11 +19,18 @@ from typing import TYPE_CHECKING
 from neuro_code.application.agents.profiles import (
     EXPLORER_AGENT_PROFILE,
 )
+from neuro_code.application.permissions.policy import PermissionRule
+from neuro_code.application.ports.subagent import (
+    DEFAULT_SUBAGENT_TOOL_STEPS,
+    SubagentEventSink,
+    SubagentToolRunResult,
+)
 from neuro_code.application.runtime.agent import AgentRunResult, EventSink
 from neuro_code.application.sessions.binding import ConversationBinding
 from neuro_code.application.workflows.subagent import (
     IsolatedSubagentRuntime,
     IsolatedSubagentRuntimeFactory,
+    ReadOnlySubagentApplicationService,
     RunSubagentRequest,
 )
 from neuro_code.application.workflows.subagent_capabilities import (
@@ -100,10 +108,16 @@ class _CompositionReadOnlySubagentRuntime:
 class CompositionReadOnlySubagentRuntimeFactory(IsolatedSubagentRuntimeFactory):
     """Create fresh child conversations with no write-capable tools."""
 
-    __slots__ = ("_composition",)
+    __slots__ = ("_composition", "_inherited_permission_rules")
 
-    def __init__(self, composition: CompositionRootMixin) -> None:
+    def __init__(
+        self,
+        composition: CompositionRootMixin,
+        *,
+        inherited_permission_rules: Callable[[], Sequence[PermissionRule]] | None = None,
+    ) -> None:
         self._composition = composition
+        self._inherited_permission_rules = inherited_permission_rules
 
     def requested_capabilities(
         self,
@@ -170,19 +184,88 @@ class CompositionReadOnlySubagentRuntimeFactory(IsolatedSubagentRuntimeFactory):
             selected_config.sandbox_profile,
         )
         try:
-            binding = await self._composition.create_binding(
-                config=selected_config,
-                resume_id=child_session_id,
-                additional_workspace_roots=capabilities.workspace_roots[1:],
-                capabilities=capabilities,
-                agent_profile=EXPLORER_AGENT_PROFILE,
-                normal_requirements_enabled=False,
+            inherited_rules = (
+                tuple(self._inherited_permission_rules())
+                if self._inherited_permission_rules is not None
+                else ()
             )
+            if inherited_rules:
+                binding = await self._composition.create_binding(
+                    config=selected_config,
+                    resume_id=child_session_id,
+                    additional_workspace_roots=capabilities.workspace_roots[1:],
+                    capabilities=capabilities,
+                    agent_profile=EXPLORER_AGENT_PROFILE,
+                    normal_requirements_enabled=False,
+                    inherited_permission_rules=inherited_rules,
+                )
+            else:
+                binding = await self._composition.create_binding(
+                    config=selected_config,
+                    resume_id=child_session_id,
+                    additional_workspace_roots=capabilities.workspace_roots[1:],
+                    capabilities=capabilities,
+                    agent_profile=EXPLORER_AGENT_PROFILE,
+                    normal_requirements_enabled=False,
+                )
         except BaseException:
             with suppress(BaseException):
                 await asyncio.shield(self._composition.store.delete_session(child_session_id))
             raise
         return _CompositionReadOnlySubagentRuntime(binding, child_session_id, capabilities)
+
+
+class BoundSubagentToolController:
+    """Adapt ``ReadOnlySubagentApplicationService`` to the built-in ``subagent`` tool.
+
+    Captures the parent binding's immutable ``SubagentCapabilitySet`` once
+    composition completes and fails closed if called before binding.
+    """
+
+    __slots__ = ("_parent_capabilities", "_service")
+
+    def __init__(self, service: ReadOnlySubagentApplicationService) -> None:
+        self._service = service
+        self._parent_capabilities: SubagentCapabilitySet | None = None
+
+    def bind_parent_capabilities(self, capabilities: SubagentCapabilitySet) -> None:
+        if not isinstance(capabilities, SubagentCapabilitySet):
+            raise ConfigurationError("parent subagent capability metadata must be canonical")
+        if self._parent_capabilities is not None:
+            raise ConfigurationError("parent subagent capabilities are already bound")
+        self._parent_capabilities = capabilities
+
+    async def run_subagent_tool(
+        self,
+        *,
+        parent_session_id: str,
+        prompt: str,
+        focus_paths: tuple[str, ...] = (),
+        max_steps: int = DEFAULT_SUBAGENT_TOOL_STEPS,
+        sink: SubagentEventSink | None = None,
+    ) -> SubagentToolRunResult:
+        parent_capabilities = self._parent_capabilities
+        if parent_capabilities is None:
+            raise ConfigurationError("parent subagent capability metadata is unavailable")
+        projection = await self._service.run_subagent(
+            RunSubagentRequest(
+                parent_session_id,
+                prompt,
+                max_steps=max_steps,
+                focus_paths=focus_paths,
+            ),
+            parent_capabilities=parent_capabilities,
+            sink=sink,
+        )
+        return SubagentToolRunResult(
+            parent_session_id=projection.parent_session_id,
+            task_id=projection.task_id,
+            child_session_id=projection.child_session_id,
+            status=projection.status,
+            response=projection.response,
+            steps=projection.steps,
+            truncated=projection.truncated,
+        )
 
 
 def _without_provider_builtin_tools(config: AppConfig) -> AppConfig:
@@ -194,5 +277,6 @@ def _without_provider_builtin_tools(config: AppConfig) -> AppConfig:
 
 __all__ = [
     "READ_ONLY_SUBAGENT_TOOL_NAMES",
+    "BoundSubagentToolController",
     "CompositionReadOnlySubagentRuntimeFactory",
 ]

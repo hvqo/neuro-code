@@ -10,7 +10,10 @@ application facades from the active composition.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Sequence
 
+from neuro_code.application.permissions.policy import PermissionRule
+from neuro_code.application.ports.subagent import DEFAULT_SUBAGENT_CONCURRENCY
 from neuro_code.application.sessions.subagent_lifecycle import (
     SubagentRelationshipLifecycleService,
 )
@@ -63,6 +66,8 @@ class CompositionSubagentMixin(CompositionRootMixin):
         self: CompositionRootMixin,
         *,
         timeout_seconds: float = 120.0,
+        max_concurrent: int = DEFAULT_SUBAGENT_CONCURRENCY,
+        inherited_permission_rules: Callable[[], Sequence[PermissionRule]] | None = None,
     ) -> IsolatedSubagentExecutionService:
         """Create the explicit read-only subagent application workflow.
 
@@ -73,13 +78,17 @@ class CompositionSubagentMixin(CompositionRootMixin):
         创建一个显式的只读子代理应用工作流.具体子运行时由规范组合根工厂组装,不会自动调度调用方.
         """
 
-        factory = CompositionReadOnlySubagentRuntimeFactory(self)
+        factory = CompositionReadOnlySubagentRuntimeFactory(
+            self,
+            inherited_permission_rules=inherited_permission_rules,
+        )
         return IsolatedSubagentExecutionService(
             self.store,
             factory,
             global_policy=self.subagent_global_policy(),
             requested_capability_factory=factory.requested_capabilities,
             timeout_seconds=timeout_seconds,
+            max_concurrent=max_concurrent,
         )
 
     def create_read_only_subagent_application_service(
@@ -87,11 +96,17 @@ class CompositionSubagentMixin(CompositionRootMixin):
         *,
         timeout_seconds: float = 120.0,
         max_result_bytes: int = MAX_SUBAGENT_RESULT_BYTES,
+        max_concurrent: int = DEFAULT_SUBAGENT_CONCURRENCY,
+        inherited_permission_rules: Callable[[], Sequence[PermissionRule]] | None = None,
     ) -> ReadOnlySubagentApplicationService:
         """Create the safe, explicit read-only subagent result boundary."""
 
         return ReadOnlySubagentApplicationService(
-            self.create_read_only_subagent_service(timeout_seconds=timeout_seconds),
+            self.create_read_only_subagent_service(
+                timeout_seconds=timeout_seconds,
+                max_concurrent=max_concurrent,
+                inherited_permission_rules=inherited_permission_rules,
+            ),
             redaction_values=self.config.redaction_values(os.environ),
             max_result_bytes=max_result_bytes,
         )

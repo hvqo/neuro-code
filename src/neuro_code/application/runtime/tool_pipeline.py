@@ -456,6 +456,8 @@ class ToolExecutor:
         model_result_byte_limit: int | None = None,
         model_result_estimated_token_limit: int | None = None,
         intent: str | None = None,
+        emit_diagnostic: Callable[[AgentEventKind, dict[str, object]], Awaitable[None]]
+        | None = None,
     ) -> ToolExecutionObservation | None:
         # Only strip the intent argument when Neuro Code itself injected that
         # synthetic field into this tool's provider-facing schema.  External and
@@ -803,11 +805,57 @@ class ToolExecutor:
             ) -> AgentEvent:
                 return await emit(kind, dict(data))
 
+            async def tool_progress_sink(payload: Mapping[str, object]) -> None:
+                if emit_diagnostic is None:
+                    return
+                safe_progress: dict[str, object] = {
+                    "id": call.id,
+                    "name": call.name,
+                }
+                for key, value in payload.items():
+                    if key in {"id", "name"}:
+                        continue
+                    if isinstance(value, str):
+                        safe_progress[key] = redact_sensitive_text(
+                            value,
+                            explicit_values=self._tool_context.redaction_values,
+                        )[:256]
+                    elif isinstance(value, (int, float, bool)):
+                        safe_progress[key] = value
+                await emit_diagnostic(AgentEventKind.TOOL_PROGRESS, safe_progress)
+
+            async def subagent_trace_sink(payload: Mapping[str, object]) -> None:
+                if emit_diagnostic is None:
+                    return
+                allowed_keys = (
+                    "duration_ms",
+                    "status",
+                    "steps",
+                    "task_id",
+                    "child_session_id",
+                    "cancelled",
+                )
+                safe_trace: dict[str, object] = {}
+                for key in allowed_keys:
+                    if key not in payload:
+                        continue
+                    value = payload[key]
+                    if isinstance(value, str):
+                        safe_trace[key] = redact_sensitive_text(
+                            value,
+                            explicit_values=self._tool_context.redaction_values,
+                        )[:256]
+                    elif isinstance(value, (int, float, bool)):
+                        safe_trace[key] = value
+                await emit_diagnostic(AgentEventKind.RUNTIME_TRACE_SUBAGENT, safe_trace)
+
             execution_context = replace(
                 self._tool_context,
                 filesystem_access_plan=filesystem_access_plan,
                 interaction_event_sink=interaction_event_sink,
                 web_search_event_sink=web_search_event_sink,
+                tool_progress_sink=tool_progress_sink if emit_diagnostic is not None else None,
+                subagent_trace_sink=subagent_trace_sink if emit_diagnostic is not None else None,
                 session_id=session_id,
                 turn_id=turn_id,
                 context_rollover_item_boundary=(

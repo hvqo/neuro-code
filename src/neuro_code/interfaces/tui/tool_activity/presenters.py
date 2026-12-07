@@ -50,6 +50,11 @@ _META_KEYS = (
     "output_artifact_truncated",
     "http_status",
     "web_search_route_trace",
+    "steps",
+    "child_session_id",
+    "task_id",
+    "timed_out",
+    "focus_paths",
 )
 
 

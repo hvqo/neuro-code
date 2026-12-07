@@ -145,11 +145,25 @@ class ToolActivityEventsMixin(TuiAppControllerMixin):
             if state.started_at is None:
                 state.started_at = monotonic()
             self._activate_tool_activity(state)
+        elif event.kind is AgentEventKind.TOOL_PROGRESS:
+            if state.phase not in {
+                "completed",
+                "failed",
+                "permission_denied",
+                "approval_denied",
+            }:
+                state.phase = "running"
+                if state.started_at is None:
+                    state.started_at = monotonic()
+                detail = self._optional_text(data.get("detail"))
+                if detail is not None:
+                    state.progress_detail = detail
         elif event.kind in {AgentEventKind.TOOL_COMPLETED, AgentEventKind.TOOL_FAILED}:
             state.phase = "failed" if event.kind is AgentEventKind.TOOL_FAILED else "completed"
             state.duration = self._event_duration(data)
             state.duration_seconds = self._event_duration_seconds(data)
             state.started_at = None
+            state.progress_detail = None
             state.content = self._optional_text(data.get("content"), allow_empty=True)
             state.is_error = (
                 event.kind is AgentEventKind.TOOL_FAILED or data.get("is_error") is True

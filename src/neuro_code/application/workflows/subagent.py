@@ -18,12 +18,18 @@ from __future__ import annotations
 import asyncio
 import math
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
 from neuro_code.application.ports.storage import SessionStore
+from neuro_code.application.ports.subagent import (
+    DEFAULT_SUBAGENT_CONCURRENCY,
+    MAX_SUBAGENT_CONCURRENCY,
+    MAX_SUBAGENT_FOCUS_PATH_BYTES,
+    MAX_SUBAGENT_FOCUS_PATHS,
+)
 from neuro_code.application.runtime.agent import AgentRunResult, EventSink
 from neuro_code.application.workflows.subagent_capabilities import (
     MAX_SUBAGENT_STEPS,
@@ -59,6 +65,7 @@ class RunSubagentRequest:
     parent_session_id: str
     prompt: str
     max_steps: int = 8
+    focus_paths: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _validate_identifier(self.parent_session_id, field_name="parent_session_id")
@@ -77,6 +84,27 @@ class RunSubagentRequest:
             or not 1 <= self.max_steps <= MAX_SUBAGENT_STEPS
         ):
             raise ValueError(f"subagent max_steps must be between 1 and {MAX_SUBAGENT_STEPS}")
+        raw_focus_paths: object = self.focus_paths
+        if not isinstance(raw_focus_paths, Sequence) or isinstance(
+            raw_focus_paths, (str, bytes, bytearray)
+        ):
+            raise ValueError("subagent focus_paths must be a sequence of workspace paths")
+        normalized_paths: list[str] = []
+        for raw_path in raw_focus_paths:
+            if (
+                not isinstance(raw_path, str)
+                or not raw_path.strip()
+                or "\x00" in raw_path
+                or len(raw_path.encode("utf-8")) > MAX_SUBAGENT_FOCUS_PATH_BYTES
+                or any(ord(character) < 32 or ord(character) == 127 for character in raw_path)
+            ):
+                raise ValueError("subagent focus_paths must contain bounded safe path strings")
+            normalized_paths.append(raw_path.strip())
+        if len(normalized_paths) > MAX_SUBAGENT_FOCUS_PATHS:
+            raise ValueError(
+                f"subagent focus_paths must contain at most {MAX_SUBAGENT_FOCUS_PATHS} paths"
+            )
+        object.__setattr__(self, "focus_paths", tuple(dict.fromkeys(normalized_paths)))
 
 
 @runtime_checkable
@@ -293,6 +321,7 @@ class ReadOnlySubagentApplicationService:
         request: RunSubagentRequest,
         *,
         parent_capabilities: SubagentCapabilitySet,
+        sink: EventSink | None = None,
     ) -> SubagentResultProjection:
         """Run once and return only the bounded, redacted child result."""
 
@@ -303,6 +332,7 @@ class ReadOnlySubagentApplicationService:
         run_result = await self._controller.run_subagent(
             request,
             parent_capabilities=parent_capabilities,
+            sink=sink,
         )
         link = run_result.link
         if link is None or link.parent_session_id != request.parent_session_id:
@@ -345,9 +375,10 @@ class IsolatedSubagentExecutionService:
 
     __slots__ = (
         "_global_policy",
-        "_lock",
+        "_max_concurrent",
         "_requested_capability_factory",
         "_runtime_factory",
+        "_semaphore",
         "_store",
         "_timeout_seconds",
     )
@@ -360,6 +391,7 @@ class IsolatedSubagentExecutionService:
         global_policy: SubagentCapabilitySet,
         requested_capability_factory: SubagentCapabilityRequestFactory,
         timeout_seconds: float = 120.0,
+        max_concurrent: int = DEFAULT_SUBAGENT_CONCURRENCY,
     ) -> None:
         if (
             isinstance(timeout_seconds, bool)
@@ -370,6 +402,14 @@ class IsolatedSubagentExecutionService:
             raise ValueError(
                 "subagent timeout_seconds must be finite and between 0 and "
                 f"{MAX_SUBAGENT_TIMEOUT_SECONDS}"
+            )
+        if (
+            isinstance(max_concurrent, bool)
+            or not isinstance(max_concurrent, int)
+            or not 1 <= max_concurrent <= MAX_SUBAGENT_CONCURRENCY
+        ):
+            raise ValueError(
+                f"subagent max_concurrent must be between 1 and {MAX_SUBAGENT_CONCURRENCY}"
             )
         if not isinstance(runtime_factory, IsolatedSubagentRuntimeFactory):
             raise ConfigurationError("isolated subagent runtime factory is invalid")
@@ -382,7 +422,8 @@ class IsolatedSubagentExecutionService:
         self._global_policy = global_policy
         self._requested_capability_factory = requested_capability_factory
         self._timeout_seconds = float(timeout_seconds)
-        self._lock = asyncio.Lock()
+        self._max_concurrent = max_concurrent
+        self._semaphore = asyncio.Semaphore(max_concurrent)
 
     async def run_subagent(
         self,
@@ -408,7 +449,7 @@ class IsolatedSubagentExecutionService:
             requested=requested_capabilities,
             global_policy=self._global_policy,
         )
-        async with self._lock:
+        async with self._semaphore:
             task = SessionTask(
                 f"subagent-{uuid.uuid4().hex}",
                 SessionTaskKind.SUBAGENT,
@@ -454,7 +495,7 @@ class IsolatedSubagentExecutionService:
 
             try:
                 async with asyncio.timeout(self._timeout_seconds):
-                    result = await runtime.run(request.prompt, sink=sink)
+                    result = await runtime.run(_compose_subagent_prompt(request), sink=sink)
                 if result.session_id != runtime.child_session_id:
                     raise ConfigurationError(
                         "isolated subagent runtime returned a different child session"
@@ -606,6 +647,15 @@ class SubagentExecutionService:
         finished = task.finish(status, finished_at=datetime.now(UTC))
         await self._store.update_session_task(session_id, finished)
         return finished
+
+
+def _compose_subagent_prompt(request: RunSubagentRequest) -> str:
+    if not request.focus_paths:
+        return request.prompt
+    lines = "\n".join(f"- {path}" for path in request.focus_paths)
+    return (
+        f"{request.prompt.rstrip()}\n\nFocus paths (inspect these workspace paths first):\n{lines}"
+    )
 
 
 def _validate_identifier(value: str, *, field_name: str) -> None:
