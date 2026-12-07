@@ -40,6 +40,7 @@ dev = [
   "pytest>=8.3",
   "pytest-asyncio>=0.25",
   "pytest-cov>=6.0",
+  "pytest-xdist>=3.6",
   "ruff>=0.9",
   "textual>=1.0,<2",
   "types-Pygments>=2.19",
