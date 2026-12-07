@@ -8,6 +8,7 @@ from textual.dom import NoScreen
 from textual.screen import ModalScreen
 from textual.widgets import TextArea
 
+from neuro_code.application.memory.compaction_runtime import ContextCompactionCommandStatus
 from neuro_code.application.ports.runtime_capabilities import (
     WebSearchAvailability,
     WebSearchUnavailableReason,
@@ -448,9 +449,21 @@ class CommandControllerMixin(TuiAppControllerMixin):
                 error=self._safe_tool_text(str(error)),
             )
             return
-        self._context_used_tokens = estimate_context_tokens(self._runner.items)
-        self._context_usage_estimated = True
-        self._refresh_runtime_bar()
+        if result.triggered:
+            compacted_estimate = getattr(self._runner, "active_context_tokens_estimate", None)
+            self._context_used_tokens = (
+                compacted_estimate
+                if isinstance(compacted_estimate, int) and not isinstance(compacted_estimate, bool)
+                else estimate_context_tokens(self._runner.items)
+            )
+            self._context_usage_estimated = True
+            self._refresh_runtime_bar()
+        if result.status is ContextCompactionCommandStatus.NOT_NEEDED:
+            self._write_ui_entry("status", "context.compaction_not_needed")
+            return
+        if result.status is ContextCompactionCommandStatus.BUDGET_LIMITED:
+            self._write_ui_entry("status", "context.compaction_budget_limited")
+            return
         self._write_ui_entry(
             "status",
             "context.compaction_result",

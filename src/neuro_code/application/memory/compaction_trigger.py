@@ -101,6 +101,7 @@ class ContextCompactionTriggerRequest:
     compaction_id: str | None = field(default=None, repr=False)
     expected_source_fingerprint: str | None = field(default=None, repr=False)
     created_at: datetime | None = field(default=None, repr=False)
+    force: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.context, ModelContext):
@@ -109,6 +110,10 @@ class ContextCompactionTriggerRequest:
             raise TypeError("usage must be a CompactionContextUsage")
         if not isinstance(self.mode, ContextCompactionTriggerMode):
             raise TypeError("mode must be a ContextCompactionTriggerMode")
+        if not isinstance(self.force, bool):
+            raise TypeError("force must be a bool")
+        if self.force and self.mode is not ContextCompactionTriggerMode.EXPLICIT:
+            raise ValueError("force compaction requires EXPLICIT trigger mode")
         _require_non_negative_int("protected_item_count", self.protected_item_count)
         _require_optional_identifier("session_id", self.session_id)
         _require_optional_identifier("compaction_id", self.compaction_id)
@@ -225,6 +230,7 @@ class ContextCompactionTriggerService:
             request.context.items,
             request.usage,
             protected_item_count=request.protected_item_count,
+            force=request.force,
         )
         return ContextCompactionTriggerAssessment(
             mode=request.mode,

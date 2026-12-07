@@ -250,7 +250,7 @@ class TuiThemeTests(unittest.IsolatedAsyncioTestCase):
             await app._theme_settings_selected(UiTheme.GRAPHITE)
             await pilot.pause()
             self.assertEqual(app.theme, UiTheme.GRAPHITE.textual_name)
-            self.assertIn("could not save", app.entries[-1].text)
+            self.assertIn("couldn't save", app.entries[-1].text)
             self.assertEqual(app.entries[-1].category, "error")
 
     async def test_every_palette_renders_and_restores_after_persistence(self) -> None:

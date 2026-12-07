@@ -29,6 +29,9 @@ from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.messages import ContentPart, Message, Role
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.execution import (
+    AgentExecutionOutcome,
+    AgentExecutionStatus,
+    SupervisorReasonCode,
     TurnInput,
     TurnRecoveryAttempt,
     TurnRecoveryStage,
@@ -585,6 +588,39 @@ class TuiCommandControllerTests(unittest.IsolatedAsyncioTestCase):
         await harness._run_context_compaction()
         self.assertEqual(harness.ui_entries[-1][1], "context.compaction_result")
         self.assertTrue(harness._context_usage_estimated)
+
+        # Completed compaction uses runner's active compacted estimate when available
+        harness._runner.active_context_tokens_estimate = 42
+        await harness._run_context_compaction()
+        self.assertEqual(harness._context_used_tokens, 42)
+        self.assertTrue(harness._context_usage_estimated)
+        self.assertEqual(harness.ui_entries[-1][1], "context.compaction_result")
+
+        # Not-needed compaction shows dedicated notice without clobbering reported usage
+        harness._context_used_tokens = 1_234
+        harness._context_usage_estimated = False
+        harness.compact_outcome = ContextCompactionCommandResult(
+            status=ContextCompactionCommandStatus.NOT_NEEDED,
+            triggered=False,
+        )
+        await harness._run_context_compaction()
+        self.assertEqual(harness._context_used_tokens, 1_234)
+        self.assertFalse(harness._context_usage_estimated)
+        self.assertEqual(harness.ui_entries[-1][1], "context.compaction_not_needed")
+
+        # Controlled timeout compaction shows timeout notice
+        harness.compact_outcome = ContextCompactionCommandResult(
+            status=ContextCompactionCommandStatus.BUDGET_LIMITED,
+            triggered=False,
+            outcome=AgentExecutionOutcome(
+                status=AgentExecutionStatus.BUDGET_LIMITED,
+                reason_code=SupervisorReasonCode.WALL_TIME_BUDGET,
+                finalized=False,
+                recoverable=True,
+            ),
+        )
+        await harness._run_context_compaction()
+        self.assertEqual(harness.ui_entries[-1][1], "context.compaction_budget_limited")
 
         harness.compact_error = asyncio.CancelledError()
         with self.assertRaises(asyncio.CancelledError):

@@ -17,6 +17,8 @@ from neuro_code.application.memory.compaction import (
     ProviderContextWindow,
 )
 from neuro_code.application.memory.compaction_runtime import (
+    ContextCompactionCommandResult,
+    ContextCompactionCommandStatus,
     ContextCompactionRuntimeBoundary,
     ContextCompactionRuntimeGate,
     ContextCompactionRuntimeRequest,
@@ -35,13 +37,14 @@ from neuro_code.application.permissions.policy import PermissionManager
 from neuro_code.application.ports.model import ModelToolPolicy
 from neuro_code.application.ports.tools import ToolContext
 from neuro_code.application.runtime.agent import AgentRunResult, AgentRuntime
+from neuro_code.application.runtime.supervision import ExecutionControlMode
 from neuro_code.application.sessions.conversation import (
     PLAN_EXECUTION_PROMPT,
     AgentConversation,
 )
 from neuro_code.domain.background_tasks import BackgroundWakeState
 from neuro_code.domain.conversation.compaction import compute_compaction_source_fingerprint
-from neuro_code.domain.conversation.context import ModelContext
+from neuro_code.domain.conversation.context import ModelContext, estimate_context_tokens
 from neuro_code.domain.conversation.events import (
     AgentEvent,
     AgentEventKind,
@@ -71,6 +74,7 @@ from neuro_code.domain.session_tasks import (
     SessionTaskStatus,
 )
 from neuro_code.domain.tools import ToolDefinition
+from neuro_code.domain.workspace.instructions import InstructionDiscoveryResult, InstructionFile
 from neuro_code.infrastructure.background_tasks import LocalBackgroundTaskManager
 from neuro_code.infrastructure.persistence.sqlite_session import SqliteSessionStore
 from neuro_code.infrastructure.tools.registry import default_tool_registry
@@ -756,6 +760,361 @@ class AgentConversationTests(unittest.IsolatedAsyncioTestCase):
                     unexpected_cancelled_owner,
                 )
             self.assertFalse(cancelled_owner_called)
+
+    async def test_compact_now_returns_not_needed_when_history_or_window_is_not_actionable(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = SqliteSessionStore(root / "sessions.db")
+            await store.initialize()
+            session_id = await store.create_session(
+                str(root),
+                "conversation-fixture",
+                "fixture-model",
+                "profile-v1:conversation-fixture",
+            )
+            provider = ConversationProvider(())
+            service = ContextCompactionTriggerService(
+                ContextCompactionApplicationService(store, provider)
+            )
+            window = ProviderContextWindow(
+                provider.provider_name,
+                provider.model_name,
+                100_000,
+                context_affinity=provider.context_affinity,
+            )
+            short_items = (
+                Message(Role.SYSTEM, "base system"),
+                Message(Role.USER, "hello"),
+                Message(Role.ASSISTANT, "hi"),
+            )
+            runtime = AgentRuntime(
+                provider=provider,
+                tools=default_tool_registry(),
+                workspace_change_observer=EmptyWorkspaceChangeObserver(),
+                permissions=PermissionManager(),
+                tool_context=ToolContext(root),
+                session_store=store,
+                compaction_runtime_gate=ContextCompactionRuntimeGate(service),
+                provider_context_window=window,
+            )
+            conversation = AgentConversation(
+                runtime=runtime,
+                store=store,
+                items=short_items,
+                session_id=session_id,
+                source_provider=provider.provider_name,
+                source_model=provider.model_name,
+                source_context_affinity=provider.context_affinity,
+            )
+
+            short_result = await conversation.compact_now()
+
+            self.assertEqual(
+                short_result,
+                ContextCompactionCommandResult(
+                    status=ContextCompactionCommandStatus.NOT_NEEDED,
+                    triggered=False,
+                ),
+            )
+            self.assertEqual(provider.contexts, [])
+            self.assertEqual(await store.load_compaction_items(session_id), [])
+
+            unknown_window_runtime = AgentRuntime(
+                provider=provider,
+                tools=default_tool_registry(),
+                workspace_change_observer=EmptyWorkspaceChangeObserver(),
+                permissions=PermissionManager(),
+                tool_context=ToolContext(root),
+                session_store=store,
+                compaction_runtime_gate=ContextCompactionRuntimeGate(service),
+                provider_context_window=None,
+            )
+            unknown_window_conversation = AgentConversation(
+                runtime=unknown_window_runtime,
+                store=store,
+                items=(
+                    Message(Role.SYSTEM, "base system"),
+                    *(Message(Role.USER, f"turn-{index}") for index in range(14)),
+                ),
+                session_id=session_id,
+                source_provider=provider.provider_name,
+                source_model=provider.model_name,
+                source_context_affinity=provider.context_affinity,
+            )
+
+            unknown_result = await unknown_window_conversation.compact_now()
+            self.assertEqual(
+                unknown_result,
+                ContextCompactionCommandResult(
+                    status=ContextCompactionCommandStatus.NOT_NEEDED,
+                    triggered=False,
+                ),
+            )
+            self.assertEqual(provider.contexts, [])
+
+    async def test_compact_now_forces_below_threshold_persists_canonical_summary_and_applies_on_next_turn(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = SqliteSessionStore(root / "sessions.db")
+            await store.initialize()
+            session_id = await store.create_session(
+                str(root),
+                "conversation-fixture",
+                "fixture-model",
+                "profile-v1:conversation-fixture",
+            )
+            provider = ConversationProvider(("concise manual summary", "next turn answer"))
+            service = ContextCompactionTriggerService(
+                ContextCompactionApplicationService(store, provider)
+            )
+            window = ProviderContextWindow(
+                provider.provider_name,
+                provider.model_name,
+                100_000,
+                context_affinity=provider.context_affinity,
+            )
+            instructions = InstructionDiscoveryResult(
+                (InstructionFile("AGENTS.md", "repository instructions", 0),),
+                (),
+                "fingerprint-a",
+            )
+            runtime = AgentRuntime(
+                provider=provider,
+                tools=default_tool_registry(),
+                workspace_change_observer=EmptyWorkspaceChangeObserver(),
+                permissions=PermissionManager(),
+                tool_context=ToolContext(root),
+                session_store=store,
+                execution_control_mode=ExecutionControlMode.FINALIZE_TERMINAL,
+                compaction_runtime_gate=ContextCompactionRuntimeGate(service),
+                provider_context_window=window,
+                instruction_provider=lambda: instructions,
+            )
+            history: list[Message] = [Message(Role.SYSTEM, "base system prompt")]
+            for index in range(7):
+                history.append(
+                    Message(Role.USER, f"user-turn-{index} " + ("detailed context " * 25))
+                )
+                history.append(
+                    Message(Role.ASSISTANT, f"assistant-turn-{index} " + ("answer " * 20))
+                )
+            await store.save_session_items(session_id, history)
+            conversation = AgentConversation(
+                runtime=runtime,
+                store=store,
+                items=history,
+                session_id=session_id,
+                source_provider=provider.provider_name,
+                source_model=provider.model_name,
+                source_context_affinity=provider.context_affinity,
+            )
+
+            # Usage is well below 80%, yet manual compact_now() compacts canonical history.
+            self.assertLess(estimate_context_tokens(history), 80_000)
+            result = await conversation.compact_now()
+
+            self.assertIs(result.status, ContextCompactionCommandStatus.COMPLETED)
+            self.assertTrue(result.triggered)
+            self.assertEqual(result.source_item_count, 15)
+            self.assertEqual(result.candidate_item_count, 6)
+            self.assertIsNotNone(conversation.active_context_tokens_estimate)
+            assert conversation.active_context_tokens_estimate is not None
+            self.assertLess(
+                conversation.active_context_tokens_estimate,
+                estimate_context_tokens(history),
+            )
+            stored = await store.load_compaction_items(session_id)
+            self.assertEqual(len(stored), 1)
+            self.assertEqual(stored[0].protected_item_count, 1)
+            self.assertEqual(stored[0].candidate_range, (1, 7))
+            self.assertEqual(len(provider.contexts), 1)
+
+            # Repeating compact_now() without new turns is an idempotent no-op.
+            repeated = await conversation.compact_now()
+            self.assertEqual(
+                repeated,
+                ContextCompactionCommandResult(
+                    status=ContextCompactionCommandStatus.NOT_NEEDED,
+                    triggered=False,
+                ),
+            )
+            self.assertEqual(len(provider.contexts), 1)
+
+            # The next turn must actually resume and apply the persisted manual compaction.
+            next_turn = await conversation.run("follow up question")
+            self.assertEqual(next_turn.response, "next turn answer")
+            self.assertIsNone(conversation.active_context_tokens_estimate)
+            sent_messages = provider.contexts[-1].messages
+            self.assertTrue(
+                any(
+                    message.synthetic_reason is SyntheticReason.COMPACTION_SUMMARY
+                    and "concise manual summary" in message.content
+                    for message in sent_messages
+                )
+            )
+            self.assertTrue(
+                any(
+                    message.synthetic_reason is SyntheticReason.PROJECT_INSTRUCTIONS
+                    for message in sent_messages
+                )
+            )
+            self.assertFalse(any("user-turn-0" in message.content for message in sent_messages))
+            self.assertTrue(
+                any("follow up question" in message.content for message in sent_messages)
+            )
+
+    async def test_compact_now_maps_timeout_to_budget_limited_and_propagates_provider_error(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = SqliteSessionStore(root / "sessions.db")
+            await store.initialize()
+            session_id = await store.create_session(
+                str(root),
+                "conversation-fixture",
+                "fixture-model",
+                "profile-v1:conversation-fixture",
+            )
+            window = ProviderContextWindow(
+                "conversation-fixture",
+                "fixture-model",
+                100_000,
+                context_affinity="profile-v1:conversation-fixture",
+            )
+            items = (
+                Message(Role.SYSTEM, "base system"),
+                *(Message(Role.USER, f"item-{index}") for index in range(12)),
+            )
+
+            timeout_runtime = AgentRuntime(
+                provider=ConversationProvider(()),
+                tools=default_tool_registry(),
+                workspace_change_observer=EmptyWorkspaceChangeObserver(),
+                permissions=PermissionManager(),
+                tool_context=ToolContext(root),
+                session_store=store,
+                compaction_runtime_gate=RaisingCompactionGate(
+                    store,
+                    ConversationProvider(()),
+                    ContextCompactionTimeoutError("secret timeout"),
+                ),
+                provider_context_window=window,
+            )
+            timeout_conversation = AgentConversation(
+                runtime=timeout_runtime,
+                store=store,
+                items=items,
+                session_id=session_id,
+                source_provider="conversation-fixture",
+                source_model="fixture-model",
+                source_context_affinity="profile-v1:conversation-fixture",
+            )
+            timeout_result = await timeout_conversation.compact_now()
+            self.assertIs(timeout_result.status, ContextCompactionCommandStatus.BUDGET_LIMITED)
+            self.assertFalse(timeout_result.triggered)
+            self.assertIsNotNone(timeout_result.outcome)
+            assert timeout_result.outcome is not None
+            self.assertIs(
+                timeout_result.outcome.reason_code,
+                SupervisorReasonCode.WALL_TIME_BUDGET,
+            )
+
+            provider_runtime = AgentRuntime(
+                provider=ConversationProvider(()),
+                tools=default_tool_registry(),
+                workspace_change_observer=EmptyWorkspaceChangeObserver(),
+                permissions=PermissionManager(),
+                tool_context=ToolContext(root),
+                session_store=store,
+                compaction_runtime_gate=RaisingCompactionGate(
+                    store,
+                    ConversationProvider(()),
+                    ProviderError("provider failed"),
+                ),
+                provider_context_window=window,
+            )
+            provider_conversation = AgentConversation(
+                runtime=provider_runtime,
+                store=store,
+                items=items,
+                session_id=session_id,
+                source_provider="conversation-fixture",
+                source_model="fixture-model",
+                source_context_affinity="profile-v1:conversation-fixture",
+            )
+            with self.assertRaisesRegex(ProviderError, "provider failed"):
+                await provider_conversation.compact_now()
+
+    async def test_compact_now_respects_active_context_rollover_generation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = SqliteSessionStore(root / "sessions.db")
+            await store.initialize()
+            session_id = await store.create_session(
+                str(root),
+                "conversation-fixture",
+                "fixture-model",
+                "profile-v1:conversation-fixture",
+            )
+            provider = ConversationProvider(())
+            service = ContextCompactionTriggerService(
+                ContextCompactionApplicationService(store, provider)
+            )
+            window = ProviderContextWindow(
+                provider.provider_name,
+                provider.model_name,
+                100_000,
+                context_affinity=provider.context_affinity,
+            )
+            old_items = (
+                Message(Role.SYSTEM, "base system"),
+                *(Message(Role.USER, f"old-{index}") for index in range(10)),
+            )
+            items = (
+                *old_items,
+                *(Message(Role.USER, f"fresh-{index}") for index in range(4)),
+            )
+            await store.save_session_items(session_id, old_items)
+            await store.advance_context_generation(
+                session_id,
+                item_boundary=len(old_items),
+                turn_id="turn-rollover-1",
+            )
+            await store.save_session_items(session_id, items)
+            runtime = AgentRuntime(
+                provider=provider,
+                tools=default_tool_registry(),
+                workspace_change_observer=EmptyWorkspaceChangeObserver(),
+                permissions=PermissionManager(),
+                tool_context=ToolContext(root),
+                session_store=store,
+                compaction_runtime_gate=ContextCompactionRuntimeGate(service),
+                provider_context_window=window,
+            )
+            conversation = AgentConversation(
+                runtime=runtime,
+                store=store,
+                items=items,
+                session_id=session_id,
+                source_provider=provider.provider_name,
+                source_model=provider.model_name,
+                source_context_affinity=provider.context_affinity,
+            )
+
+            result = await conversation.compact_now()
+            self.assertEqual(
+                result,
+                ContextCompactionCommandResult(
+                    status=ContextCompactionCommandStatus.NOT_NEEDED,
+                    triggered=False,
+                ),
+            )
+            self.assertEqual(provider.contexts, [])
 
     async def test_resume_loads_and_next_completion_replaces_the_durable_execution_record(
         self,

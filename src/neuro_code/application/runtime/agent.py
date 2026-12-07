@@ -700,6 +700,7 @@ class AgentRuntime:
         session_id: str | None = None,
         compaction_id: str | None = None,
         created_at: datetime | None = None,
+        force: bool = False,
         token_estimator: Callable[[Sequence[SessionItem]], int] = estimate_context_tokens,
     ) -> ContextCompactionRuntimeRequest:
         """Build an explicit compaction request through the configured gate.
@@ -723,5 +724,6 @@ class AgentRuntime:
             session_id=session_id,
             compaction_id=compaction_id,
             created_at=created_at,
+            force=force,
             token_estimator=token_estimator,
         )

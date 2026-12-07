@@ -83,14 +83,14 @@ class TraceScreen(ModalScreen[None]):
             yield Label("Agent Trace", id="trace-title")
             yield Label("", id="trace-summary")
             yield Input(
-                placeholder=self._text("Filter/search metadata…", "筛选/搜索元数据…"),
+                placeholder=self._text("Search or filter trace records…", "搜索或筛选追踪记录…"),
                 id="trace-filter",
             )
             with Horizontal(id="trace-main"):
                 yield Static("", id="trace-ledger")
                 yield Static("", id="trace-inspector")
             yield Static("", id="trace-timeline")
-            yield Label(self._help(), id="trace-help")
+            yield Label(self._help(), id="trace-help", markup=False)
 
     def on_mount(self) -> None:
         self.refresh_trace()
@@ -260,11 +260,11 @@ class TraceScreen(ModalScreen[None]):
             title.update("Agent Trace")
             summary_widget.update(
                 self._text(
-                    "No runtime trace yet. Submit a turn, then run /trace.",
-                    "暂无运行时追踪。先提交一个回合，再运行 /trace。",
+                    "No trace data yet. Send a message, then run /trace.",
+                    "暂无追踪记录。先发送一条消息，再运行 /trace 查看。",
                 )
             )
-            ledger.update(self._text("No records captured.", "尚未捕获记录。"))
+            ledger.update(self._text("No records yet.", "暂无记录。"))
             inspector.update("")
             timeline.update("")
             return
@@ -339,7 +339,7 @@ class TraceScreen(ModalScreen[None]):
         inspector.update(
             self._render_inspector(selected)
             if selected is not None
-            else self._text("No matching record.", "没有匹配记录。")
+            else self._text("No matching records.", "没有匹配的记录。")
         )
         timeline.update(_timeline(snapshot))
 
@@ -347,7 +347,7 @@ class TraceScreen(ModalScreen[None]):
         data = record.to_dict()
         metadata = dict(record.metadata)
         common = [
-            f"{self._text('Inspector', '检查器')} · {record.kind.value} · {record.name}",
+            f"{self._text('Details', '详情')} · {record.kind.value} · {record.name}",
             f"Status: {record.status.value}",
             f"Step: {record.step if record.step is not None else '—'}",
             f"Span: {record.span_id}",
@@ -441,8 +441,8 @@ class TraceScreen(ModalScreen[None]):
 
     def _help(self) -> str:
         return self._text(
-            "↑/↓ select · PgUp/PgDn page · Enter inspect · / search · Ctrl+F follow · [ and ] history · 1-5 tabs · Esc close",
-            "↑/↓ 选择 · PgUp/PgDn 翻页 · Enter 检查 · / 搜索 · Ctrl+F 跟随 · [ 和 ] 历史 · 1-5 标签 · Esc 关闭",
+            "↑/↓ select · PgUp/PgDn page · Enter expand · / search · Ctrl+F follow · [ / ] history · 1-5 tabs · Esc close",
+            "↑/↓ 选择 · PgUp/PgDn 翻页 · Enter 展开 · / 搜索 · Ctrl+F 跟随 · [ / ] 切换历史 · 1-5 切换标签 · Esc 关闭",
         )
 
 

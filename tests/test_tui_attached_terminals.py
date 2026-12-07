@@ -212,7 +212,7 @@ class AttachedTerminalTuiTests(unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(100, 32)):
             await app._poll_attached_terminals()
             output = str(app.query_one("#attached-terminal-output").renderable)
-            self.assertIn("32768 terminal output bytes dropped.", output)
+            self.assertIn("Omitted 32768 bytes of earlier terminal output.", output)
             self.assertIn("retained output", output)
 
         chinese_manager = _Manager(output="保留输出\n".encode())
@@ -227,7 +227,7 @@ class AttachedTerminalTuiTests(unittest.IsolatedAsyncioTestCase):
         async with chinese_app.run_test(size=(100, 32)):
             await chinese_app._poll_attached_terminals()
             output = str(chinese_app.query_one("#attached-terminal-output").renderable)
-            self.assertIn("已丢弃 32768 字节终端输出。", output)
+            self.assertIn("已省略较早的 32768 字节终端输出。", output)
             self.assertIn("保留输出", output)
 
 

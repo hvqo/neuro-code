@@ -18,9 +18,14 @@ from neuro_code.application.checkpoints.turn_undo import (
     WorkspaceVerificationHandoff,
 )
 from neuro_code.application.execution_policy import ExecutionBudgetSource
-from neuro_code.application.memory.compaction import ProviderContextWindow
+from neuro_code.application.memory.compaction import (
+    CompactionResumeRebuilder,
+    ProviderContextWindow,
+    rebuild_context_from_latest_compatible_compaction,
+)
 from neuro_code.application.memory.compaction_runtime import (
     ContextCompactionCommandResult,
+    ContextCompactionCommandStatus,
     ContextCompactionRuntimeBoundary,
     ContextCompactionRuntimeRequest,
     ContextCompactionRuntimeResult,
@@ -36,6 +41,7 @@ from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.tools import Tool
 from neuro_code.application.ports.workspace import WorkspaceIdentity
 from neuro_code.application.runtime.agent import AgentRunResult, AgentRuntime, EventSink
+from neuro_code.application.runtime.turn_state import raw_context_index_after_canonical_boundary
 from neuro_code.application.sessions.lifecycle import SessionLifecycleService, StartSessionRequest
 from neuro_code.application.sessions.queries import SessionQueryService
 from neuro_code.application.sessions.recovery import (
@@ -49,9 +55,10 @@ from neuro_code.application.sessions.service import (
     SessionApplicationService,
 )
 from neuro_code.domain.background_tasks.models import BackgroundWakeState
+from neuro_code.domain.conversation.context import ModelContext, estimate_context_tokens
 from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
 from neuro_code.domain.conversation.interaction_mode import InteractionMode
-from neuro_code.domain.conversation.messages import ContentPart, SessionItem
+from neuro_code.domain.conversation.messages import ContentPart, Message, Role, SessionItem
 from neuro_code.domain.conversation.prompt_continuity import ModelRequestSource
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.execution import (
@@ -119,6 +126,7 @@ class AgentConversation:
         self._source_model = source_model
         self._source_context_affinity = source_context_affinity
         self._execution_record = execution_record
+        self._active_context_tokens_estimate: int | None = None
         self._project_memory_extraction = project_memory_extraction
         self._workspace_undo = (
             workspace_undo
@@ -220,6 +228,12 @@ class AgentConversation:
     @property
     def items(self) -> tuple[SessionItem, ...]:
         return self._items
+
+    @property
+    def active_context_tokens_estimate(self) -> int | None:
+        """Return the estimated active context tokens after an explicit compaction."""
+
+        return self._active_context_tokens_estimate
 
     @property
     def plan(self) -> SessionPlan | None:
@@ -394,6 +408,7 @@ class AgentConversation:
             await self._reload_persisted_state()
             raise
         self._items = result.items
+        self._active_context_tokens_estimate = None
         self._session_id = result.session_id
         if verification_handoff is not None:
             await verification_handoff.commit()
@@ -587,10 +602,13 @@ class AgentConversation:
         *,
         boundary: ContextCompactionRuntimeBoundary | None = None,
         provider_window: ProviderContextWindow | None = None,
-        protected_item_count: int = 0,
+        protected_item_count: int | None = None,
+        force: bool = True,
     ) -> ContextCompactionCommandResult:
         """Expose one safe, user-invoked compaction command."""
 
+        if self._session_id is None:
+            raise ConfigurationError("explicit compaction requires a persisted session")
         effective_boundary = boundary or ContextCompactionRuntimeBoundary(
             ContextCompactionSafePoint.BEFORE_MODEL_REQUEST,
             0,
@@ -600,18 +618,91 @@ class AgentConversation:
             if provider_window is not None
             else self._runtime.provider_context_window
         )
-
-        async def owner(
-            projection: ContextCompactionTurnProjection,
-        ) -> ContextCompactionCommandResult:
+        async with self._turn_lock:
+            session_id = self._session_id
+            if session_id is None:
+                raise ConfigurationError("explicit compaction requires a persisted session")
+            source_items = await self._active_persistent_context_items_locked(session_id)
+            effective_protected_item_count = (
+                protected_item_count
+                if protected_item_count is not None
+                else (
+                    1
+                    if source_items
+                    and isinstance(source_items[0], Message)
+                    and source_items[0].role is Role.SYSTEM
+                    else 0
+                )
+            )
+            source_context = ModelContext(
+                source_items,
+                source_provider=self._source_provider,
+                source_model=self._source_model,
+                source_context_affinity=self._source_context_affinity,
+                reasoning_effort=self._runtime.reasoning_effort,
+            )
+            request = self._runtime.build_explicit_context_compaction_request(
+                context=source_context,
+                boundary=effective_boundary,
+                provider_window=effective_window,
+                protected_item_count=effective_protected_item_count,
+                session_id=session_id,
+                compaction_id=f"compaction-{uuid.uuid4().hex}",
+                created_at=datetime.now(UTC),
+                force=force,
+            )
+            if (
+                effective_window is not None
+                and request.trigger.expected_source_fingerprint is not None
+            ):
+                existing_records = await self._store.load_compaction_items(session_id)
+                resumed = rebuild_context_from_latest_compatible_compaction(
+                    ModelContext(
+                        source_context.items,
+                        source_provider=effective_window.provider_name,
+                        source_model=effective_window.model_name,
+                        source_context_affinity=effective_window.context_affinity,
+                        reasoning_effort=source_context.reasoning_effort,
+                    ),
+                    existing_records,
+                )
+                if resumed.applied_compaction_ids:
+                    active_record = next(
+                        record
+                        for record in existing_records
+                        if record.compaction_id == resumed.applied_compaction_ids[0]
+                    )
+                    if (
+                        active_record.source_fingerprint
+                        == request.trigger.expected_source_fingerprint
+                        and active_record.provider_name == effective_window.provider_name
+                        and active_record.model_name == effective_window.model_name
+                        and active_record.context_affinity == effective_window.context_affinity
+                    ):
+                        self._active_context_tokens_estimate = estimate_context_tokens(
+                            resumed.context.items
+                        )
+                        return ContextCompactionCommandResult(
+                            status=ContextCompactionCommandStatus.NOT_NEEDED,
+                            triggered=False,
+                        )
+            projection = await self._trigger_context_compaction_projection_locked(request)
+            if projection.triggered and projection.compaction_item is not None:
+                item = projection.compaction_item
+                rebuilt = CompactionResumeRebuilder().rebuild(
+                    ModelContext(
+                        source_context.items,
+                        source_provider=item.provider_name,
+                        source_model=item.model_name,
+                        source_context_affinity=item.context_affinity,
+                        reasoning_effort=source_context.reasoning_effort,
+                    ),
+                    (item,),
+                )
+                self._active_context_tokens_estimate = estimate_context_tokens(
+                    rebuilt.context.items
+                )
             return project_context_compaction_command_result(projection)
-
-        return await self.run_explicit_context_compaction_with_owner(
-            boundary=effective_boundary,
-            provider_window=effective_window,
-            owner=owner,
-            protected_item_count=protected_item_count,
-        )
 
     def replace_external_tools(
         self,
@@ -645,6 +736,7 @@ class AgentConversation:
         reported_output_tokens: int | None = None,
         compaction_id: str | None = None,
         created_at: datetime | None = None,
+        force: bool = False,
     ) -> _T:
         """Build and run one explicit compaction command under the turn lock."""
 
@@ -669,14 +761,36 @@ class AgentConversation:
                 session_id=self._session_id,
                 compaction_id=compaction_id or f"compaction-{uuid.uuid4().hex}",
                 created_at=created_at or datetime.now(UTC),
+                force=force,
             )
             return await self._run_context_compaction_with_owner_locked(request, owner)
 
-    async def _run_context_compaction_with_owner_locked(
+    async def _active_persistent_context_items_locked(
+        self,
+        session_id: str,
+    ) -> tuple[SessionItem, ...]:
+        persistent = tuple(
+            item
+            for item in self._items
+            if not (isinstance(item, Message) and item.synthetic_reason is not None)
+        )
+        generation, persisted_boundary = await self._store.load_context_generation_state(session_id)
+        if generation <= 0:
+            return persistent
+        seed = tuple(
+            item for item in persistent if isinstance(item, Message) and item.role is Role.SYSTEM
+        )
+        boundary_index = (
+            len(persistent)
+            if persisted_boundary == 0 and persistent
+            else raw_context_index_after_canonical_boundary(persistent, persisted_boundary)
+        )
+        return (*seed, *persistent[boundary_index:])
+
+    async def _trigger_context_compaction_projection_locked(
         self,
         request: ContextCompactionRuntimeRequest,
-        owner: Callable[[ContextCompactionTurnProjection], Awaitable[_T]],
-    ) -> _T:
+    ) -> ContextCompactionTurnProjection:
         self._validate_context_compaction_request(request)
         try:
             result = await self._runtime.trigger_context_compaction(request)
@@ -684,8 +798,15 @@ class AgentConversation:
             projection = project_context_compaction_failure(error)
             if projection is None or projection.must_propagate:
                 raise
-        else:
-            projection = project_context_compaction_result(result)
+            return projection
+        return project_context_compaction_result(result)
+
+    async def _run_context_compaction_with_owner_locked(
+        self,
+        request: ContextCompactionRuntimeRequest,
+        owner: Callable[[ContextCompactionTurnProjection], Awaitable[_T]],
+    ) -> _T:
+        projection = await self._trigger_context_compaction_projection_locked(request)
         if not projection.ready_for_turn_finalization:
             raise ConfigurationError(
                 "compaction owner requires a triggered or controlled terminal projection"
@@ -774,6 +895,7 @@ class AgentConversation:
         if self._session_id is None:
             return
         self._items = await self._queries.load_session_items(self._session_id)
+        self._active_context_tokens_estimate = None
         await self._reload_post_turn_state()
 
     def _validate_context_compaction_request(

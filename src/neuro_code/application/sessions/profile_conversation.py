@@ -196,6 +196,11 @@ class ProfileConversationController:
         return self._binding.runner.items
 
     @property
+    def active_context_tokens_estimate(self) -> int | None:
+        estimate = getattr(self._binding.runner, "active_context_tokens_estimate", None)
+        return estimate if isinstance(estimate, int) and not isinstance(estimate, bool) else None
+
+    @property
     def plan(self) -> SessionPlan | None:
         return self._binding.runner.plan
 

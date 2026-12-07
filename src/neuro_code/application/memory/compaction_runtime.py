@@ -387,6 +387,7 @@ def build_explicit_context_compaction_runtime_request(
     session_id: str | None = None,
     compaction_id: str | None = None,
     created_at: datetime | None = None,
+    force: bool = False,
     token_estimator: Callable[[Sequence[SessionItem]], int] = estimate_context_tokens,
 ) -> ContextCompactionRuntimeRequest:
     """Build an explicit request and its stale-source guard without side effects.
@@ -424,6 +425,7 @@ def build_explicit_context_compaction_runtime_request(
         session_id=session_id,
         compaction_id=compaction_id,
         created_at=created_at,
+        force=force,
     )
     assessment = trigger_service.assess(base)
     if not assessment.will_trigger:
@@ -447,6 +449,7 @@ def build_explicit_context_compaction_runtime_request(
             candidate_range,
         ),
         created_at=created_at,
+        force=force,
     )
     return ContextCompactionRuntimeRequest(guarded, boundary)
 
@@ -1192,6 +1195,7 @@ class ContextCompactionRuntimeGate:
         session_id: str | None = None,
         compaction_id: str | None = None,
         created_at: datetime | None = None,
+        force: bool = False,
         token_estimator: Callable[[Sequence[SessionItem]], int] = estimate_context_tokens,
     ) -> ContextCompactionRuntimeRequest:
         """Build one explicit request through this gate's assessment service.
@@ -1215,6 +1219,7 @@ class ContextCompactionRuntimeGate:
             session_id=session_id,
             compaction_id=compaction_id,
             created_at=created_at,
+            force=force,
             token_estimator=token_estimator,
         )
 

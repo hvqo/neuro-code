@@ -182,7 +182,7 @@ class SettingsScreen(ModalScreen[str | None]):
                     self.language,
                     f"settings.choice.{_simple_web_search_choice(value)}",
                 )
-            elif name == "lsp_enabled":
+            elif isinstance(value, bool):
                 value_text = ui_text(
                     self.language,
                     "settings.choice.enabled" if value else "settings.choice.disabled",
@@ -259,12 +259,22 @@ class SettingsScreen(ModalScreen[str | None]):
             if category == "web-tools":
                 value = search_summary
             elif category == "execution":
-                profile = setting_value("execution_profile")
-                steps = setting_value("max_steps")
+                profile_name = ui_text(
+                    self.language,
+                    "settings.choice.deep"
+                    if effective.execution_profile == "deep"
+                    else "settings.choice.normal",
+                )
+                steps = effective.max_steps
+                if steps is None:
+                    steps = ExecutionBudgetPolicy.resolve(
+                        ExecutionProfile(effective.execution_profile or "normal"),
+                        max_steps=None,
+                    ).max_model_calls
                 value = ui_text(
                     self.language,
                     "settings.summary.agent",
-                    profile=profile,
+                    profile=profile_name,
                     steps=steps,
                 )
             elif category == "language-tools":
@@ -284,7 +294,7 @@ class SettingsScreen(ModalScreen[str | None]):
 
         entries["preferences-overview"] = (
             "settings.extra.preferences-overview",
-            ui_text(self.language, "settings.category.providers.value"),
+            ui_text(self.language, "settings.summary.view"),
         )
         settings = self.provider_settings
         if settings is not None:
@@ -1095,7 +1105,7 @@ class BraveSearchApiKeySettingsScreen(ModalScreen[ManagedProviderSettings | None
             if self.provider_settings.brave_search_api_key is not None:
                 self.dismiss(None)
             else:
-                self._show_error("search_api_key.error.required")
+                self._show_error(ui_text(self.language, "search_api_key.error.required"))
             return
         try:
             settings = await self.provider_settings_store.save_brave_search_api_key(api_key)

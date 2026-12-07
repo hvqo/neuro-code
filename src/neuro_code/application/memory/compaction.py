@@ -1253,6 +1253,7 @@ class ContextCompactionPlanner:
         usage: CompactionContextUsage,
         *,
         protected_item_count: int = 0,
+        force: bool = False,
     ) -> ContextCompactionPlan:
         """Assess whether a future summarizer should compact a middle range.
 
@@ -1266,6 +1267,8 @@ class ContextCompactionPlanner:
         if not isinstance(usage, CompactionContextUsage):
             raise TypeError("usage must be a CompactionContextUsage")
         _require_int("protected_item_count", protected_item_count)
+        if not isinstance(force, bool):
+            raise TypeError("force must be a bool")
         normalized_items = tuple(items)
         source_item_count = len(normalized_items)
         if protected_item_count > source_item_count:
@@ -1288,12 +1291,12 @@ class ContextCompactionPlanner:
         soft_limit_tokens = self._limit_tokens(usage.capacity_tokens, self.policy.soft_limit_ratio)
         hard_limit_tokens = self._limit_tokens(usage.capacity_tokens, self.policy.hard_limit_ratio)
         max_summary_tokens = min(self.policy.max_summary_tokens, usage.capacity_tokens)
-        if usage.used_tokens < soft_limit_tokens:
-            decision = ContextCompactionDecision.NOT_NEEDED
-        elif usage.used_tokens < hard_limit_tokens:
+        if usage.used_tokens >= hard_limit_tokens:
+            decision = ContextCompactionDecision.REQUIRED
+        elif usage.used_tokens >= soft_limit_tokens or force:
             decision = ContextCompactionDecision.RECOMMENDED
         else:
-            decision = ContextCompactionDecision.REQUIRED
+            decision = ContextCompactionDecision.NOT_NEEDED
 
         recent_item_count = min(
             self.policy.minimum_recent_items,

@@ -38,7 +38,9 @@ class ProviderCatalogMixin(ProviderSettingsScreenMixin):
             return
         service = self._service(self._active_preset)
         if service is None:
-            self._show_provider_error("provider service selection is unavailable")
+            self._show_provider_error(
+                ui_text(self.language, "provider_settings.service_unavailable")
+            )
             return
         button = self.query_one("#provider-settings-test", Button)
         button.disabled = True

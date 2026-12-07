@@ -52,7 +52,7 @@ class ToolActivityPresentationTests(unittest.TestCase):
         self.assertIn("41 results", text)
         self.assertIn("[REDACTED]", text)
         self.assertNotIn("sk-genericsecret123", text)
-        self.assertIn("more result lines", text)
+        self.assertIn("more lines", text)
 
     def test_specialized_renderers_consume_existing_metadata(self) -> None:
         fixtures = (
@@ -182,7 +182,7 @@ class ToolActivityPresentationTests(unittest.TestCase):
         self.assertNotIn("private_debug", inspector.meta)
         self.assertTrue(inspector.output_truncated)
         self.assertIn("256 KiB", inspector.output_notice)
-        self.assertIn("stored output artifact", inspector.output_notice)
+        self.assertIn("storage size limit", inspector.output_notice)
 
 
 if __name__ == "__main__":

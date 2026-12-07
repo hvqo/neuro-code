@@ -1362,3 +1362,35 @@ def test_summary_input_and_prompt_preserve_newest_items_and_safe_tool_targets() 
     assert "read_file(src/app.py)" in prompt
     assert "earlier items omitted" in prompt
     assert "turn-023" not in prompt
+
+
+def test_force_plan_compacts_below_soft_threshold_while_keeping_safety_bounds() -> None:
+    planner = ContextCompactionPlanner(ContextCompactionPolicy(minimum_recent_items=4))
+    low_usage = CompactionContextUsage(used_tokens=15, capacity_tokens=100, estimated=True)
+
+    normal = planner.plan(_items(20), low_usage, protected_item_count=1)
+    assert normal.decision is ContextCompactionDecision.NOT_NEEDED
+    assert normal.candidate_range is None
+
+    forced = planner.plan(_items(20), low_usage, protected_item_count=1, force=True)
+    assert forced.decision is ContextCompactionDecision.RECOMMENDED
+    assert forced.candidate_range == (1, 16)
+    assert forced.protected_item_count == 1
+    assert forced.recent_item_count == 4
+    assert forced.target_tokens == 80
+
+    unknown_capacity = planner.plan(
+        _items(20),
+        CompactionContextUsage(used_tokens=15, capacity_tokens=None, estimated=True),
+        protected_item_count=1,
+        force=True,
+    )
+    assert unknown_capacity.decision is ContextCompactionDecision.UNAVAILABLE
+    assert unknown_capacity.candidate_range is None
+
+    too_few = planner.plan(_items(5), low_usage, protected_item_count=1, force=True)
+    assert too_few.decision is ContextCompactionDecision.RECOMMENDED
+    assert too_few.candidate_range is None
+
+    with pytest.raises(TypeError, match="force must be a bool"):
+        planner.plan(_items(20), low_usage, force="yes")  # type: ignore[arg-type]
