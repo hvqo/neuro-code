@@ -427,10 +427,20 @@ class BashTool:
                 "PATH",
                 "TERM",
             }
+            if os.name == "nt":
+                allowed |= {
+                    "SYSTEMROOT",
+                    "COMSPEC",
+                    "PATHEXT",
+                    "TEMP",
+                    "TMP",
+                    "USERPROFILE",
+                }
             environment = {
                 name: value
                 for name, value in os.environ.items()
-                if name in allowed and name.casefold() not in protected
+                if (name.upper() in allowed if os.name == "nt" else name in allowed)
+                and name.casefold() not in protected
             }
         else:
             environment = {
@@ -521,7 +531,13 @@ class BashTool:
                     "additional workspace roots must not contain the configured workspace"
                 )
             roots.append(candidate)
-        return tuple(LocalWorkspaceAccess(root, mode) for root in roots)
+        additional_mode = (
+            LocalWorkspaceAccessMode.READ_ONLY if context.sandbox_profile.enabled else mode
+        )
+        return tuple(
+            LocalWorkspaceAccess(root, mode if index == 0 else additional_mode)
+            for index, root in enumerate(roots)
+        )
 
     @staticmethod
     def _foreground_result(snapshot: BackgroundTaskSnapshot) -> ToolResult:

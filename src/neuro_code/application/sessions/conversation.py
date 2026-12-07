@@ -534,7 +534,10 @@ class AgentConversation:
         """Explicitly resolve one interrupted attempt as abandoned."""
 
         if self._session_id is None:
-            raise ConfigurationError("recovery requires a persisted session")
+            raise ConfigurationError(
+                "recovery requires a persisted session",
+                code="recovery_retry_unavailable",
+            )
         async with self._turn_lock:
             return await TurnRecoveryService(self._store).abandon(
                 self._session_id,
@@ -551,12 +554,18 @@ class AgentConversation:
         """Explicitly retry an exact, pre-output user turn with a new identity."""
 
         if self._session_id is None:
-            raise ConfigurationError("recovery requires a persisted session")
+            raise ConfigurationError(
+                "recovery requires a persisted session",
+                code="recovery_retry_unavailable",
+            )
         async with self._turn_lock:
             service = TurnRecoveryService(self._store)
             handoff = await service.require_safe_retry(self._session_id, turn_id)
             if handoff.input.plan_execution_requested:
-                raise ConfigurationError("explicit retry is unavailable for plan execution")
+                raise ConfigurationError(
+                    "explicit retry is unavailable for plan execution",
+                    code="recovery_retry_unavailable",
+                )
             await service.abandon(
                 self._session_id,
                 turn_id,

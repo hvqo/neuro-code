@@ -1224,3 +1224,75 @@ def test_compaction_turn_projection_rejects_mismatched_failure_outcome() -> None
 
 def test_unknown_compaction_failure_is_left_for_normal_exception_handling() -> None:
     assert project_context_compaction_failure(RuntimeError("unknown")) is None
+
+
+@pytest.mark.asyncio
+async def test_agent_runtime_recovers_reactively_from_context_overflow_once() -> None:
+    import tempfile
+    from pathlib import Path
+
+    from neuro_code.application.permissions.policy import PermissionManager
+    from neuro_code.application.ports.tools import ToolContext
+    from neuro_code.application.runtime.agent import AgentRuntime
+    from neuro_code.domain.conversation.events import AgentEventKind, ModelTextDelta
+    from neuro_code.infrastructure.persistence.sqlite_session import SqliteSessionStore
+    from neuro_code.infrastructure.tools.registry import ToolRegistry
+    from neuro_code.shared.errors import ProviderFailureKind
+    from tests.fakes import EmptyWorkspaceChangeObserver
+
+    overflow_error = ProviderError.classified(
+        ProviderFailureKind.CONTEXT_OVERFLOW,
+        "prompt is too long: 215000 tokens > 200000 maximum",
+        status_code=400,
+    )
+    provider = ScriptedTriggerProvider(
+        (
+            (overflow_error,),
+            (ModelTextDelta("compacted summary of earlier turns"), ModelCompleted("stop")),
+            (ModelTextDelta("recovered answer"), ModelCompleted("stop")),
+        )
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        store = SqliteSessionStore(root / "sessions.sqlite3")
+        await store.initialize()
+        session_id = await store.create_session(
+            str(root), provider.provider_name, provider.model_name
+        )
+        prior_messages: list[Message] = []
+        for index in range(12):
+            prior_messages.append(
+                Message(Role.USER, f"earlier user turn {index} " + ("detail " * 20))
+            )
+            prior_messages.append(Message(Role.ASSISTANT, f"earlier assistant turn {index}"))
+        await store.save_messages(session_id, prior_messages)
+        compaction_service = ContextCompactionApplicationService(store, provider)
+        gate = ContextCompactionRuntimeGate(
+            ContextCompactionTriggerService(
+                compaction_service,
+                planner=ContextCompactionPlanner(
+                    ContextCompactionPolicy(minimum_recent_items=2, max_summary_tokens=200)
+                ),
+            ),
+        )
+        runtime = AgentRuntime(
+            provider=provider,
+            tools=ToolRegistry(),
+            workspace_change_observer=EmptyWorkspaceChangeObserver(),
+            permissions=PermissionManager(),
+            tool_context=ToolContext(root),
+            session_store=store,
+            compaction_runtime_gate=gate,
+        )
+
+        result = await runtime.run(
+            "final question",
+            session_id=session_id,
+            initial_items=prior_messages,
+        )
+
+    assert result.response == "recovered answer"
+    assert len(provider.requests) == 3
+    event_kinds = [event.kind for event in result.events]
+    assert AgentEventKind.CONTEXT_COMPACTION_STARTED in event_kinds
+    assert AgentEventKind.CONTEXT_COMPACTION_COMPLETED in event_kinds

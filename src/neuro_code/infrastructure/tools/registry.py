@@ -221,8 +221,9 @@ def default_tool_registry(
         ReadFilesTool(),
         SkillTool(),
         UpdatePlanTool(),
-        LspTool(lsp_service),
     ]
+    if lsp_service is not None:
+        tools.append(LspTool(lsp_service))
     if (project_memory_recall is None) != (project_memory_scope is None):
         raise ValueError("project memory recall and scope must be configured together")
     if project_memory_recall is not None and project_memory_scope is not None:

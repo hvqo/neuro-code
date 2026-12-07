@@ -33,7 +33,7 @@ for raw_line in sys.stdin:
     request_id = request.get("id")
     if request_id is None:
         continue
-    if method == "initialize" and mode != "normal":
+    if method == "initialize" and mode not in {"normal", "stray-stdout", "extended"}:
         if mode == "hang":
             time.sleep(60)
         elif mode == "missing-newline":
@@ -47,6 +47,9 @@ for raw_line in sys.stdin:
             sys.stdout.flush()
         raise SystemExit(0)
     if method == "initialize":
+        if mode == "stray-stdout":
+            sys.stdout.write("Starting MCP server v1.0...\n\n")
+            sys.stdout.flush()
         _response(
             request_id,
             {
@@ -56,27 +59,39 @@ for raw_line in sys.stdin:
             },
         )
     elif method == "tools/list":
-        _response(
-            request_id,
-            {
-                "tools": [
+        tools_payload = [
+            _tool(
+                "echo",
+                "Return text from the test MCP server.",
+                {"text": {"type": "string"}},
+            ),
+            _tool(
+                "configured_secret",
+                "Return the configured fixture value.",
+                {},
+            ),
+            _tool("wait_forever", "Wait until the client cancels.", {}),
+            _tool("rich_result", "Return every supported result shape.", {}),
+            _tool("empty_error", "Return an empty error result.", {}),
+            _tool("disconnect", "Exit before returning a result.", {}),
+        ]
+        if mode == "extended":
+            tools_payload.extend(
+                [
+                    _tool("rpc_error", "Return a JSON-RPC protocol error.", {}),
                     _tool(
-                        "echo",
-                        "Return text from the test MCP server.",
-                        {"text": {"type": "string"}},
+                        "github.create_issue",
+                        "Tool with a dot in its name.",
+                        {"title": {"type": "string"}},
                     ),
                     _tool(
-                        "configured_secret",
-                        "Return the configured fixture value.",
-                        {},
+                        "fs/read",
+                        "Tool with a slash in its name.",
+                        {"path": {"type": "string"}},
                     ),
-                    _tool("wait_forever", "Wait until the client cancels.", {}),
-                    _tool("rich_result", "Return every supported result shape.", {}),
-                    _tool("empty_error", "Return an empty error result.", {}),
-                    _tool("disconnect", "Exit before returning a result.", {}),
                 ]
-            },
-        )
+            )
+        _response(request_id, {"tools": tools_payload})
     elif method == "resources/list":
         _response(
             request_id,
@@ -118,6 +133,21 @@ for raw_line in sys.stdin:
             },
         )
     elif method == "resources/read":
+        requested_uri = request.get("params", {}).get("uri", "fixture://resource")
+        if requested_uri != "fixture://resource":
+            _response(
+                request_id,
+                {
+                    "contents": [
+                        {
+                            "uri": requested_uri,
+                            "mimeType": "text/plain",
+                            "text": f"template content for {requested_uri}",
+                        }
+                    ]
+                },
+            )
+            continue
         _response(
             request_id,
             {
@@ -151,11 +181,27 @@ for raw_line in sys.stdin:
     elif method == "tools/call":
         params = request["params"]
         name = params["name"]
+        if mode == "stray-stdout":
+            sys.stdout.write("debug log before tool response\n")
+            sys.stdout.flush()
         if name == "wait_forever":
             time.sleep(60)
             text = "unreachable"
         elif name == "disconnect":
             raise SystemExit(0)
+        elif name == "rpc_error":
+            payload = {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "error": {"code": -32602, "message": "invalid tool arguments"},
+            }
+            sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
+            sys.stdout.flush()
+            continue
+        elif name == "github.create_issue":
+            text = f"created:{params.get('arguments', {}).get('title', '')}"
+        elif name == "fs/read":
+            text = f"read:{params.get('arguments', {}).get('path', '')}"
         elif name == "rich_result":
             _response(
                 request_id,

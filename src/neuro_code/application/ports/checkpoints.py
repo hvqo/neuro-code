@@ -26,6 +26,7 @@ MAX_CHECKPOINT_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_CHECKPOINT_SINGLE_FILE_BYTES = 16 * 1024 * 1024
 MAX_CHECKPOINT_MANIFEST_BYTES = 8 * 1024 * 1024
 MAX_CHECKPOINT_CAPTURE_SECONDS = 120.0
+DEFAULT_MAX_RETAINED_CHECKPOINTS = 20
 
 
 class CheckpointFailureKind(StrEnum):
@@ -124,6 +125,8 @@ class CheckpointArtifactStore(Protocol):
 
     async def remove_temporary_capture(self, checkpoint_id: CheckpointId, /) -> None: ...
 
+    async def remove_artifact(self, checkpoint_id: CheckpointId, /) -> None: ...
+
 
 class WorkspaceCheckpointStore(Protocol):
     """Independent durable checkpoint and rollback store."""
@@ -164,6 +167,8 @@ class WorkspaceCheckpointStore(Protocol):
         expected_version: int,
         expected_state: RollbackState,
     ) -> RollbackAttempt: ...
+
+    async def delete_checkpoint(self, checkpoint_id: CheckpointId, /) -> bool: ...
 
 
 class WorkspaceCheckpointApplication(Protocol):
@@ -210,6 +215,7 @@ class WorkspaceCheckpointApplication(Protocol):
 
 
 __all__ = [
+    "DEFAULT_MAX_RETAINED_CHECKPOINTS",
     "MAX_CHECKPOINT_CAPTURE_SECONDS",
     "MAX_CHECKPOINT_FILES",
     "MAX_CHECKPOINT_MANIFEST_BYTES",

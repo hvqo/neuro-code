@@ -145,7 +145,13 @@ def _error_for_status(status: int) -> WebSearchError:
             "DeepSeek Search rate limit reached",
             http_status=status,
         )
-    if status in {400, 404, 405, 415, 422}:
+    if status == 422:
+        return WebSearchError(
+            WebSearchErrorCode.SEARCH_INVALID_REQUEST,
+            "DeepSeek Search rejected the request parameters",
+            http_status=status,
+        )
+    if status in {400, 404, 405, 415}:
         return WebSearchError(
             WebSearchErrorCode.SEARCH_UNSUPPORTED,
             "DeepSeek Search endpoint does not support this request",

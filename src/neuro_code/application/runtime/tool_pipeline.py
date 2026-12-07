@@ -79,6 +79,7 @@ from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
 from neuro_code.domain.conversation.messages import Message, Role, SessionItem, ToolCall
 from neuro_code.domain.execution import ProgressKind, VerificationRequirementsSnapshot
 from neuro_code.domain.permissions import classify_bash_read_only_inspection
+from neuro_code.domain.permissions.bash_commands import is_pure_read_only_bash_command
 from neuro_code.domain.plans import SessionPlan
 from neuro_code.domain.tools import (
     ToolExecutionResult,
@@ -751,7 +752,13 @@ class ToolExecutor:
                     safe_arguments,
                     side_effecting=tool.side_effecting,
                 )
-            if tool.side_effecting and self._workspace_undo is not None:
+            skip_workspace_undo = (
+                call.name == "bash"
+                and call.arguments.get("background") is not True
+                and isinstance(call.arguments.get("command"), str)
+                and is_pure_read_only_bash_command(call.arguments["command"])
+            )
+            if tool.side_effecting and not skip_workspace_undo and self._workspace_undo is not None:
                 await self._workspace_undo.prepare(
                     session_id=session_id,
                     turn_id=turn_id,

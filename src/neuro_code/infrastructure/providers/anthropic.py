@@ -85,6 +85,20 @@ _SERVER_ERROR_TYPES = {
     "web_search_tool_result_error": "web_search",
     "web_fetch_tool_result_error": "web_fetch",
 }
+_CLIENT_LEVEL_SERVER_TOOL_ERRORS = frozenset(
+    {
+        "invalid_input",
+        "max_uses_exceeded",
+        "query_too_long",
+        "url_too_long",
+        "url_not_allowed",
+        "url_not_accessible",
+        "unsupported_content_type",
+        "page_too_large",
+        "too_many_redirects",
+    }
+)
+_RATE_LIMIT_SERVER_TOOL_ERRORS = frozenset({"too_many_requests"})
 
 
 @dataclass(slots=True)
@@ -98,15 +112,40 @@ class _ToolUseBuffer:
 def _known_anthropic_server_model(model: str) -> bool:
     """Return conservative capability evidence for documented model families."""
 
-    return model.strip().casefold() in {
+    normalized = model.strip().casefold()
+    exact_models = {
         "claude-fable-5",
         "claude-opus-4-8",
         "claude-mythos-5",
         "claude-opus-4-7",
         "claude-opus-4-6",
+        "claude-opus-4-5",
+        "claude-opus-4-1",
+        "claude-opus-4-0",
         "claude-sonnet-5",
         "claude-sonnet-4-6",
+        "claude-sonnet-4-5",
+        "claude-sonnet-4-0",
+        "claude-haiku-4-5",
     }
+    if normalized in exact_models:
+        return True
+    dated_prefixes = (
+        "claude-opus-4-6-",
+        "claude-opus-4-5-",
+        "claude-opus-4-1-",
+        "claude-opus-4-",
+        "claude-sonnet-4-6-",
+        "claude-sonnet-4-5-",
+        "claude-sonnet-4-",
+        "claude-haiku-4-5-",
+    )
+    for prefix in dated_prefixes:
+        if normalized.startswith(prefix):
+            suffix = normalized[len(prefix) :]
+            if len(suffix) == 8 and suffix.isdigit():
+                return True
+    return False
 
 
 class AnthropicProvider:
@@ -410,7 +449,10 @@ class AnthropicProvider:
 
     @classmethod
     def _convert_messages(
-        cls, messages: Sequence[Message]
+        cls,
+        messages: Sequence[Message],
+        *,
+        explicit_values: Sequence[str] = (),
     ) -> tuple[str | None, list[dict[str, Any]]]:
         system_parts: list[str] = []
         converted: list[dict[str, Any]] = []
@@ -418,15 +460,19 @@ class AnthropicProvider:
             if message.role is Role.SYSTEM:
                 content = message.model_content()
                 if content:
-                    system_parts.append(content)
+                    system_parts.append(
+                        redact_sensitive_text(content, explicit_values=explicit_values)
+                    )
                 continue
-            cls._append_message(converted, message)
+            cls._append_message(
+                converted,
+                message,
+                explicit_values=explicit_values,
+            )
         return ("\n\n".join(system_parts) or None), converted
 
     @staticmethod
     def _native_content(item: PreservedContextItem) -> list[dict[str, Any]] | None:
-        if item.kind is not ContextItemKind.BACKEND_TOOL_CALL:
-            return None
         payload = item.to_dict()
         kind = payload.get("kind")
         if not isinstance(kind, Mapping):
@@ -524,7 +570,10 @@ class AnthropicProvider:
         if isinstance(messages, ModelContext):
             system, converted = self._convert_context(messages)
         else:
-            system, converted = self._convert_messages(messages)
+            system, converted = self._convert_messages(
+                messages,
+                explicit_values=self._redaction_values,
+            )
         body: dict[str, Any] = {
             "model": self._model,
             "max_tokens": self._max_output_tokens,
@@ -596,18 +645,36 @@ class AnthropicProvider:
         blocks: Sequence[Mapping[str, Any]],
         stop_reason: str,
     ) -> PreservedContextItem | None:
-        if not any(
+        has_server_blocks = any(
             isinstance(block.get("type"), str)
             and block["type"] in {"server_tool_use", *_SERVER_RESULT_TYPES, *_SERVER_ERROR_TYPES}
             for block in blocks
-        ):
+        )
+        has_replayable_thinking = any(
+            (
+                block.get("type") == "thinking"
+                and isinstance(block.get("signature"), str)
+                and bool(block["signature"])
+            )
+            or block.get("type") == "redacted_thinking"
+            for block in blocks
+        )
+        if not has_server_blocks and not has_replayable_thinking:
             return None
         content = [dict(block) for block in blocks]
+        if has_server_blocks:
+            item_kind = ContextItemKind.BACKEND_TOOL_CALL
+            item_type = "backend_tool_call"
+            tool_type = "anthropic_server_turn"
+        else:
+            item_kind = ContextItemKind.REASONING
+            item_type = "reasoning"
+            tool_type = "anthropic_thinking_turn"
         payload = {
-            "type": "backend_tool_call",
+            "type": item_type,
             "kind": {
                 "provider": "anthropic-messages",
-                "tool_type": "anthropic_server_turn",
+                "tool_type": tool_type,
                 "native_type": "anthropic_message_content",
                 "content": content,
                 "stop_reason": stop_reason,
@@ -620,13 +687,11 @@ class AnthropicProvider:
             ):
                 raise ProviderError.classified(
                     ProviderFailureKind.CONTEXT_OVERFLOW,
-                    "Anthropic native server-tool context exceeds its size limit",
+                    "Anthropic native context exceeds its size limit",
                 )
         except (TypeError, ValueError) as error:
-            raise ProviderError.protocol(
-                "Anthropic native server-tool context is not JSON-safe"
-            ) from error
-        return PreservedContextItem(ContextItemKind.BACKEND_TOOL_CALL, payload)
+            raise ProviderError.protocol("Anthropic native context is not JSON-safe") from error
+        return PreservedContextItem(item_kind, payload)
 
     @staticmethod
     def _server_identity(
@@ -677,6 +742,15 @@ class AnthropicProvider:
         if not isinstance(code, str):
             code = "server_tool_error"
         return code[:128]
+
+    @classmethod
+    def _server_error_kind(cls, block: Mapping[str, Any]) -> ProviderFailureKind:
+        code = cls._server_error_detail(block).strip().casefold()
+        if code in _RATE_LIMIT_SERVER_TOOL_ERRORS:
+            return ProviderFailureKind.RATE_LIMIT
+        if code in _CLIENT_LEVEL_SERVER_TOOL_ERRORS:
+            return ProviderFailureKind.INVALID_REQUEST
+        return ProviderFailureKind.SERVER
 
     def _source_footer(self, blocks: Sequence[Mapping[str, Any]]) -> str:
         sources: list[tuple[str, str]] = []
@@ -860,8 +934,12 @@ class AnthropicProvider:
                                 blocks_by_index[index] = block_copy
                                 block_order.append(index)
                                 if block_type == "tool_use":
-                                    initial_input = block_copy.get("input")
-                                    if not isinstance(initial_input, dict):
+                                    raw_initial_input = block_copy.get("input")
+                                    if raw_initial_input is None:
+                                        initial_input: dict[str, Any] = {}
+                                    elif isinstance(raw_initial_input, dict):
+                                        initial_input = dict(raw_initial_input)
+                                    else:
                                         raise ProviderError.protocol(
                                             "Anthropic tool input must be a JSON object"
                                         )
@@ -874,7 +952,7 @@ class AnthropicProvider:
                                             else ""
                                         ),
                                         name=raw_name if isinstance(raw_name, str) else "",
-                                        initial_input=dict(initial_input),
+                                        initial_input=initial_input,
                                     )
                                 elif block_type == "server_tool_use":
                                     identity = self._server_identity(block_copy)
@@ -921,7 +999,7 @@ class AnthropicProvider:
                                     )
                                     if result_error:
                                         raise ProviderError.classified(
-                                            ProviderFailureKind.SERVER,
+                                            self._server_error_kind(block_copy),
                                             "Anthropic server tool failed: "
                                             + self._server_error_detail(block_copy),
                                         )
@@ -946,7 +1024,7 @@ class AnthropicProvider:
                                         yield ModelBackendToolCompleted(tool_call_id, name)
                                 elif block_type in _SERVER_ERROR_TYPES:
                                     raise ProviderError.classified(
-                                        ProviderFailureKind.SERVER,
+                                        self._server_error_kind(block_copy),
                                         "Anthropic server tool failed: "
                                         + self._server_error_detail(block_copy),
                                     )
@@ -988,6 +1066,14 @@ class AnthropicProvider:
                                         )
                                     if thinking:
                                         yield ModelReasoningDelta(thinking)
+                                elif delta_type == "signature_delta" and isinstance(
+                                    delta.get("signature"), str
+                                ):
+                                    signature = delta["signature"]
+                                    if isinstance(block, dict):
+                                        block["signature"] = (
+                                            str(block.get("signature", "")) + signature
+                                        )
                                 elif delta_type == "citations_delta" and isinstance(block, dict):
                                     citation = delta.get("citation")
                                     if isinstance(citation, Mapping):

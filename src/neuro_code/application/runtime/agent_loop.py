@@ -168,7 +168,12 @@ from neuro_code.domain.plans import PlanStepStatus, SessionPlan
 from neuro_code.domain.session_tasks import SessionTask, SessionTaskKind, SessionTaskStatus
 from neuro_code.domain.tools import ToolDefinition, ToolExecutionMode
 from neuro_code.shared.async_utils import run_blocking
-from neuro_code.shared.errors import ConfigurationError, ProviderError, SessionError
+from neuro_code.shared.errors import (
+    ConfigurationError,
+    ProviderError,
+    ProviderFailureKind,
+    SessionError,
+)
 from neuro_code.shared.redaction import redact_sensitive_arguments, redact_sensitive_text
 
 LOGGER = logging.getLogger(__name__)
@@ -1446,12 +1451,16 @@ class AgentLoopRunner:
             usage_context: ModelContext,
             usage_override: CompactionContextUsage | None = None,
             provider_window_override: ProviderContextWindow | None = None,
+            allow_reactive_overflow: bool = False,
         ) -> tuple[SupervisorDecision | None, bool]:
             nonlocal active_compaction_item
             gate = self._compaction_runtime_gate
             compaction_window = provider_window_override or active_provider_window
             if (
-                self._execution_control_mode is not ExecutionControlMode.FINALIZE_TERMINAL
+                (
+                    not allow_reactive_overflow
+                    and self._execution_control_mode is not ExecutionControlMode.FINALIZE_TERMINAL
+                )
                 or (not has_completed_model_step and usage_override is None)
                 or gate is None
                 or compaction_window is None
@@ -2472,73 +2481,49 @@ class AgentLoopRunner:
                         output_kind=output_kind,
                     )
 
-                provider_stream = self._provider.stream(context, tool_definitions)
-                provider_request_started_at = monotonic()
-                model_trace_emitted = False
+                for overflow_attempt in range(2):
+                    provider_stream = self._provider.stream(context, tool_definitions)
+                    provider_request_started_at = monotonic()
+                    model_trace_emitted = False
 
-                async def emit_step_model_trace(
-                    kind: AgentEventKind,
-                    data: dict[str, object],
-                ) -> None:
-                    nonlocal model_trace_emitted
-                    if kind is AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST:
-                        model_trace_emitted = True
-                    await emit_model_trace(kind, data)
+                    async def emit_step_model_trace(
+                        kind: AgentEventKind,
+                        data: dict[str, object],
+                    ) -> None:
+                        nonlocal model_trace_emitted
+                        if kind is AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST:
+                            model_trace_emitted = True
+                        await emit_model_trace(kind, data)
 
-                try:
-                    step_result = await ModelStepProcessor(
-                        session_store=self._session_store
-                    ).consume(
-                        provider_stream,
-                        emit=emit,
-                        step=step,
-                        step_started_at=step_started_at,
-                        session_id=session_id,
-                        can_adopt_provider_origin=can_adopt_provider_origin,
-                        on_imperfect=lambda: setattr(recorder, "pristine_cancel_eligible", False),
-                        request_id=request_id,
-                        request_started_at=provider_request_started_at,
-                        provider_name=self._provider.provider_name,
-                        model_name=self._provider.model_name,
-                        context=context,
-                        context_capacity_tokens=(
-                            request_budget_window.capacity_tokens
-                            if request_budget_window is not None
-                            else None
-                        ),
-                        diagnostic_sink=(emit_step_model_trace if sink is not None else None),
-                        on_output_started=record_output_started,
-                        buffer_text=gate_active,
-                    )
-                except asyncio.CancelledError:
-                    await recorder.emit_diagnostic(
-                        AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST,
-                        {
-                            "request_id": request_id,
-                            "step": step,
-                            "execution_phase": execution_efficiency.phase.value,
-                            "source": context.request_source.value,
-                            "status": "cancelled",
-                            "duration_ms": max(
-                                0.0, (monotonic() - provider_request_started_at) * 1000
+                    try:
+                        step_result = await ModelStepProcessor(
+                            session_store=self._session_store
+                        ).consume(
+                            provider_stream,
+                            emit=emit,
+                            step=step,
+                            step_started_at=step_started_at,
+                            session_id=session_id,
+                            can_adopt_provider_origin=can_adopt_provider_origin,
+                            on_imperfect=lambda: setattr(
+                                recorder, "pristine_cancel_eligible", False
                             ),
-                            "context_generation": context.context_generation,
-                            "cache_epoch": context.cache_epoch,
-                            "cache_boundary_reason": (
-                                context.cache_boundary_reason.value
-                                if context.cache_boundary_reason is not None
-                                else "none"
-                            ),
-                            "capacity_tokens": (
+                            request_id=request_id,
+                            request_started_at=provider_request_started_at,
+                            provider_name=self._provider.provider_name,
+                            model_name=self._provider.model_name,
+                            context=context,
+                            context_capacity_tokens=(
                                 request_budget_window.capacity_tokens
                                 if request_budget_window is not None
                                 else None
                             ),
-                        },
-                    )
-                    raise
-                except Exception as error:
-                    if not model_trace_emitted:
+                            diagnostic_sink=(emit_step_model_trace if sink is not None else None),
+                            on_output_started=record_output_started,
+                            buffer_text=gate_active,
+                        )
+                        break
+                    except asyncio.CancelledError:
                         await recorder.emit_diagnostic(
                             AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST,
                             {
@@ -2546,8 +2531,7 @@ class AgentLoopRunner:
                                 "step": step,
                                 "execution_phase": execution_efficiency.phase.value,
                                 "source": context.request_source.value,
-                                "status": "failed",
-                                "error_type": type(error).__name__,
+                                "status": "cancelled",
                                 "duration_ms": max(
                                     0.0, (monotonic() - provider_request_started_at) * 1000
                                 ),
@@ -2565,7 +2549,113 @@ class AgentLoopRunner:
                                 ),
                             },
                         )
-                    raise
+                        raise
+                    except ProviderError as error:
+                        if (
+                            overflow_attempt == 0
+                            and error.failure.kind is ProviderFailureKind.CONTEXT_OVERFLOW
+                            and self._compaction_runtime_gate is not None
+                            and self._session_store is not None
+                            and session_id is not None
+                        ):
+                            overflow_window = (
+                                active_provider_window
+                                or request_budget_window
+                                or ProviderContextWindow(
+                                    self._provider.provider_name,
+                                    self._provider.model_name,
+                                    max(2_048, estimate_context_tokens(context.items) + 1_024),
+                                    getattr(self._provider, "context_affinity", None),
+                                )
+                            )
+                            prior_compaction_item = active_compaction_item
+                            overflow_decision, _ = await maybe_compact_context(
+                                ContextCompactionSafePoint.BEFORE_MODEL_REQUEST,
+                                step=step,
+                                usage_context=context,
+                                usage_override=CompactionContextUsage.from_provider_window(
+                                    overflow_window.capacity_tokens,
+                                    overflow_window,
+                                    estimated=True,
+                                ),
+                                provider_window_override=overflow_window,
+                                allow_reactive_overflow=True,
+                            )
+                            if (
+                                overflow_decision is None
+                                and active_compaction_item is not prior_compaction_item
+                            ):
+                                context = await build_request_context(completion_reminders)
+                                context = self._microcompaction_state.project_cached(
+                                    context,
+                                    session_id=session_id,
+                                    context_generation=context_rollover_generation,
+                                    compaction_id=(
+                                        active_compaction_item.compaction_id
+                                        if active_compaction_item is not None
+                                        else None
+                                    ),
+                                ).context
+                                context = annotate_request_context(context)
+                                self._cache_continuity.consume_boundary()
+                                continue
+                        if not model_trace_emitted:
+                            await recorder.emit_diagnostic(
+                                AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST,
+                                {
+                                    "request_id": request_id,
+                                    "step": step,
+                                    "execution_phase": execution_efficiency.phase.value,
+                                    "source": context.request_source.value,
+                                    "status": "failed",
+                                    "error_type": type(error).__name__,
+                                    "duration_ms": max(
+                                        0.0, (monotonic() - provider_request_started_at) * 1000
+                                    ),
+                                    "context_generation": context.context_generation,
+                                    "cache_epoch": context.cache_epoch,
+                                    "cache_boundary_reason": (
+                                        context.cache_boundary_reason.value
+                                        if context.cache_boundary_reason is not None
+                                        else "none"
+                                    ),
+                                    "capacity_tokens": (
+                                        request_budget_window.capacity_tokens
+                                        if request_budget_window is not None
+                                        else None
+                                    ),
+                                },
+                            )
+                        raise
+                    except Exception as error:
+                        if not model_trace_emitted:
+                            await recorder.emit_diagnostic(
+                                AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST,
+                                {
+                                    "request_id": request_id,
+                                    "step": step,
+                                    "execution_phase": execution_efficiency.phase.value,
+                                    "source": context.request_source.value,
+                                    "status": "failed",
+                                    "error_type": type(error).__name__,
+                                    "duration_ms": max(
+                                        0.0, (monotonic() - provider_request_started_at) * 1000
+                                    ),
+                                    "context_generation": context.context_generation,
+                                    "cache_epoch": context.cache_epoch,
+                                    "cache_boundary_reason": (
+                                        context.cache_boundary_reason.value
+                                        if context.cache_boundary_reason is not None
+                                        else "none"
+                                    ),
+                                    "capacity_tokens": (
+                                        request_budget_window.capacity_tokens
+                                        if request_budget_window is not None
+                                        else None
+                                    ),
+                                },
+                            )
+                        raise
                 step_text = step_result.text
                 step_reasoning = step_result.reasoning
                 tool_calls = step_result.tool_calls

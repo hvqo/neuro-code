@@ -70,8 +70,15 @@ def from_lsp_position(
     line: int,
     character: int,
     encoding: PositionEncoding,
+    clamp: bool = False,
 ) -> tuple[int, int]:
-    """Convert an LSP zero-based encoded position to a one-based model position."""
+    """Convert an LSP zero-based encoded position to a one-based model position.
+
+    When ``clamp`` is True, out-of-bounds line or character offsets returned by
+    servers (such as LSP 3.17 end-of-line sentinels or trailing-newline EOF
+    lines) are clamped to the nearest valid document boundary rather than
+    discarding the location or diagnostic.
+    """
 
     if not isinstance(text, str):
         raise TypeError("document text must be a string")
@@ -85,6 +92,9 @@ def from_lsp_position(
     if not lines:
         lines = [""]
     if line >= len(lines):
+        if clamp:
+            last_index = len(lines) - 1
+            return last_index + 1, len(lines[last_index]) + 1
         raise ValueError("LSP line is outside the document")
     current = lines[line]
     consumed = 0
@@ -93,9 +103,11 @@ def from_lsp_position(
         if consumed == character:
             return line + 1, index + 1
         if consumed < character < consumed + width:
+            if clamp:
+                return line + 1, index + 1
             raise ValueError("LSP position splits a Unicode code point")
         consumed += width
-    if consumed == character:
+    if consumed == character or clamp:
         return line + 1, len(current) + 1
     raise ValueError("LSP character is outside the document")
 
@@ -105,6 +117,7 @@ def model_range_from_lsp(
     value: object,
     *,
     encoding: PositionEncoding,
+    clamp: bool = True,
 ) -> dict[str, dict[str, int]] | None:
     """Project a server range into the stable one-based model coordinate form."""
 
@@ -120,12 +133,14 @@ def model_range_from_lsp(
             line=start["line"],
             character=start["character"],
             encoding=encoding,
+            clamp=clamp,
         )
         end_line, end_column = from_lsp_position(
             text,
             line=end["line"],
             character=end["character"],
             encoding=encoding,
+            clamp=clamp,
         )
     except (KeyError, TypeError, ValueError):
         return None

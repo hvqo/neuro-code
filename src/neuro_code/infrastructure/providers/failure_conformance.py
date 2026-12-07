@@ -32,17 +32,36 @@ class ProviderFailureProtocol(StrEnum):
 _STRUCTURED_KEYS = frozenset({"code", "type", "status", "reason", "error_code", "error_type"})
 _NESTED_KEYS = frozenset({"error", "errors", "details", "cause", "response", "data"})
 _MAX_VALUES = 64
+_OVERFLOW_CODE_VALUES = frozenset(
+    {
+        "context_length_exceeded",
+        "prompt_too_long",
+        "token_limit_exceeded",
+        "max_tokens_exceeded",
+    }
+)
+_OVERFLOW_MESSAGE_MARKERS = (
+    "prompt is too long",
+    "context length exceeded",
+    "maximum context length",
+    "exceeds the maximum number of tokens",
+    "exceed context limit",
+    "input token count",
+    "too many input tokens",
+    "context window",
+)
 
 
-def _structured_values(detail: str) -> frozenset[str]:
-    """Extract bounded exact code/type/status/reason values from JSON."""
+def _extract_envelope(detail: str) -> tuple[frozenset[str], tuple[str, ...]]:
+    """Extract bounded structured codes and error messages from a JSON envelope."""
 
     try:
         parsed: object = json.loads(detail)
     except (TypeError, ValueError):
-        return frozenset()
+        return frozenset(), ()
 
     values: list[str] = []
+    messages: list[str] = []
 
     def collect(value: object, *, depth: int = 0) -> None:
         if depth > 6 or len(values) >= _MAX_VALUES:
@@ -52,6 +71,8 @@ def _structured_values(detail: str) -> frozenset[str]:
                 key = str(raw_key).casefold()
                 if key in _STRUCTURED_KEYS and isinstance(child, str):
                     values.append(child.casefold())
+                elif key == "message" and isinstance(child, str) and len(messages) < 8:
+                    messages.append(child[:512].casefold())
                 if key in _STRUCTURED_KEYS or key in _NESTED_KEYS:
                     collect(child, depth=depth + 1)
                 elif isinstance(child, (Mapping, list, tuple)):
@@ -63,7 +84,11 @@ def _structured_values(detail: str) -> frozenset[str]:
                 collect(child, depth=depth + 1)
 
     collect(parsed)
-    return frozenset(values)
+    return frozenset(values), tuple(messages)
+
+
+def _has_overflow_message(messages: tuple[str, ...]) -> bool:
+    return any(marker in message for message in messages for marker in _OVERFLOW_MESSAGE_MARKERS)
 
 
 def _first(values: frozenset[str], candidates: frozenset[str]) -> str | None:
@@ -73,7 +98,9 @@ def _first(values: frozenset[str], candidates: frozenset[str]) -> str | None:
     return None
 
 
-def _classify_openai(values: frozenset[str]) -> ProviderFailureKind | None:
+def _classify_openai(
+    values: frozenset[str], messages: tuple[str, ...]
+) -> ProviderFailureKind | None:
     if _first(
         values,
         frozenset(
@@ -95,21 +122,32 @@ def _classify_openai(values: frozenset[str]) -> ProviderFailureKind | None:
         return ProviderFailureKind.RATE_LIMIT
     if _first(values, frozenset({"model_not_found", "unknown_model"})):
         return ProviderFailureKind.MODEL_NOT_FOUND
-    if _first(values, frozenset({"context_length_exceeded"})):
+    if _first(values, _OVERFLOW_CODE_VALUES):
         return ProviderFailureKind.CONTEXT_OVERFLOW
     if _first(values, frozenset({"server_error", "api_error"})):
         return ProviderFailureKind.SERVER
     if _first(values, frozenset({"invalid_request_error", "invalid_prompt"})):
+        if _has_overflow_message(messages):
+            return ProviderFailureKind.CONTEXT_OVERFLOW
         return ProviderFailureKind.INVALID_REQUEST
     return None
 
 
-def _classify_anthropic(values: frozenset[str]) -> ProviderFailureKind | None:
+def _classify_anthropic(
+    values: frozenset[str],
+    messages: tuple[str, ...],
+) -> ProviderFailureKind | None:
     if _first(values, frozenset({"authentication_error"})):
         return ProviderFailureKind.AUTHENTICATION
     if _first(values, frozenset({"billing_error", "permission_error"})):
         return ProviderFailureKind.AUTHORIZATION
-    if _first(values, frozenset({"invalid_request_error", "request_too_large"})):
+    if _first(values, _OVERFLOW_CODE_VALUES):
+        return ProviderFailureKind.CONTEXT_OVERFLOW
+    if _first(values, frozenset({"invalid_request_error"})):
+        if _has_overflow_message(messages):
+            return ProviderFailureKind.CONTEXT_OVERFLOW
+        return ProviderFailureKind.INVALID_REQUEST
+    if _first(values, frozenset({"request_too_large"})):
         return ProviderFailureKind.INVALID_REQUEST
     # Anthropic's current error catalog separates 402 billing_error from 429
     # rate_limit_error; the rate-limit contract supplies Retry-After guidance.
@@ -122,12 +160,21 @@ def _classify_anthropic(values: frozenset[str]) -> ProviderFailureKind | None:
     return None
 
 
-def _classify_gemini_generate(values: frozenset[str]) -> ProviderFailureKind | None:
+def _classify_gemini_generate(
+    values: frozenset[str],
+    messages: tuple[str, ...],
+) -> ProviderFailureKind | None:
     if _first(values, frozenset({"api_key_invalid"})):
         return ProviderFailureKind.AUTHENTICATION
     if _first(values, frozenset({"permission_denied", "failed_precondition"})):
         return ProviderFailureKind.AUTHORIZATION
-    if _first(values, frozenset({"invalid_argument", "not_found", "out_of_range"})):
+    if _first(values, _OVERFLOW_CODE_VALUES):
+        return ProviderFailureKind.CONTEXT_OVERFLOW
+    if _first(values, frozenset({"invalid_argument", "out_of_range"})):
+        if _has_overflow_message(messages):
+            return ProviderFailureKind.CONTEXT_OVERFLOW
+        return ProviderFailureKind.INVALID_REQUEST
+    if _first(values, frozenset({"not_found"})):
         return ProviderFailureKind.INVALID_REQUEST
     # GenerateContent documents 429 RESOURCE_EXHAUSTED as a rate-limit fact
     # across RPM/TPM/RPD/spend dimensions and recommends waiting and retrying.
@@ -140,20 +187,27 @@ def _classify_gemini_generate(values: frozenset[str]) -> ProviderFailureKind | N
     return None
 
 
-def _classify_gemini_interactions(values: frozenset[str]) -> ProviderFailureKind | None:
+def _classify_gemini_interactions(
+    values: frozenset[str],
+    messages: tuple[str, ...],
+) -> ProviderFailureKind | None:
     if _first(values, frozenset({"authentication"})):
         return ProviderFailureKind.AUTHENTICATION
     if _first(values, frozenset({"permission_denied", "failed_precondition", "quota_exceeded"})):
         return ProviderFailureKind.AUTHORIZATION
     if _first(values, frozenset({"model_not_found"})):
         return ProviderFailureKind.MODEL_NOT_FOUND
+    if _first(values, _OVERFLOW_CODE_VALUES):
+        return ProviderFailureKind.CONTEXT_OVERFLOW
+    if _first(values, frozenset({"invalid_request", "out_of_range"})):
+        if _has_overflow_message(messages):
+            return ProviderFailureKind.CONTEXT_OVERFLOW
+        return ProviderFailureKind.INVALID_REQUEST
     if _first(
         values,
         frozenset(
             {
-                "invalid_request",
                 "parameter_unknown",
-                "out_of_range",
                 "not_found",
                 "already_exists",
                 "unimplemented",
@@ -180,7 +234,7 @@ def classify_provider_failure(
     rather than treating an unrecognized structured value as a server outage.
     """
 
-    values = _structured_values(detail)
+    values, messages = _extract_envelope(detail)
     if not values:
         return None
     classifier = {
@@ -190,7 +244,7 @@ def classify_provider_failure(
         ProviderFailureProtocol.GEMINI_GENERATE_CONTENT: _classify_gemini_generate,
         ProviderFailureProtocol.GEMINI_INTERACTIONS: _classify_gemini_interactions,
     }.get(protocol)
-    return classifier(values) if classifier is not None else None
+    return classifier(values, messages) if classifier is not None else None
 
 
 __all__ = ["ProviderFailureProtocol", "classify_provider_failure"]

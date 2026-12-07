@@ -186,10 +186,23 @@ class BootstrapCliServices:
         try:
             service = self.create_acp_service(application)
             if getattr(args, "transport", "stdio") == "websocket":
+
+                def _announce_listening(bound_host: str, bound_port: int) -> None:
+                    formatted_host = (
+                        f"[{bound_host}]"
+                        if ":" in bound_host and not bound_host.startswith("[")
+                        else bound_host
+                    )
+                    print(
+                        f"ACP WebSocket server listening on ws://{formatted_host}:{bound_port}",
+                        flush=True,
+                    )
+
                 await serve_acp_websocket(
                     service,
                     host=getattr(args, "host", "127.0.0.1"),
                     port=getattr(args, "port", 0),
+                    on_listening=_announce_listening,
                 )
             else:
                 await serve_acp(service)

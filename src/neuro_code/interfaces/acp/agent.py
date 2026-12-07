@@ -183,6 +183,7 @@ from neuro_code.interfaces.acp.session_registry import (
 )
 from neuro_code.interfaces.acp.transport import (  # noqa: F401 - private compatibility aliases
     ACP_STDIO_BUFFER_LIMIT_BYTES,
+    ALLOWED_WEBSOCKET_ORIGINS,
     _AcpSdkConnection,
     _build_acp_router,
     _WebSocketWriter,
@@ -534,6 +535,7 @@ async def serve_acp_websocket(
     *,
     host: str = "127.0.0.1",
     port: int = 0,
+    on_listening: Any = None,
 ) -> None:
     """Construct one Agent per connection and delegate to canonical transport."""
 
@@ -541,6 +543,7 @@ async def serve_acp_websocket(
         lambda: NeuroCodeAcpAgent(service),
         host=host,
         port=port,
+        on_listening=on_listening,
         connection_factory=_AcpSdkConnection,
         writer_factory=_WebSocketWriter,
     )

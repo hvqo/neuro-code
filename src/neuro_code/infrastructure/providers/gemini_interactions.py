@@ -42,6 +42,7 @@ from neuro_code.domain.conversation.messages import (
     ToolCall,
 )
 from neuro_code.domain.tools import ToolDefinition
+from neuro_code.infrastructure.providers._gemini_schema import normalize_gemini_schema
 from neuro_code.infrastructure.providers.failure_conformance import (
     ProviderFailureProtocol,
     classify_provider_failure,
@@ -513,7 +514,12 @@ class GeminiInteractionsProvider:
                     for previous in reversed(items):
                         if previous.get("type") != "function_call":
                             continue
-                        if previous.get("id") != call_id:
+                        candidate_ids = {
+                            value
+                            for value in (previous.get("call_id"), previous.get("id"))
+                            if isinstance(value, str) and value
+                        }
+                        if call_id not in candidate_ids:
                             continue
                         signature = previous.get("signature")
                         if isinstance(signature, str) and signature:
@@ -569,7 +575,7 @@ class GeminiInteractionsProvider:
                     "type": "function",
                     "name": tool.name,
                     "description": tool.description,
-                    "parameters": dict(tool.input_schema),
+                    "parameters": normalize_gemini_schema(tool.input_schema),
                 }
                 for tool in tools
                 if tool.name not in builtin_names
@@ -1114,6 +1120,29 @@ class GeminiInteractionsProvider:
         if source_footer:
             yield ModelTextDelta(source_footer)
             final_text += source_footer
+        emitted_call_ids: set[str] = {call.id for call in function_calls}
+        emitted_step_ids: set[str] = {
+            step_id
+            for call in function_calls
+            if isinstance(step_id := call.metadata.get("gemini.step_id"), str) and step_id
+        }
+        for index, step in enumerate(steps):
+            if step.get("type") != "function_call":
+                continue
+            step_call_id = step.get("call_id")
+            step_id = step.get("id")
+            if (isinstance(step_call_id, str) and step_call_id in emitted_call_ids) or (
+                isinstance(step_id, str)
+                and (step_id in emitted_call_ids or step_id in emitted_step_ids)
+            ):
+                continue
+            arguments = self._finish_function_arguments(step, "")
+            call = self._function_call(step, arguments, index)
+            function_calls.append(call)
+            emitted_call_ids.add(call.id)
+            if isinstance(step_id, str) and step_id:
+                emitted_step_ids.add(step_id)
+            yield ModelToolCall(call)
         usage = self._usage(terminal_interaction)
         context_item = self._native_context_item(
             provider=self._provider_name,

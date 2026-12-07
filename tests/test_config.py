@@ -99,6 +99,66 @@ enabled = true
                 redacted["lsp"]["servers"]["python"]["environment_names"], ["LSP_TOKEN"]
             )
 
+    def test_mcp_server_profiles_load_stdio_and_http_and_redact_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "home" / ".neuro-code"
+            state.mkdir(parents=True)
+            (root / ".neuro-code").mkdir()
+            (root / ".neuro-code" / "config.toml").write_text(
+                """
+[mcp.servers.local]
+command = "python"
+args = ["server.py"]
+environment = { MCP_LOCAL_SECRET = "local-secret-123" }
+
+[mcp.servers.remote]
+transport = "http"
+url = "https://mcp.example.test/v1"
+headers = { Authorization = "Bearer remote-secret-456" }
+namespace_tools = false
+""",
+                encoding="utf-8",
+            )
+            config = load_config(root, home=root / "home", environ={})
+            local = config.mcp_servers["local"]
+            remote = config.mcp_servers["remote"]
+            self.assertEqual(local.transport, "stdio")
+            self.assertEqual(local.command, ("python", "server.py"))
+            self.assertTrue(local.namespace_tools)
+            self.assertEqual(remote.transport, "http")
+            self.assertEqual(remote.url, "https://mcp.example.test/v1")
+            self.assertFalse(remote.namespace_tools)
+            self.assertIn("mcp_local_secret", config.protected_environment_variables)
+            self.assertIn("local-secret-123", config.redaction_values())
+            self.assertIn("Bearer remote-secret-456", config.redaction_values())
+            redacted = config.redacted_dict()
+            self.assertNotIn("local-secret-123", str(redacted))
+            self.assertNotIn("remote-secret-456", str(redacted))
+            self.assertEqual(
+                redacted["mcp"]["servers"]["local"]["environment_names"],
+                ["MCP_LOCAL_SECRET"],
+            )
+            self.assertEqual(
+                redacted["mcp"]["servers"]["remote"]["header_names"],
+                ["Authorization"],
+            )
+
+    def test_invalid_mcp_profile_shapes_are_configuration_errors(self) -> None:
+        invalid_profiles = (
+            "[mcp.servers.bad]\ncommand = []\n",
+            '[mcp.servers.bad]\ntransport = "http"\nurl = "ftp://bad.example"\n',
+            '[mcp.servers.bad]\ntransport = "http"\nurl = "https://ok.example"\nheaders = { Host = "bad" }\n',
+            '[mcp.servers.bad]\ntransport = "grpc"\n',
+        )
+        for content in invalid_profiles:
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / ".neuro-code").mkdir()
+                (root / ".neuro-code" / "config.toml").write_text(content, encoding="utf-8")
+                with self.assertRaises(ConfigurationError):
+                    load_config(root, home=root / "home", environ={})
+
     def test_invalid_lsp_profile_shapes_are_configuration_errors(self) -> None:
         invalid_profiles = (
             '[lsp.servers.bad]\ncommand = "not-an-array"\n',

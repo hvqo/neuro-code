@@ -468,6 +468,53 @@ class LspServiceTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await manager.close()
 
+    async def test_references_include_lsp_317_context(self) -> None:
+        manager = await self._manager("strict-references")
+        try:
+            result = await manager.execute(
+                LspRequest(LspOperation.REFERENCES, path=self.path, line=1, column=1)
+            )
+            self.assertEqual(result.payload["locations"][0]["path"], "main.py")  # type: ignore[index]
+        finally:
+            await manager.close()
+
+    async def test_push_diagnostics_waits_for_fresh_update_after_document_edit(self) -> None:
+        manager = await self._manager("push-diagnostics")
+        try:
+            first = await manager.execute(LspRequest(LspOperation.DIAGNOSTICS, path=self.path))
+            self.assertIn("push diagnostic v1:", first.payload["diagnostics"][0]["message"])  # type: ignore[index]
+            self.assertEqual(
+                first.payload["diagnostics"][0]["range"]["end"],  # type: ignore[index]
+                {"line": 1, "column": 4},
+            )
+            self.path.write_text("updated_symbol\n", encoding="utf-8")
+            second = await manager.execute(LspRequest(LspOperation.DIAGNOSTICS, path=self.path))
+            self.assertIn(
+                "push diagnostic v2: updated_symbol",
+                second.payload["diagnostics"][0]["message"],  # type: ignore[index]
+            )
+        finally:
+            await manager.close()
+
+    def test_hover_sanitization_preserves_generics_while_stripping_html(self) -> None:
+        rendered = LanguageServerManager._safe_hover_text(
+            "<script>alert(1)</script><b>fn</b> map<T, U>(items: Vec<T>) -> Result<Vec<U>, Error>"
+        )
+        self.assertNotIn("<script>", rendered)
+        self.assertNotIn("alert(1)", rendered)
+        self.assertNotIn("<b>", rendered)
+        self.assertIn("fn map<T, U>(items: Vec<T>) -> Result<Vec<U>, Error>", rendered)
+
+    async def test_registry_omits_lsp_tool_without_configured_server(self) -> None:
+        from neuro_code.infrastructure.tools.registry import default_tool_registry
+
+        self.assertNotIn("lsp", default_tool_registry().names())
+        manager = await self._manager()
+        try:
+            self.assertIn("lsp", default_tool_registry(lsp_service=manager).names())
+        finally:
+            await manager.close()
+
 
 if __name__ == "__main__":
     unittest.main()

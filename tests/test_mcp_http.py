@@ -5,7 +5,7 @@ import json
 import unittest
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -153,12 +153,19 @@ class _RemoteMcpTransportFixture:
                 ]
             }
         elif method == "resources/read":
+            requested_uri = cast(dict[str, Any], request.get("params", {})).get(
+                "uri", "fixture://http-resource"
+            )
             result = {
                 "contents": [
                     {
-                        "uri": "fixture://http-resource",
+                        "uri": requested_uri,
                         "mimeType": "text/plain",
-                        "text": "http resource text",
+                        "text": (
+                            "http resource text"
+                            if requested_uri == "fixture://http-resource"
+                            else f"http template {requested_uri}"
+                        ),
                     }
                 ]
             }
@@ -176,6 +183,13 @@ class _RemoteMcpTransportFixture:
             if self.block_tool_calls:
                 self.tool_call_started.set()
                 await asyncio.Event().wait()
+            params = cast(dict[str, Any], request.get("params", {}))
+            if cast(dict[str, Any], params.get("arguments", {})).get("trigger_rpc_error"):
+                return {
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "error": {"code": -32602, "message": "remote invalid params"},
+                }
             result = {
                 "content": [{"type": "text", "text": "Bearer fixture-token-value"}],
                 "isError": False,
@@ -446,6 +460,8 @@ class McpHttpToolCollectionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(collection.prompts[0].name, "http-prompt")
                     contents = await collection.read_resource("fixture://http-resource")
                     self.assertEqual(contents[0].text, "http resource text")
+                    templated = await collection.read_resource("fixture://http-resource/doc")
+                    self.assertEqual(templated[0].text, "http template fixture://http-resource/doc")
                     messages = await collection.get_prompt("http-prompt", {"topic": "test"})
                     self.assertEqual(messages[0].content["text"], "http prompt text")
                     await collection.refresh()
@@ -453,6 +469,12 @@ class McpHttpToolCollectionTests(unittest.IsolatedAsyncioTestCase):
                         await collection.read_resource("fixture://missing")
                     with self.assertRaisesRegex(McpHttpError, "prompt_not_found"):
                         await collection.get_prompt("missing", {})
+                    rpc_failed = await collection.tools[0].execute(
+                        {"trigger_rpc_error": True},
+                        ToolContext(__file__, sandbox_profile=SandboxProfile.OFF),
+                    )
+                    self.assertTrue(rpc_failed.is_error)
+                    self.assertIn("remote invalid params", rpc_failed.content)
                     result = await collection.tools[0].execute(
                         {"text": "hello"},
                         ToolContext(__file__, sandbox_profile=SandboxProfile.OFF),

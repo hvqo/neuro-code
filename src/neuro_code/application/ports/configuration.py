@@ -17,12 +17,14 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from neuro_code.application.ports.http import HttpClientPolicy
 from neuro_code.application.ports.lsp import LanguageServerProfile
+from neuro_code.application.ports.mcp import McpServerProfile
 from neuro_code.application.ports.model import CapabilityResolution, ModelCapabilitySet
 from neuro_code.application.ports.provider_services import (
     DEFAULT_PROVIDER_SERVICE_CATALOG,
     SUPPORTED_DIALECTS,
     SUPPORTED_PROTOCOLS,
     ProtocolSupportStatus,
+    default_model_limits,
 )
 from neuro_code.application.ports.routing import ModelRoute, RuntimeRole
 from neuro_code.application.ports.web_fetch import WebFetchMode
@@ -277,7 +279,11 @@ class ProviderProfile:
             raise ConfigurationError("proxy-managed authentication requires an HTTP loopback URL")
         if self.timeout_seconds <= 0:
             raise ConfigurationError("provider timeout_seconds must be positive")
-        if self.context_window_tokens is not None and self.context_window_tokens <= 0:
+        if self.context_window_tokens is None:
+            limits = default_model_limits(self.model)
+            if limits is not None:
+                object.__setattr__(self, "context_window_tokens", limits[0])
+        elif self.context_window_tokens <= 0:
             raise ConfigurationError("provider context_window_tokens must be positive")
         if self.max_output_tokens <= 0:
             raise ConfigurationError("provider max_output_tokens must be positive")
@@ -476,6 +482,7 @@ class AppConfig:
     web_search_mode: WebSearchMode = WebSearchMode.AUTO
     web_fetch_mode: WebFetchMode = WebFetchMode.DISABLED
     language_servers: Mapping[str, LanguageServerProfile] = field(default_factory=dict)
+    mcp_servers: Mapping[str, McpServerProfile] = field(default_factory=dict)
     web_search_api_key_env: str | None = None
     search_api_key: str | None = field(default=None, repr=False, compare=False)
 
@@ -490,6 +497,15 @@ class AppConfig:
         ):
             raise ConfigurationError("application language-server profiles are invalid")
         object.__setattr__(self, "language_servers", MappingProxyType(language_servers))
+        mcp_servers = dict(self.mcp_servers)
+        if any(
+            not isinstance(name, str)
+            or not isinstance(profile, McpServerProfile)
+            or profile.name != name
+            for name, profile in mcp_servers.items()
+        ):
+            raise ConfigurationError("application MCP server profiles are invalid")
+        object.__setattr__(self, "mcp_servers", MappingProxyType(mcp_servers))
         normalized_routes = dict(self.routes)
         if any(not isinstance(role, RuntimeRole) for role in normalized_routes):
             raise ConfigurationError("application routes must use canonical runtime roles")
@@ -568,6 +584,8 @@ class AppConfig:
                 names.add(profile.proxy_url_env)
         for lsp_profile in self.language_servers.values():
             names.update(lsp_profile.environment)
+        for mcp_profile in self.mcp_servers.values():
+            names.update(mcp_profile.environment)
         return frozenset(name.casefold() for name in names)
 
     def redaction_values(self, environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
@@ -590,6 +608,9 @@ class AppConfig:
                 values.append(env[profile.proxy_url_env])
         for lsp_profile in self.language_servers.values():
             values.extend(lsp_profile.environment.values())
+        for mcp_profile in self.mcp_servers.values():
+            values.extend(mcp_profile.environment.values())
+            values.extend(mcp_profile.headers.values())
         return tuple(dict.fromkeys(value for value in values if value))
 
     def redacted_dict(self, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
@@ -623,6 +644,23 @@ class AppConfig:
                         "enabled": profile.enabled,
                     }
                     for name, profile in self.language_servers.items()
+                }
+            },
+            "mcp": {
+                "servers": {
+                    name: {
+                        "transport": profile.transport,
+                        **(
+                            {"command": list(profile.command)}
+                            if profile.transport == "stdio"
+                            else {"url": profile.url}
+                        ),
+                        "environment_names": sorted(profile.environment),
+                        "header_names": sorted(profile.headers),
+                        "enabled": profile.enabled,
+                        "namespace_tools": profile.namespace_tools,
+                    }
+                    for name, profile in self.mcp_servers.items()
                 }
             },
             "provider": selected,

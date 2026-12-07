@@ -155,7 +155,7 @@ def main() -> int:
                 "hoverProvider": True,
                 "documentSymbolProvider": True,
                 "workspaceSymbolProvider": True,
-                "diagnosticProvider": False if mode == "no-publish" else {},
+                "diagnosticProvider": False if mode in {"no-publish", "push-diagnostics"} else {},
             }
             if mode == "minimal":
                 capabilities = {"positionEncoding": "utf-16"}
@@ -194,7 +194,35 @@ def main() -> int:
                     last_change = changes[-1]
                     if isinstance(last_change, dict) and isinstance(last_change.get("text"), str):
                         current_text = last_change["text"]
-            if mode != "no-publish":
+            if mode == "push-diagnostics":
+                version = 0
+                if isinstance(params, dict) and isinstance(params.get("textDocument"), dict):
+                    raw_version = params["textDocument"].get("version")
+                    if isinstance(raw_version, int):
+                        version = raw_version
+                if method == "textDocument/didChange":
+                    time.sleep(0.05)
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "method": "textDocument/publishDiagnostics",
+                        "params": {
+                            "uri": current_uri,
+                            "diagnostics": [
+                                {
+                                    "range": {
+                                        "start": {"line": 0, "character": 0},
+                                        "end": {"line": 0, "character": 2147483647},
+                                    },
+                                    "severity": 1,
+                                    "message": f"push diagnostic v{version}: {current_text.strip()}",
+                                    "source": "fake-lsp",
+                                }
+                            ],
+                        },
+                    }
+                )
+            elif mode != "no-publish":
                 send(
                     {
                         "jsonrpc": "2.0",
@@ -275,7 +303,17 @@ def main() -> int:
                 }
             )
         elif method == "textDocument/references":
-            send({"jsonrpc": "2.0", "id": request_id, "result": [location(current_uri)]})
+            context = params.get("context") if isinstance(params, dict) else None
+            if mode == "strict-references" and context != {"includeDeclaration": True}:
+                send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": request_id,
+                        "error": {"code": -32602, "message": "missing references context"},
+                    }
+                )
+            else:
+                send({"jsonrpc": "2.0", "id": request_id, "result": [location(current_uri)]})
         elif method == "textDocument/hover":
             hover_text = (
                 f"worker observed bytes: {current_text}"

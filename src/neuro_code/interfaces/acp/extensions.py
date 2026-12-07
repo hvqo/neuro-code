@@ -196,11 +196,8 @@ class AcpExtensionController:
                     "steps": result.steps,
                 }
             except ConfigurationError as error:
-                message = str(error)
-                if "retry" in message and "unavailable" in message:
-                    reason = "recovery_retry_unavailable"
-                elif "indeterminate" in message or "safely_retryable" not in message:
-                    reason = "recovery_not_safe"
+                if error.code in {"recovery_retry_unavailable", "recovery_not_safe"}:
+                    reason = error.code
                 else:
                     reason = "recovery_retry_unavailable"
                 raise RequestError.internal_error({"reason": reason}) from None

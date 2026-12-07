@@ -185,6 +185,47 @@ class LspProtocolTests(unittest.IsolatedAsyncioTestCase):
                 operation()
         self.assertIsNone(model_range_from_lsp(text, {}, encoding=PositionEncoding.UTF16))
 
+    def test_model_range_clamps_lsp_317_end_of_line_and_eof_sentinels(self) -> None:
+        text = "汉😀x\nsecond\n"
+        self.assertEqual(
+            model_range_from_lsp(
+                text,
+                {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 0, "character": 2147483647},
+                },
+                encoding=PositionEncoding.UTF16,
+            ),
+            {
+                "start": {"line": 1, "column": 1},
+                "end": {"line": 1, "column": 4},
+            },
+        )
+        self.assertEqual(
+            model_range_from_lsp(
+                text,
+                {
+                    "start": {"line": 1, "character": 0},
+                    "end": {"line": 2, "character": 0},
+                },
+                encoding=PositionEncoding.UTF16,
+            ),
+            {
+                "start": {"line": 2, "column": 1},
+                "end": {"line": 2, "column": 7},
+            },
+        )
+        self.assertEqual(
+            from_lsp_position(
+                text,
+                line=0,
+                character=2,
+                encoding=PositionEncoding.UTF16,
+                clamp=True,
+            ),
+            (1, 2),
+        )
+
     def test_uri_projection_rejects_outside_and_non_file_results(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve(strict=False)

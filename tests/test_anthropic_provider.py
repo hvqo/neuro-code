@@ -28,7 +28,7 @@ from neuro_code.domain.conversation.messages import (
 )
 from neuro_code.domain.tools import ToolDefinition
 from neuro_code.infrastructure.providers.anthropic import AnthropicProvider
-from neuro_code.shared.errors import ConfigurationError, ProviderError
+from neuro_code.shared.errors import ConfigurationError, ProviderError, ProviderFailureKind
 
 
 def _sse(*events: object) -> str:
@@ -1141,6 +1141,182 @@ class AnthropicProviderTests(unittest.IsolatedAsyncioTestCase):
         body = provider._request_body((Message(Role.USER, "hello"),), ())
         self.assertNotIn("system", body)
         self.assertNotIn("tools", body)
+
+    async def test_thinking_signature_delta_and_redacted_thinking_replay_and_missing_tool_input(
+        self,
+    ) -> None:
+        captured_bodies: list[dict[str, object]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured_bodies.append(json.loads(request.content))
+            if len(captured_bodies) == 1:
+                return httpx.Response(
+                    200,
+                    text=_sse(
+                        {"type": "message_start", "message": {"usage": {"input_tokens": 5}}},
+                        {
+                            "type": "content_block_start",
+                            "index": 0,
+                            "content_block": {"type": "thinking", "thinking": ""},
+                        },
+                        {
+                            "type": "content_block_delta",
+                            "index": 0,
+                            "delta": {"type": "thinking_delta", "thinking": "Step 1"},
+                        },
+                        {
+                            "type": "content_block_delta",
+                            "index": 0,
+                            "delta": {"type": "signature_delta", "signature": "sig-part-1-"},
+                        },
+                        {
+                            "type": "content_block_delta",
+                            "index": 0,
+                            "delta": {"type": "signature_delta", "signature": "sig-part-2"},
+                        },
+                        {"type": "content_block_stop", "index": 0},
+                        {
+                            "type": "content_block_start",
+                            "index": 1,
+                            "content_block": {
+                                "type": "redacted_thinking",
+                                "data": "opaque-redacted",
+                            },
+                        },
+                        {"type": "content_block_stop", "index": 1},
+                        {
+                            "type": "content_block_start",
+                            "index": 2,
+                            "content_block": {
+                                "type": "tool_use",
+                                "id": "toolu-proxy",
+                                "name": "read_file",
+                            },
+                        },
+                        {
+                            "type": "content_block_delta",
+                            "index": 2,
+                            "delta": {
+                                "type": "input_json_delta",
+                                "partial_json": '{"path":"a.py"}',
+                            },
+                        },
+                        {"type": "content_block_stop", "index": 2},
+                        {
+                            "type": "message_delta",
+                            "delta": {"stop_reason": "tool_use"},
+                            "usage": {"output_tokens": 4},
+                        },
+                        {"type": "message_stop"},
+                    ),
+                    headers={"content-type": "text/event-stream"},
+                )
+            return httpx.Response(
+                200,
+                text=_sse(
+                    {"type": "message_start", "message": {"usage": {"input_tokens": 6}}},
+                    {
+                        "type": "content_block_start",
+                        "index": 0,
+                        "content_block": {"type": "text", "text": "done"},
+                    },
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+                    {"type": "message_stop"},
+                ),
+                headers={"content-type": "text/event-stream"},
+            )
+
+        provider = AnthropicProvider(
+            model="claude-sonnet-4-5-20250929",
+            base_url="https://api.anthropic.invalid",
+            api_key="super-secret-token",
+            transport=httpx.MockTransport(handler),
+        )
+        events = [
+            event
+            async for event in provider.stream(
+                ModelContext((Message(Role.USER, "inspect"),)),
+                (ToolDefinition("read_file", "Read", {"type": "object"}),),
+            )
+        ]
+        tool_event = next(event for event in events if isinstance(event, ModelToolCall))
+        self.assertEqual(tool_event.call, ToolCall("toolu-proxy", "read_file", {"path": "a.py"}))
+        completed = events[-1]
+        assert isinstance(completed, ModelCompleted)
+        self.assertEqual(len(completed.context_items), 1)
+        self.assertIs(completed.context_items[0].kind, ContextItemKind.REASONING)
+        saved_blocks = completed.context_items[0].to_dict()["kind"]["content"]
+        self.assertEqual(saved_blocks[0]["signature"], "sig-part-1-sig-part-2")
+        self.assertEqual(saved_blocks[1]["type"], "redacted_thinking")
+
+        replay = ModelContext(
+            (
+                Message(Role.USER, "inspect"),
+                completed.context_items[0],
+                Message(Role.ASSISTANT, "", tool_calls=(tool_event.call,)),
+                Message(Role.TOOL, "file data", tool_call_id="toolu-proxy"),
+            ),
+            source_provider="anthropic",
+            source_model="claude-sonnet-4-5-20250929",
+        )
+        _ = [event async for event in provider.stream(replay, ())]
+        replayed_messages = captured_bodies[1]["messages"]
+        assert isinstance(replayed_messages, list)
+        self.assertEqual(replayed_messages[1]["role"], "assistant")
+        self.assertEqual(replayed_messages[1]["content"][0]["signature"], "sig-part-1-sig-part-2")
+        self.assertEqual(replayed_messages[1]["content"][1]["data"], "opaque-redacted")
+
+    def test_dated_claude_45_models_redaction_and_server_error_classification(self) -> None:
+        for model in (
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-5-20250929",
+            "claude-opus-4-5-20251101",
+            "claude-haiku-4-5-20251001",
+        ):
+            caps = AnthropicProvider.implementation_capabilities(
+                model=model,
+                builtin_tools=("web_search", "web_fetch"),
+            )
+            self.assertTrue(caps.supports(ModelCapability.HOSTED_WEB_SEARCH), model)
+            self.assertTrue(caps.supports(ModelCapability.HOSTED_WEB_FETCH), model)
+
+        unknown = AnthropicProvider.implementation_capabilities(
+            model="claude-sonnet-4-5-invalid",
+            builtin_tools=("web_search",),
+        )
+        self.assertFalse(unknown.supports(ModelCapability.HOSTED_WEB_SEARCH))
+
+        provider = AnthropicProvider(
+            model="claude-sonnet-4-5-20250929",
+            base_url="https://api.anthropic.invalid",
+            api_key="my-explicit-secret",
+        )
+        body = provider._request_body(
+            (
+                Message(Role.SYSTEM, "token=my-explicit-secret"),
+                Message(Role.USER, "echo my-explicit-secret"),
+            ),
+            (),
+        )
+        self.assertNotIn("my-explicit-secret", body["system"])
+        self.assertNotIn("my-explicit-secret", json.dumps(body["messages"]))
+
+        self.assertIs(
+            AnthropicProvider._server_error_kind({"content": {"error_code": "max_uses_exceeded"}}),
+            ProviderFailureKind.INVALID_REQUEST,
+        )
+        self.assertIs(
+            AnthropicProvider._server_error_kind({"content": {"error_code": "url_not_accessible"}}),
+            ProviderFailureKind.INVALID_REQUEST,
+        )
+        self.assertIs(
+            AnthropicProvider._server_error_kind({"content": {"error_code": "too_many_requests"}}),
+            ProviderFailureKind.RATE_LIMIT,
+        )
+        self.assertIs(
+            AnthropicProvider._server_error_kind({"content": {"error_code": "unavailable"}}),
+            ProviderFailureKind.SERVER,
+        )
 
 
 if __name__ == "__main__":

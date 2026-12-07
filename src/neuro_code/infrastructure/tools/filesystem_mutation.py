@@ -52,7 +52,7 @@ _PATCH_HUNK_HEADER = re.compile(r"^(?:@@|@@(?: -(\d+)(?:,\d+)?)?(?: \+\d+(?:,\d+
 
 @dataclass(frozen=True, slots=True)
 class _PatchHunk:
-    old_start: int
+    old_start: int | None
     lines: tuple[str, ...]
 
 
@@ -72,11 +72,12 @@ def _patch_path(header: str, prefix: str) -> str:
     return path
 
 
-def _parse_patch_hunk_header(header: str) -> int:
+def _parse_patch_hunk_header(header: str) -> int | None:
     match = _PATCH_HUNK_HEADER.match(header)
     if match is None:
         raise ToolError("malformed patch hunk header")
-    return int(match.group(1) or "1")
+    raw_start = match.group(1)
+    return int(raw_start) if raw_start is not None else None
 
 
 def _parse_patch(patch: str) -> tuple[_PatchOperation, ...]:
@@ -164,15 +165,17 @@ def _apply_patch_hunks(original: str, hunks: tuple[_PatchHunk, ...]) -> str:
         old_lines = tuple(line[1:] for line in hunk.lines if line[0] in " -")
         new_lines = tuple(line[1:] for line in hunk.lines if line[0] in " +")
         if not old_lines:
-            # A hunk containing only ``+`` lines is a valid insertion.  The
-            # location is still validated against the bounded old-line index,
-            # but no existing text is required to match.
-            expected = min(max(hunk.old_start, 0), len(current))
-            if expected > len(current):
+            # A hunk containing only ``+`` lines is a valid insertion.  When an
+            # explicit line index is supplied, validate it strictly against the
+            # current file length instead of silently clamping out-of-range
+            # offsets.
+            expected = 0 if hunk.old_start is None else hunk.old_start
+            if expected < 0 or expected > len(current):
                 raise ToolError("patch hunk insertion point is outside the current file")
             current[expected:expected] = new_lines
             continue
-        expected = min(max(hunk.old_start - 1, 0), len(current))
+        anchor = 1 if hunk.old_start is None else hunk.old_start
+        expected = min(max(anchor - 1, 0), len(current))
         candidates = (
             [expected] if current[expected : expected + len(old_lines)] == list(old_lines) else []
         )
@@ -202,7 +205,20 @@ class ApplyPatchTool:
         description=(
             "Apply a structured workspace patch that may add, update, delete, or move files. "
             "Use it for structural, multi-hunk, or multi-file edits; use search_replace only "
-            "for one known exact replacement. Patch content is validated before any write."
+            "for one known exact replacement. Patch content is validated before any write and "
+            "missing parent directories are created automatically for added or moved files.\n"
+            "Required patch format:\n"
+            "*** Begin Patch\n"
+            "*** Add File: path/to/new.py\n"
+            "+line 1\n"
+            "*** Update File: path/to/existing.py\n"
+            "*** Move to: path/to/renamed.py\n"
+            "@@\n"
+            " unchanged context line\n"
+            "-removed line\n"
+            "+added line\n"
+            "*** Delete File: path/to/old.py\n"
+            "*** End Patch"
         ),
         input_schema={
             "type": "object",
@@ -346,8 +362,23 @@ class ApplyPatchTool:
                     raise ToolError(
                         "sandboxed sessions permit only read access to additional workspace directories"
                     )
-                if context.client_file_system is None and not target.parent.is_dir():
-                    raise ToolError(f"patch target parent is not a directory: {target.parent}")
+                if context.client_file_system is None:
+                    allow_missing_parent = operation.kind == "add" or (
+                        destination is not None and target == destination
+                    )
+                    if target.parent.exists():
+                        if not target.parent.is_dir():
+                            raise ToolError(
+                                f"patch target parent is not a directory: {target.parent}"
+                            )
+                    elif not allow_missing_parent:
+                        raise ToolError(f"patch target parent is not a directory: {target.parent}")
+                    else:
+                        ancestor = target.parent
+                        while not ancestor.exists() and ancestor != ancestor.parent:
+                            ancestor = ancestor.parent
+                        if ancestor.exists() and not ancestor.is_dir():
+                            raise ToolError(f"patch target parent is not a directory: {ancestor}")
             if operation.kind == "add":
                 if context.client_file_system is None and source.exists():
                     raise ToolError(f"cannot add existing file: {_display_path(context, source)}")
@@ -503,7 +534,17 @@ class ApplyPatchTool:
             return temporary_path
 
         staged: dict[Path, Path] = {}
+        created_dirs: list[Path] = []
         try:
+            for path in prepared:
+                missing_parents: list[Path] = []
+                parent = path.parent
+                while not parent.exists() and parent != parent.parent:
+                    missing_parents.append(parent)
+                    parent = parent.parent
+                for missing_dir in reversed(missing_parents):
+                    missing_dir.mkdir(exist_ok=True)
+                    created_dirs.append(missing_dir)
             for path, (content, mode) in prepared.items():
                 staged[path] = stage(path, content, mode)
             for path, temporary in staged.items():
@@ -512,6 +553,7 @@ class ApplyPatchTool:
                 if operation.kind == "delete" or destination is not None:
                     source.unlink()
         except BaseException as error:
+            rollback_failed: list[str] = []
             for path in affected:
                 original_bytes_for_restore = originals.get(path)
                 try:
@@ -526,7 +568,15 @@ class ApplyPatchTool:
                         )
                         os.replace(restore, path)
                 except OSError:
-                    pass
+                    rollback_failed.append(_display_path(context, path))
+            for created_dir in reversed(created_dirs):
+                with suppress(OSError):
+                    created_dir.rmdir()
+            if rollback_failed:
+                failed_list = ", ".join(sorted(set(rollback_failed)))
+                raise ToolError(
+                    f"patch transaction failed and rollback was incomplete for: {failed_list}"
+                ) from error
             raise ToolError("patch transaction failed and was rolled back") from error
         finally:
             for temporary in temporary_paths:

@@ -33,6 +33,7 @@ from neuro_code.domain.conversation.messages import (
     ToolCall,
 )
 from neuro_code.domain.tools import ToolDefinition
+from neuro_code.infrastructure.providers._gemini_schema import normalize_gemini_schema
 from neuro_code.infrastructure.providers.failure_conformance import (
     ProviderFailureProtocol,
     classify_provider_failure,
@@ -253,7 +254,7 @@ class GeminiProvider:
                         {
                             "name": tool.name,
                             "description": tool.description,
-                            "parameters": dict(tool.input_schema),
+                            "parameters": normalize_gemini_schema(tool.input_schema),
                         }
                         for tool in tools
                     ]

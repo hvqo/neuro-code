@@ -630,6 +630,23 @@ class ProviderServiceCatalog:
             raise ConfigurationError(f"unknown provider service: {identifier}")
         return service
 
+    @staticmethod
+    def _matches_service_url(
+        service: ProviderServiceDescriptor,
+        *,
+        protocol: str,
+        normalized_url: str,
+    ) -> bool:
+        if not normalized_url:
+            return False
+        if service.default_base_url and _normalized_url(service.default_base_url) == normalized_url:
+            return True
+        for variant in service.endpoint_variants:
+            variant_url = variant.base_url_for(protocol)
+            if variant_url and _normalized_url(variant_url) == normalized_url:
+                return True
+        return False
+
     def match_profile(
         self,
         *,
@@ -653,22 +670,21 @@ class ProviderServiceCatalog:
         default_with_url = tuple(
             service
             for service in default_protocol
-            if normalized_url and _normalized_url(service.default_base_url) == normalized_url
+            if self._matches_service_url(service, protocol=protocol, normalized_url=normalized_url)
         )
         if default_with_url:
             return default_with_url[0]
-        if default_protocol:
-            return default_protocol[0]
         exact = tuple(
             service
             for service in self.services
             if protocol in service.supported_protocols
             and service.dialect_for(protocol) == dialect
-            and normalized_url
-            and _normalized_url(service.default_base_url) == normalized_url
+            and self._matches_service_url(service, protocol=protocol, normalized_url=normalized_url)
         )
         if exact:
             return exact[0]
+        if default_protocol:
+            return default_protocol[0]
         compatible = tuple(
             service
             for service in self.services
@@ -1618,6 +1634,74 @@ DEFAULT_PROVIDER_SERVICE_CATALOG = ProviderServiceCatalog(
 )
 
 
+_MODEL_LIMIT_RULES: tuple[tuple[tuple[str, ...], int, int], ...] = (
+    # OpenAI flagship & reasoning models
+    (("gpt-5", "codex"), 400_000, 32_768),
+    (("gpt-4.1",), 1_047_576, 32_768),
+    (("o3", "o4"), 200_000, 65_536),
+    (("o1",), 200_000, 32_768),
+    (("gpt-4o",), 128_000, 16_384),
+    # Anthropic Claude 4 / 4.5 / 4.6 / 5 & 3.5+ families
+    (
+        (
+            "claude-fable-5",
+            "claude-mythos-5",
+            "claude-sonnet-5",
+            "claude-opus-4-8",
+            "claude-opus-4-7",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-opus-4-5",
+            "claude-sonnet-4-5",
+            "claude-haiku-4-5",
+        ),
+        200_000,
+        64_000,
+    ),
+    (("claude-opus-4", "claude-sonnet-4", "claude-3-7-sonnet"), 200_000, 16_384),
+    (("claude-3-5-",), 200_000, 8_192),
+    # Google Gemini 2.0 / 2.5 / 3.x
+    (("gemini-3", "gemini-2.5"), 1_048_576, 65_536),
+    (("gemini-2.0",), 1_048_576, 8_192),
+    # DeepSeek
+    (("deepseek-v4", "deepseek-v3", "deepseek-reasoner"), 128_000, 16_384),
+    (("deepseek-chat",), 128_000, 8_192),
+    # xAI Grok
+    (("grok-4",), 256_000, 32_768),
+    (("grok-3",), 131_072, 16_384),
+    # Kimi / Moonshot
+    (("kimi-k3", "kimi-k2.7", "kimi-k2.6"), 256_000, 32_768),
+    (("kimi-k2",), 256_000, 16_384),
+    # GLM / Zhipu
+    (("glm-5", "glm-4.7", "glm-4.6", "glm-4.5"), 128_000, 16_384),
+    # MiniMax
+    (("minimax-m3", "minimax-m2"), 204_800, 16_384),
+    # Alibaba Qwen / Volcengine Doubao / Tencent Hunyuan
+    (("qwen3.7", "qwen3.6", "qwen3.5", "qwen3-coder", "qwen3-235b"), 256_000, 32_768),
+    (("qwen3-14b", "qwen3-8b"), 131_072, 16_384),
+    (("doubao-seed-",), 256_000, 32_768),
+    (("hy3", "hy-mt2"), 256_000, 16_384),
+)
+
+
+def default_model_limits(model: str) -> tuple[int, int] | None:
+    """Return conservative ``(context_window_tokens, max_output_tokens)`` for built-in models.
+
+    Unknown or custom model names return ``None`` so capacity accounting remains fail-closed.
+    """
+
+    leaf = model.strip().casefold().rsplit("/", 1)[-1]
+    if not leaf:
+        return None
+    for prefixes, context_window, max_output in _MODEL_LIMIT_RULES:
+        for prefix in prefixes:
+            if (leaf == prefix or leaf.startswith((prefix, f"{prefix}-", f"{prefix}."))) and (
+                prefix.endswith("-") or leaf == prefix or leaf[len(prefix)] in {"-", "."}
+            ):
+                return context_window, max_output
+    return None
+
+
 __all__ = [
     "DEFAULT_PROVIDER_SERVICE_CATALOG",
     "SUPPORTED_DIALECTS",
@@ -1630,4 +1714,5 @@ __all__ = [
     "ProviderPublisherMetadata",
     "ProviderServiceCatalog",
     "ProviderServiceDescriptor",
+    "default_model_limits",
 ]

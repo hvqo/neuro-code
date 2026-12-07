@@ -110,6 +110,16 @@ from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.workspace.instructions import InstructionDiscoveryResult
 from neuro_code.domain.workspace.skills import SkillDiscoveryResult
 from neuro_code.infrastructure.lsp.manager import LanguageServerManager
+from neuro_code.infrastructure.mcp.http import (
+    McpHttpError,
+    McpHttpServerConfig,
+    McpHttpToolCollection,
+)
+from neuro_code.infrastructure.mcp.stdio import (
+    McpStdioError,
+    McpStdioServerConfig,
+    McpStdioToolCollection,
+)
 from neuro_code.infrastructure.persistence.output_artifacts import FileToolOutputArtifactStore
 from neuro_code.infrastructure.providers.hosted_web_search import (
     RoutedHostedWebSearchBackend,
@@ -402,6 +412,7 @@ class CompositionBindingMixin(CompositionRootMixin):
         final_output_gate_enabled: bool = True,
         normal_requirements_enabled: bool = True,
         enable_local_attached_terminals: bool = False,
+        enable_configured_mcp: bool = True,
     ) -> ConversationBinding:
         if self._closed:
             raise RuntimeError("application composition is closed")
@@ -554,6 +565,11 @@ class CompositionBindingMixin(CompositionRootMixin):
                     f"tool {tool.definition.name!r} is outside the selected capability set"
                 )
             preview_tools.register_external(tool)
+        has_enabled_lsp = any(
+            profile.enabled for profile in selected_config.language_servers.values()
+        )
+        if has_enabled_lsp and any(tool.definition.name == "lsp" for tool in additional_tools):
+            raise ConfigurationError("duplicate or reserved tool name: 'lsp'")
         if selected_config.web_fetch_mode is not WebFetchMode.DISABLED and any(
             tool.definition.name == "web_fetch" for tool in additional_tools
         ):
@@ -570,6 +586,8 @@ class CompositionBindingMixin(CompositionRootMixin):
             LocalProcessSandbox,
             LanguageServerManager,
             RuntimeWebCapabilityInspection,
+            tuple[McpStdioToolCollection | McpHttpToolCollection, ...],
+            tuple[Tool, ...],
         ]:
             local_process_sandbox = (
                 precreated_local_process_sandbox
@@ -590,6 +608,8 @@ class CompositionBindingMixin(CompositionRootMixin):
             task_scope = self.background_tasks.open_scope(
                 local_process_sandbox=local_process_sandbox,
             )
+            mcp_collections: list[McpStdioToolCollection | McpHttpToolCollection] = []
+            configured_mcp_tools: list[Tool] = []
             try:
                 provider_config = selected_config
                 if selected_config.web_search_mode in {
@@ -779,7 +799,7 @@ class CompositionBindingMixin(CompositionRootMixin):
                     client_terminal=client_terminal,
                     interactive_terminals=interactive_terminals,
                     user_interaction=user_interaction,
-                    lsp_service=lsp_service,
+                    lsp_service=lsp_service if has_enabled_lsp else None,
                     git_inspection=git_inspection,
                     session_item_query=session_item_query,
                     session_working_set=session_working_set,
@@ -902,6 +922,77 @@ class CompositionBindingMixin(CompositionRootMixin):
                             f"tool {tool.definition.name!r} is outside the selected capability set"
                         )
                     tools.register_external(tool)
+                if enable_configured_mcp and capabilities is None and selected_config.mcp_servers:
+                    enabled_mcp_profiles = tuple(
+                        profile
+                        for profile in selected_config.mcp_servers.values()
+                        if profile.enabled
+                    )
+                    stdio_configs = tuple(
+                        McpStdioServerConfig(
+                            name=profile.name,
+                            command=profile.command[0],
+                            args=profile.command[1:],
+                            env=tuple(profile.environment.items()),
+                            namespace_tools=profile.namespace_tools,
+                        )
+                        for profile in enabled_mcp_profiles
+                        if profile.transport == "stdio"
+                    )
+                    http_configs = tuple(
+                        McpHttpServerConfig(
+                            name=profile.name,
+                            url=profile.url or "",
+                            headers=tuple(profile.headers.items()),
+                            transport="sse" if profile.transport == "sse" else "http",
+                            namespace_tools=profile.namespace_tools,
+                        )
+                        for profile in enabled_mcp_profiles
+                        if profile.transport in {"http", "sse"}
+                    )
+                    explicit_redactions = selected_config.redaction_values(os.environ)
+                    try:
+                        if stdio_configs:
+                            stdio_collection = await McpStdioToolCollection.open(
+                                stdio_configs,
+                                cwd=selected_config.cwd,
+                                explicit_redactions=explicit_redactions,
+                                local_process_sandbox=local_process_sandbox,
+                                sandbox_profile=selected_config.sandbox_profile,
+                            )
+                            mcp_collections.append(stdio_collection)
+                            configured_mcp_tools.extend(stdio_collection.tools)
+                        if http_configs:
+                            http_collection = await McpHttpToolCollection.open(
+                                http_configs,
+                                explicit_redactions=explicit_redactions,
+                            )
+                            mcp_collections.append(http_collection)
+                            configured_mcp_tools.extend(http_collection.tools)
+                    except (McpStdioError, McpHttpError) as error:
+                        raise ConfigurationError(
+                            f"failed to initialize configured MCP servers: {error.reason}"
+                        ) from error
+                    registered_mcp_tools: list[Tool] = []
+                    for mcp_tool in configured_mcp_tools:
+                        if (
+                            allowed_tool_names is not None
+                            and mcp_tool.definition.name not in allowed_tool_names
+                        ):
+                            continue
+                        tools.register_external(mcp_tool)
+                        registered_mcp_tools.append(mcp_tool)
+                    configured_mcp_tools = registered_mcp_tools
+                    if configured_mcp_tools:
+                        permissions.replace_rules(
+                            (
+                                *permissions.rules,
+                                *(
+                                    PermissionRule(PermissionEffect.ASK, tool.definition.name)
+                                    for tool in configured_mcp_tools
+                                ),
+                            )
+                        )
                 return (
                     task_scope,
                     provider,
@@ -909,8 +1000,17 @@ class CompositionBindingMixin(CompositionRootMixin):
                     local_process_sandbox,
                     lsp_service,
                     web_search_inspection,
+                    tuple(mcp_collections),
+                    tuple(configured_mcp_tools),
                 )
             except BaseException:
+                if mcp_collections:
+                    await asyncio.shield(
+                        asyncio.gather(
+                            *(collection.close() for collection in reversed(mcp_collections)),
+                            return_exceptions=True,
+                        )
+                    )
                 await asyncio.shield(lsp_service.close())
                 await asyncio.shield(task_scope.shutdown())
                 raise
@@ -922,6 +1022,8 @@ class CompositionBindingMixin(CompositionRootMixin):
             local_process_sandbox,
             lsp_service,
             web_search_inspection,
+            mcp_collections,
+            configured_mcp_tools,
         ) = await prepare_provider_and_tools()
         self._lsp_services.add(lsp_service)
         try:
@@ -1107,7 +1209,7 @@ class CompositionBindingMixin(CompositionRootMixin):
                 ),
                 mcp_tool_names=tuple(
                     tool.definition.name
-                    for tool in additional_tools
+                    for tool in (*additional_tools, *configured_mcp_tools)
                     if tool.definition.name in profile_binding.bound_tool_names
                 ),
                 cwd=selected_config.cwd,
@@ -1138,9 +1240,16 @@ class CompositionBindingMixin(CompositionRootMixin):
                     except BaseException as error:
                         terminal_error = error
                 try:
-                    await lsp_service.close()
+                    if mcp_collections:
+                        await asyncio.gather(
+                            *(collection.close() for collection in reversed(mcp_collections)),
+                            return_exceptions=True,
+                        )
                 finally:
-                    await task_scope.shutdown()
+                    try:
+                        await lsp_service.close()
+                    finally:
+                        await task_scope.shutdown()
                 if terminal_error is not None:
                     raise terminal_error
 
@@ -1165,10 +1274,19 @@ class CompositionBindingMixin(CompositionRootMixin):
                     await asyncio.shield(interactive_terminals.shutdown())
             finally:
                 try:
-                    await asyncio.shield(lsp_service.close())
+                    if mcp_collections:
+                        await asyncio.shield(
+                            asyncio.gather(
+                                *(collection.close() for collection in reversed(mcp_collections)),
+                                return_exceptions=True,
+                            )
+                        )
                 finally:
-                    if task_scope is not None:
-                        await asyncio.shield(task_scope.shutdown())
+                    try:
+                        await asyncio.shield(lsp_service.close())
+                    finally:
+                        if task_scope is not None:
+                            await asyncio.shield(task_scope.shutdown())
             raise
 
     async def config_for_session_resume(

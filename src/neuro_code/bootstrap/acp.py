@@ -336,6 +336,7 @@ class _PreparedCompositionAcpSession:
             additional_workspace_roots=additional_workspace_roots,
             client_file_system=client_file_system,
             client_terminal=client_terminal,
+            enable_configured_mcp=False,
         )
 
 
@@ -362,6 +363,7 @@ class _CompositionAcpBindingFactory:
             additional_workspace_roots=additional_workspace_roots,
             client_file_system=client_file_system,
             client_terminal=client_terminal,
+            enable_configured_mcp=False,
         )
         return AcpBinding(
             binding=binding,

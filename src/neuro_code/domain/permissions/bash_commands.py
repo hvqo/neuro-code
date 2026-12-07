@@ -84,7 +84,9 @@ __all__ = [
     "BashCommandSegment",
     "analyze_bash_command",
     "classify_bash_command_family",
+    "classify_bash_read_only_inspection",
     "default_command_shell",
+    "is_pure_read_only_bash_command",
     "validate_verification_command",
 ]
 
@@ -795,6 +797,30 @@ def classify_bash_command_family(script: str) -> BashCommandFamily | None:
 
 
 _READ_ONLY_INSPECTION_PROGRAMS = frozenset({"grep", "rg", "cat", "head", "tail", "wc"})
+_PURE_READ_ONLY_BASH_PROGRAMS = frozenset(
+    {
+        "cat",
+        "dir",
+        "echo",
+        "env",
+        "file",
+        "grep",
+        "head",
+        "id",
+        "ls",
+        "printenv",
+        "printf",
+        "pwd",
+        "rg",
+        "stat",
+        "tail",
+        "type",
+        "uname",
+        "wc",
+        "which",
+        "whoami",
+    }
+)
 _COMPOSITION_SEPARATORS = frozenset({"&&", "||", ";"})
 
 
@@ -851,6 +877,43 @@ def classify_bash_read_only_inspection(script: str) -> bool:
             BashCommandFamily.TEST,
             BashCommandFamily.STATIC_CHECK,
         ):
+            continue
+        return False
+    return True
+
+
+def is_pure_read_only_bash_command(script: str) -> bool:
+    """Return True only when a shell command cannot mutate workspace files.
+
+    Unlike :func:`classify_bash_read_only_inspection`, this intentionally
+    excludes test runners and linters that may execute arbitrary project code
+    or write cache files, so workspace ``/undo`` protection stays sound while
+    benign read-only inspection commands (``git status``, ``git diff``, ``ls``,
+    ``rg``, ``cat``, etc.) do not invalidate the active checkpoint.
+
+    仅当 Shell 命令不会修改工作区文件时返回 True.与只读检查分类不同,这里
+    刻意排除可能执行项目代码或写缓存的测试/检查工具,以确保 `/undo` 保护
+    安全的同时,常规只读命令不会误销毁当前检查点.
+    """
+
+    tokens = _tokenize(script)
+    if tokens is None or any(token in _COMPOSITION_SEPARATORS for token in tokens):
+        return False
+    analysis = analyze_bash_command(script)
+    if not analysis.complete or not analysis.segments:
+        return False
+    for segment in analysis.segments:
+        if segment.contains_assignment or len(segment.forms) != 1 or not segment.words:
+            return False
+        words = segment.words
+        program = _basename(words[0])
+        if program == "git":
+            if not _classify_git_read(("git", *words[1:])):
+                return False
+            continue
+        if program in _PURE_READ_ONLY_BASH_PROGRAMS:
+            if not all(_safe_inspection_argument(argument) for argument in words[1:]):
+                return False
             continue
         return False
     return True

@@ -1025,7 +1025,7 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
                 "*** Begin Patch\n*** Update File: missing.txt\n@@\n-old\n+new\n*** End Patch",
                 "*** Begin Patch\n*** Update File: target.txt\n*** Move to: target.txt\n*** End Patch",
                 "*** Begin Patch\n*** Update File: target.txt\n*** Move to: target.txt\n*** End Patch",
-                "*** Begin Patch\n*** Add File: missing/child.txt\n+x\n*** End Patch",
+                "*** Begin Patch\n*** Add File: target.txt/child.txt\n+x\n*** End Patch",
             )
             for patch_text in invalid_targets:
                 with self.subTest(patch=patch_text), self.assertRaises(ToolError):
@@ -1180,10 +1180,25 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(ToolError, "not a directory"):
                 await ApplyPatchTool().execute(
                     {
-                        "patch": "*** Begin Patch\n*** Add File: missing/child.txt\n+x\n*** End Patch"
+                        "patch": "*** Begin Patch\n*** Add File: target.txt/child.txt\n+x\n*** End Patch"
                     },
                     ToolContext(root),
                 )
+            nested_add = await ApplyPatchTool().execute(
+                {
+                    "patch": (
+                        "*** Begin Patch\n"
+                        "*** Add File: missing/nested/child.txt\n"
+                        "+hello\n"
+                        "*** End Patch"
+                    )
+                },
+                ToolContext(root),
+            )
+            self.assertFalse(nested_add.is_error)
+            self.assertEqual(
+                (root / "missing" / "nested" / "child.txt").read_text("utf-8"), "hello\n"
+            )
             with self.assertRaisesRegex(ToolError, "not UTF-8"):
                 await ApplyPatchTool().execute(
                     {
@@ -1623,6 +1638,149 @@ class ClientTerminalToolTests(unittest.IsolatedAsyncioTestCase):
                 self.skipTest(f"cannot create symlink: {error}")
             with self.assertRaises(ToolError):
                 resolve_workspace_path(root, "escape/secret.txt")
+
+    async def test_phase4_apply_patch_read_grep_glob_and_bash_hardening(self) -> None:
+        import time
+
+        from neuro_code.application.ports.sandbox import LocalWorkspaceAccessMode
+        from neuro_code.infrastructure.tools.bash import BashTool
+        from neuro_code.infrastructure.tools.filesystem_discovery import _glob_pattern_matches
+
+        # 1. ApplyPatchTool description includes explicit patch syntax example.
+        self.assertIn("*** Begin Patch", ApplyPatchTool.definition.description)
+        self.assertIn("*** End Patch", ApplyPatchTool.definition.description)
+
+        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as extra_dir:
+            root = _canonical_path(directory)
+            extra = _canonical_path(extra_dir)
+            sample = root / "sample.py"
+            sample.write_text("a = 1\nb = 2\n", encoding="utf-8")
+
+            # 2. ApplyPatchTool rejects out-of-range pure insertion point.
+            with self.assertRaisesRegex(ToolError, "insertion point is outside"):
+                await ApplyPatchTool().execute(
+                    {
+                        "patch": (
+                            "*** Begin Patch\n"
+                            "*** Update File: sample.py\n"
+                            "@@ -50,0 +50,1 @@\n"
+                            "+c = 3\n"
+                            "*** End Patch"
+                        )
+                    },
+                    ToolContext(root),
+                )
+
+            # 3. ApplyPatchTool auto-creates missing parent directories on move.
+            move_result = await ApplyPatchTool().execute(
+                {
+                    "patch": (
+                        "*** Begin Patch\n"
+                        "*** Update File: sample.py\n"
+                        "*** Move to: pkg/sub/moved.py\n"
+                        "@@\n"
+                        "-b = 2\n"
+                        "+b = 20\n"
+                        "*** End Patch"
+                    )
+                },
+                ToolContext(root),
+            )
+            self.assertFalse(move_result.is_error)
+            moved = root / "pkg" / "sub" / "moved.py"
+            self.assertEqual(moved.read_text("utf-8"), "a = 1\nb = 20\n")
+
+            # 4. ApplyPatchTool reports incomplete rollback instead of claiming rollback succeeded.
+            with (
+                patch("os.replace", side_effect=OSError("disk full")),
+                self.assertRaisesRegex(ToolError, "rollback was incomplete"),
+            ):
+                await ApplyPatchTool().execute(
+                    {
+                        "patch": (
+                            "*** Begin Patch\n"
+                            "*** Update File: pkg/sub/moved.py\n"
+                            "@@\n"
+                            "-a = 1\n"
+                            "+a = 9\n"
+                            "*** End Patch"
+                        )
+                    },
+                    ToolContext(root),
+                )
+
+            # 5. ReadFileTool rejects bools and enforces MAX_READ_FILE_BYTES.
+            with self.assertRaisesRegex(ToolError, "start_line"):
+                await ReadFileTool().execute(
+                    {"path": "pkg/sub/moved.py", "start_line": True},
+                    ToolContext(root),
+                )
+            with self.assertRaisesRegex(ToolError, "max_lines"):
+                await ReadFileTool().execute(
+                    {"path": "pkg/sub/moved.py", "max_lines": True},
+                    ToolContext(root),
+                )
+            with (
+                patch("neuro_code.infrastructure.tools.filesystem_read.MAX_READ_FILE_BYTES", 4),
+                self.assertRaisesRegex(ToolError, "maximum readable size"),
+            ):
+                await ReadFileTool().execute({"path": "pkg/sub/moved.py"}, ToolContext(root))
+
+            # 6. GrepManyTool(names_only=True) deduplicates repeated matches per file and skips oversized files.
+            repeated = root / "repeated.txt"
+            repeated.write_text("needle one\nneedle two\nneedle three\n", encoding="utf-8")
+            grep_many_result = await GrepManyTool().execute(
+                {"queries": ["needle"], "names_only": True},
+                ToolContext(root),
+            )
+            self.assertEqual(grep_many_result.content.count("repeated.txt"), 1)
+            with patch("neuro_code.infrastructure.tools.filesystem_search.MAX_GREP_FILE_BYTES", 4):
+                oversized_grep = await GrepManyTool().execute(
+                    {"queries": ["needle"]},
+                    ToolContext(root),
+                )
+                self.assertEqual(oversized_grep.metadata["match_count"], 0)
+
+            # 7. _glob_pattern_matches memoization prevents exponential backtracking on **.
+            started = time.monotonic()
+            deep_path = "/".join(f"d{i}" for i in range(25)) + "/file.txt"
+            evil_pattern = "/".join(["**"] * 12) + "/nope.py"
+            self.assertFalse(_glob_pattern_matches(deep_path, evil_pattern, case_sensitive=True))
+            self.assertLess(time.monotonic() - started, 0.5)
+
+            # 8. BashTool Windows sandbox env allowlist & read-only additional workspace roots.
+            sandbox_ctx = ToolContext(
+                root,
+                additional_workspace_roots=(extra,),
+                sandbox_profile=SandboxProfile.WORKSPACE,
+            )
+            access_roots = BashTool._workspace_access_roots(
+                sandbox_ctx,
+                LocalWorkspaceAccessMode.READ_WRITE,
+            )
+            self.assertEqual(access_roots[0].mode, LocalWorkspaceAccessMode.READ_WRITE)
+            self.assertEqual(access_roots[1].mode, LocalWorkspaceAccessMode.READ_ONLY)
+            with (
+                patch("os.name", "nt"),
+                patch.dict(
+                    os.environ,
+                    {
+                        "SystemRoot": r"C:\Windows",
+                        "ComSpec": r"C:\Windows\System32\cmd.exe",
+                        "PATHEXT": ".COM;.EXE;.BAT",
+                        "TEMP": r"C:\Temp",
+                        "TMP": r"C:\Temp",
+                        "USERPROFILE": r"C:\Users\dev",
+                        "SECRET_TOKEN": "must-not-leak",
+                    },
+                    clear=True,
+                ),
+            ):
+                win_env = BashTool._child_environment(sandbox_ctx)
+            upper_keys = {k.upper() for k in win_env}
+            for required_key in ("SYSTEMROOT", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE"):
+                self.assertIn(required_key, upper_keys)
+            self.assertNotIn("SECRET_TOKEN", upper_keys)
 
 
 if __name__ == "__main__":

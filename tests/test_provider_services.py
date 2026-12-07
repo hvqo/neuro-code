@@ -15,6 +15,7 @@ from neuro_code.application.ports.provider_services import (
     ProviderModelDescriptor,
     ProviderServiceCatalog,
     ProviderServiceDescriptor,
+    default_model_limits,
 )
 from neuro_code.infrastructure.providers.anthropic import AnthropicProvider
 from neuro_code.infrastructure.providers.gemini_interactions import (
@@ -498,6 +499,72 @@ class ProviderServiceCatalogTests(unittest.TestCase):
             CapabilityStatus.UNKNOWN,
         )
         self.assertFalse(capabilities.supports(ModelCapability.HOSTED_WEB_SEARCH))
+
+    def test_match_profile_prefers_exact_url_and_endpoint_variants_before_default_protocol(
+        self,
+    ) -> None:
+        openai_chat = DEFAULT_PROVIDER_SERVICE_CATALOG.match_profile(
+            service_id=None,
+            protocol="openai-chat",
+            dialect="standard",
+            base_url="https://api.openai.com/v1",
+        )
+        self.assertIsNotNone(openai_chat)
+        assert openai_chat is not None
+        self.assertEqual(openai_chat.service_id, "openai")
+
+        bailian_anthropic = DEFAULT_PROVIDER_SERVICE_CATALOG.match_profile(
+            service_id=None,
+            protocol="anthropic-messages",
+            dialect="standard",
+            base_url="https://dashscope.aliyuncs.com/apps/anthropic",
+        )
+        self.assertIsNotNone(bailian_anthropic)
+        assert bailian_anthropic is not None
+        self.assertEqual(bailian_anthropic.service_id, "bailian")
+
+        custom_chat = DEFAULT_PROVIDER_SERVICE_CATALOG.match_profile(
+            service_id=None,
+            protocol="openai-chat",
+            dialect="standard",
+            base_url="https://custom-gateway.invalid/v1",
+        )
+        self.assertIsNotNone(custom_chat)
+        assert custom_chat is not None
+        self.assertEqual(custom_chat.service_id, "generic-openai-compatible")
+
+    def test_default_model_limits_populate_known_models_and_fail_closed_for_unknown(
+        self,
+    ) -> None:
+        for model, expected_window in (
+            ("gpt-4.1", 1_047_576),
+            ("gpt-5.4", 400_000),
+            ("o3", 200_000),
+            ("claude-sonnet-4-5-20250929", 200_000),
+            ("gemini-2.5-pro", 1_048_576),
+            ("deepseek-v4-flash", 128_000),
+            ("kimi-k2.5", 256_000),
+            ("glm-5.3", 128_000),
+            ("MiniMax-M3", 204_800),
+            ("grok-4", 256_000),
+        ):
+            limits = default_model_limits(model)
+            self.assertIsNotNone(limits, model)
+            assert limits is not None
+            self.assertEqual(limits[0], expected_window, model)
+            self.assertGreater(limits[1], 0, model)
+
+        self.assertIsNone(default_model_limits("custom-local-model"))
+        self.assertIsNone(default_model_limits("o30-unknown"))
+
+        profile = ProviderProfile(
+            name="claude",
+            protocol="anthropic-messages",
+            model="claude-sonnet-4-5-20250929",
+            base_url="https://api.anthropic.com",
+            api_key_env="ANTHROPIC_API_KEY",
+        )
+        self.assertEqual(profile.context_window_tokens, 200_000)
 
 
 if __name__ == "__main__":

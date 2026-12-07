@@ -503,5 +503,28 @@ class LocalCheckpointArtifactStore(CheckpointArtifactStore):
                     )
                 shutil.rmtree(candidate)
 
+    async def remove_artifact(self, checkpoint_id: CheckpointId, /) -> None:
+        if not isinstance(checkpoint_id, CheckpointId):
+            raise TypeError("checkpoint id must be canonical")
+        await run_blocking(self._remove_artifact_sync, checkpoint_id)
+
+    def _remove_artifact_sync(self, checkpoint_id: CheckpointId) -> None:
+        self._initialize_sync()
+        final_path = self._final_path(checkpoint_id)
+        if final_path.is_symlink():
+            raise WorkspaceCheckpointError(
+                "checkpoint artifact directory is unsafe",
+                kind=CheckpointFailureKind.CHECKPOINT_CORRUPT,
+            )
+        if final_path.exists():
+            if not final_path.is_dir():
+                raise WorkspaceCheckpointError(
+                    "checkpoint artifact path is not a regular directory",
+                    kind=CheckpointFailureKind.CHECKPOINT_CORRUPT,
+                )
+            shutil.rmtree(final_path)
+            _fsync_directory(self._root)
+        self._remove_temporary_sync(checkpoint_id)
+
 
 __all__ = ["LocalCheckpointArtifactStore"]
