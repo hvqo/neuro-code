@@ -50,34 +50,10 @@ jobs:
           tests/test_subagent_tool.py
           tests/test_phase6_refactors.py
           tests/test_daily_workflows_e2e.py
-          tests/test_tui_markdown.py
-          tests/test_tui_fence_cache.py
-          tests/test_tui_fence_presentation.py
-          tests/test_tui_text_arrival.py
-          tests/test_tui_arrival_lifecycle.py
-          tests/test_tui_frame_pacing.py
-          tests/test_tui_empty_identity.py
-          tests/test_tui_empty_reveal.py
+          tests/test_server_contracts.py
+          tests/test_server_rest.py
+          tests/test_server_ws.py
           --durations=25
-
-  terminal-smoke:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    env:
-      NEURO_CODE_RUN_TERMINAL_SMOKE: "1"
-    steps:
-      - uses: actions/checkout@v7.0.0
-      - uses: astral-sh/setup-uv@v8.3.2
-        with:
-          version: "0.11.29"
-          python-version: "3.12"
-          enable-cache: true
-      - run: uv sync --extra dev --locked
-      - run: uv run pytest tests/test_terminal_smoke.py --durations=25
 
   quality:
     runs-on: ubuntu-latest
@@ -133,6 +109,7 @@ jobs:
               "neuro_code.application.workflows.planner",
               "neuro_code.application.workflows.result_adoption",
               "neuro_code.application.workflows.writable_subagent",
+              "neuro_code.interfaces.tui",
           )
 
           def exists(name: str) -> bool:

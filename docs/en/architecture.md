@@ -1,8 +1,9 @@
 # Neuro Code Architecture
 
 Neuro Code is a Python-native modular monolith for agentic coding. All inbound
-surfaces (headless CLI, Textual TUI, and partial ACP v1) share one typed,
-event-driven runtime and never assemble concrete infrastructure directly.
+surfaces (headless CLI, local Desktop Server HTTP+WS daemon, and partial ACP v1)
+share one typed, event-driven runtime and never assemble concrete infrastructure
+directly.
 
 Public identifiers follow the Neuro Code namespace
 ([ADR 0013](adr/0013-neuro-code-namespace.md)).
@@ -11,8 +12,9 @@ Public identifiers follow the Neuro Code namespace
 
 **Owned by Neuro Code**
 
-- Local coding-agent orchestration: CLI, Textual TUI, and partial ACP v1
-  endpoints (`stdio` and bounded WebSocket bridge).
+- Local coding-agent orchestration: headless CLI, loopback Desktop Server
+  (`neuro-code server` paired with the Electron + React/TS app in `desktop/`),
+  and partial ACP v1 endpoints (`stdio` and bounded WebSocket bridge).
 - Agent turn loop, tool scheduling, permission policy/approval, workspace path
   enforcement, OS child sandboxes, and background/interactive terminal process
   trees.
@@ -48,7 +50,7 @@ Layer boundaries and acyclicity are enforced statically by AST checks in
 | Ports | `neuro_code.application.ports` | Narrow typed contracts for outbound/inbound seams | `ports`, `domain`, `shared` |
 | Application | `neuro_code.application` | Runtime loop, sessions, permissions, memory, workflows | `application`, `ports`, `domain`, `shared` |
 | Infrastructure | `neuro_code.infrastructure` | Providers, SQLite/JSON stores, tools, OS sandboxes, Git/LSP/MCP/web | `infrastructure`, `ports`, `domain`, `shared` |
-| Interfaces | `neuro_code.interfaces` | Inbound `cli`, `tui`, and `acp` adapters | `interfaces`, `application`, `ports`, `domain`, `shared` |
+| Interfaces | `neuro_code.interfaces` | Inbound `cli`, `server`, and `acp` adapters | `interfaces`, `application`, `ports`, `domain`, `shared` |
 | Bootstrap | `neuro_code.bootstrap` | Config loading, factories, `ApplicationComposition`, entrypoints | All layers |
 | Shared | `neuro_code.shared` | Cross-cutting primitives (`errors`, `async_utils`, `redaction`, `limits`, `ui_language`) | `shared` |
 
@@ -152,7 +154,7 @@ Auxiliary local stores remain decoupled behind application ports:
 `FileToolOutputArtifactStore` (bounded large tool outputs),
 `SqliteManagedWorktreeStore` (managed Git worktree metadata),
 `JsonProviderSettingsStore` (user-managed provider profiles/credentials), and
-`JsonUiPreferencesStore` (TUI preferences/themes).
+`JsonUiPreferencesStore` (desktop UI preferences/themes).
 
 ## Extension & Integration Mechanisms
 
@@ -169,8 +171,8 @@ Auxiliary local stores remain decoupled behind application ports:
 - **Managed Git worktrees**: `WorktreeApplicationService`
   (`neuro_code.application.worktrees.service`) manages isolated Git worktrees
   for parallel workspace tasks with cross-process SQLite coordination.
-- **Read-only parallel subagents**: Main agents, CLI (`neuro subagent`), TUI
-  (`/subagent`), and ACP share one isolated read-only subagent runtime
+- **Read-only parallel subagents**: Main agents, CLI (`neuro subagent`),
+  Desktop Server, and ACP share one isolated read-only subagent runtime
   (`depth=1`, non-recursive, workspace/sandbox-capped) with resume/fork/delete
   lifecycle controls.
 - **MCP**: User/project `[mcp.servers.<name>]` config and ACP session-owned MCP

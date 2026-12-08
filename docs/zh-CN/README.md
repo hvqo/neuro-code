@@ -7,7 +7,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-2F5D50.svg)](../../LICENSE)
 [![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](#项目状态)
 
-Neuro Code 是一个 Python 原生的终端 Coding Agent。它通过模型驱动的工作流帮助开发者理解、修改和测试代码库，同时将本地操作置于明确的工作区、权限和沙箱边界之内。
+Neuro Code 是一个 Python 原生的 Coding Agent，提供本地桌面端（Electron + React/TS）、本地 HTTP/WebSocket Daemon（`neuro-code server`）、无头 CLI 以及 partial ACP v1 接入。它通过模型驱动的工作流帮助开发者理解、修改和测试代码库，同时将本地操作置于明确的工作区、权限和沙箱边界之内。
 
 命名的 provider profile 和持久会话，让工作流可以在受支持的模型服务之间灵活切换，而不必将运行时绑定到单一托管 provider。
 
@@ -15,17 +15,13 @@ Neuro Code 是一个 Python 原生的终端 Coding Agent。它通过模型驱动
 >
 > 本页是**中文产品概览**；完整使用手册与内部工程文档统一以英文维护在 `docs/en/` 下：
 >
-> - 完整使用手册（安装、TUI、后台任务、OS 沙箱、Provider、LSP、ACP）：[`docs/en/README.md`](../en/README.md)
+> - 完整使用手册（安装、后台任务、OS 沙箱、Provider、LSP、ACP）：[`docs/en/README.md`](../en/README.md)
 > - 高层架构与安全边界：[`docs/en/architecture.md`](../en/architecture.md)
-
-<p align="center">
-  <img src="../NeuroCode.png" alt="Neuro Code 终端界面" width="90%">
-</p>
 
 ## 为什么选择 Neuro Code？
 
 - **Agentic coding workflow** — 从一次提示开始，在同一个 agent loop 中完成仓库检查、受边界约束的文件修改、命令执行和迭代反馈。
-- **Provider flexibility** — 通过命名 profile 连接受支持的模型服务，并可按次运行或在 TUI 中切换活动 profile。
+- **Provider flexibility** — 通过命名 profile 连接受支持的模型服务，并可按次运行或在桌面端设置页切换活动 profile。
 - **Explicit control** — 副作用工具经过权限策略和工作区检查；可选的 OS 级子进程 sandbox 会约束已获批准的本地操作。
 - **Durable sessions** — 基于 SQLite 的会话支持继续、搜索、重命名、分叉和导出；恢复时会校验工作区、provider 和 sandbox 关联。
 
@@ -37,13 +33,15 @@ Neuro Code 目前处于 pre-alpha 阶段，当前应从源码 checkout 运行。
 git clone https://github.com/hvqo/neuro-code.git
 cd neuro-code
 uv sync --extra dev
-uv run neuro
+uv run neuro-code -p "Explain this repository"
 ```
 
-首次交互式启动时，如果没有已就绪的 profile，会打开 provider 设置。当前目录会作为工作区。配置好 provider profile 后，可以使用以下命令运行无头 prompt：
+也可以启动本地桌面端应用（自动拉起 `neuro-code server` 本地回环服务，可在设置页直接配置模型供应商）：
 
 ```bash
-uv run neuro-code -p "Explain this repository"
+cd desktop
+npm install
+npm run dev
 ```
 
 ### 构建的预览候选产物
@@ -70,17 +68,16 @@ uv run neuro-code code --verify-command "uv run ruff check ."
 工具的权限、工作区、sandbox、取消和事件流水线。只接受现有已识别的 `pytest` 与静态检查
 命令族；未知、格式错误或超出大小限制的命令会在执行前拒绝。本选项必须由用户显式提供，
 不会发现测试、推断要求、检测框架，也不提供专用测试运行器。通用成功结果只表示当前工作区
-中的已识别命令成功，不表示所有相关测试都已执行，也不表示请求的行为已得到完整验证。普通
-TUI 启动也通过共享的应用设置边界使用该选项；本切片不向 ACP 暴露该选项。
+中的已识别命令成功，不表示所有相关测试都已执行，也不表示请求的行为已得到完整验证。本切片不向 ACP 暴露该选项。
 
 ## 核心能力
 
-- **Coding workflow** — 无头 prompt 和 Textual TUI 共享同一个事件驱动运行时。内置工具覆盖受边界约束的文件查看与搜索、`apply_patch` 与精确 `search_replace` 编辑、工作区 `/undo` 回退、Bash、后台任务与计划。
+- **Coding workflow** — 桌面端、本地服务、无头 CLI 与 ACP 共享同一个事件驱动运行时。内置工具覆盖受边界约束的文件查看与搜索、`write_file`、`apply_patch` 与精确 `search_replace` 编辑、工作区 `/undo` 回退、Bash、后台任务与计划。
 - **Model providers** — 命名 profile 使用 OpenAI Responses、OpenAI-compatible Chat、Anthropic Messages 或 Gemini 适配器，并执行 provider 和 model 级别的能力检查。
 - **Tools** — 内置仓库和 shell 工具；在受支持配置下，还可使用可选的 web search、公开网页获取、只读 LSP，以及通过用户/项目 `[mcp.servers.<name>]` 或 ACP 接入的 MCP 服务器。
 - **Sessions & memory** — 基于 SQLite 的会话支持恢复、工作区范围内的搜索、标题、分叉、Markdown/JSON 导出、持久化计划/任务元数据、跨会话 Project Memory 提取与召回，以及长对话自动上下文压缩。
-- **TUI** — Textual 界面提供流式对话、provider 和 session 选择器、审批提示、斜杠命令（包含 `/undo`、`/subagent`、`/trace`、`/sessions`）、Markdown 渲染以及持久化的 UI 偏好设置。
-- **Read-only subagents** — 主 Agent 可在单轮工具批次内自主并发调用只读 `subagent` 工具开展多模块代码调研，并与 CLI `neuro subagent`、TUI `/subagent`、ACP 扩展共享统一的隔离执行与生命周期控制（resume/fork/delete），严格遵循只读、depth=1 非递归、工作区和 sandbox 上限。
+- **Desktop & Local Server** — `neuro-code server` 提供仅限回环地址的鉴权 HTTP + WebSocket 契约接口（`contracts/server-schemas.json`），配合 `desktop/` 下的 Electron + React/TS 桌面端提供流式对话、内联审批、Diff/终端/计划/追踪工作台与全屏设置页。
+- **Read-only subagents** — 主 Agent 可在单轮工具批次内自主并发调用只读 `subagent` 工具开展多模块代码调研，并与 CLI `neuro subagent`、ACP 扩展共享统一的隔离执行与生命周期控制（resume/fork/delete），严格遵循只读、depth=1 非递归、工作区和 sandbox 上限。
 
 ## 安全与控制
 
@@ -119,7 +116,7 @@ neuro
 
 ## 项目状态
 
-Neuro Code 处于 **pre-alpha** 阶段。当前源码树已包含 CLI 和无头运行时、Textual TUI、命名 provider profile、本地工具、SQLite session、权限与 sandbox 控制、MCP 连接以及 partial ACP 的已实现切片。
+Neuro Code 处于 **pre-alpha** 阶段。当前源码树已包含桌面端应用（`desktop/`）、本地 HTTP/WebSocket Daemon（`neuro-code server`）、无头 CLI 运行时、命名 provider profile、本地工具、SQLite session、权限与 sandbox 控制、MCP 连接以及 partial ACP 的已实现切片。
 
 Provider/model 兼容性、平台 sandbox 覆盖范围和协议能力仍在演进。当前边界与扩展机制请查看[架构说明](../en/architecture.md)。
 
