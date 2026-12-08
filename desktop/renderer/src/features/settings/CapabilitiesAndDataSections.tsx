@@ -581,18 +581,12 @@ export function ShortcutsSection() {
       <SettingsGroup>
         {shortcuts.map((row) => (
           <div key={row.label} className="flex items-center justify-between gap-4 px-4 py-3">
-            <span className="text-[14px]">{row.label}</span>
-            <div className="flex items-center gap-1">
+            <span className="text-[13.5px]" style={{ color: 'var(--text-primary)' }}>
+              {row.label}
+            </span>
+            <div className="flex items-center gap-1.5">
               {row.keys.map((key) => (
-                <kbd
-                  key={key}
-                  className="rounded-lg border px-2 py-0.5 font-mono text-xs font-medium"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
+                <kbd key={key} className="neuro-shortcut-kbd">
                   {key}
                 </kbd>
               ))}

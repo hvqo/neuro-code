@@ -532,10 +532,10 @@ export function ConversationPane() {
 
       {/* Floating frosted acrylic Composer dock hovering over scrolled conversation */}
       <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-6"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10"
         style={{
           background:
-            'linear-gradient(to bottom, var(--composer-fade-top) 0%, var(--composer-fade-bottom) 68%)',
+            'linear-gradient(to bottom, var(--composer-fade-top) 0%, var(--composer-fade-mid) 42%, var(--composer-fade-bottom) 85%)',
         }}
       >
         <div className="pointer-events-auto">

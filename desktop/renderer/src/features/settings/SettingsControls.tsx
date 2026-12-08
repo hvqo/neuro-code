@@ -1,4 +1,11 @@
+import { Check, ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
+import {
+  DropdownContent,
+  DropdownItem,
+  DropdownRoot,
+  DropdownTrigger,
+} from '../../design-system/primitives';
 
 export function SettingsPageHeader({ title, subtitle }: { title: string; subtitle: string }) {
   return (
@@ -41,7 +48,7 @@ export function SettingsGroup({
         </h2>
       ) : null}
       <div
-        className="divide-y rounded-[14px]"
+        className="neuro-settings-group overflow-hidden rounded-[14px]"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           boxShadow: 'var(--shadow-card)',
@@ -69,7 +76,6 @@ export function SettingsRow({
       className={`px-4 py-3.5 ${
         vertical ? 'flex flex-col gap-3' : 'flex flex-wrap items-center justify-between gap-4'
       }`}
-      style={{ borderColor: 'var(--border-hairline)' }}
     >
       <div className="min-w-0 flex-1">
         <div className="font-medium" style={{ fontSize: 'var(--font-settings-group)' }}>
@@ -174,39 +180,72 @@ export function MonochromeSelect<T extends string>({
   options,
   ariaLabel,
   disabled,
+  fullWidth = false,
+  mono = false,
   onChange,
 }: {
   value: T;
   options: Array<{ value: T; label: string }>;
   ariaLabel: string;
   disabled?: boolean;
+  fullWidth?: boolean;
+  mono?: boolean;
   onChange: (next: T) => void;
 }) {
+  const selected = options.find((opt) => opt.value === value) ?? options[0];
+
   return (
-    <select
-      aria-label={ariaLabel}
-      value={value}
-      disabled={disabled}
-      onChange={(e) => onChange(e.target.value as T)}
-      className="cursor-pointer rounded-[10px] px-3 py-1.5 text-[13px] font-medium outline-none transition-[background-color,box-shadow] duration-150 hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
-      style={{
-        backgroundColor: 'var(--bg-surface-subtle)',
-        color: 'var(--text-primary)',
-        boxShadow: 'var(--shadow-card)',
-      }}
-    >
-      {options.map((opt) => (
-        <option
-          key={opt.value}
-          value={opt.value}
+    <DropdownRoot>
+      <DropdownTrigger asChild>
+        <button
+          type="button"
+          aria-label={ariaLabel}
+          disabled={disabled}
+          className={`inline-flex cursor-pointer items-center justify-between gap-2 rounded-[10px] px-3 py-1.5 text-[13px] font-medium tracking-[-0.01em] outline-none transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.98] hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50 ${
+            fullWidth ? 'w-full py-2' : 'min-w-[116px]'
+          } ${mono ? 'font-mono text-[12.5px]' : ''}`}
           style={{
-            backgroundColor: 'var(--bg-canvas)',
+            backgroundColor: 'var(--bg-surface-subtle)',
             color: 'var(--text-primary)',
+            boxShadow: 'var(--shadow-card)',
           }}
         >
-          {opt.label}
-        </option>
-      ))}
-    </select>
+          <span className="truncate">{selected?.label ?? value}</span>
+          <ChevronDown
+            className="h-3.5 w-3.5 shrink-0"
+            style={{ color: 'var(--text-muted)' }}
+          />
+        </button>
+      </DropdownTrigger>
+      <DropdownContent
+        align={fullWidth ? 'start' : 'end'}
+        sideOffset={6}
+        className="max-h-64 min-w-[168px] overflow-y-auto"
+      >
+        {options.map((opt) => {
+          const active = opt.value === value;
+          return (
+            <DropdownItem
+              key={opt.value}
+              onSelect={() => onChange(opt.value)}
+              className={mono ? 'font-mono text-[12.5px]' : ''}
+            >
+              <span
+                className="truncate"
+                style={{
+                  fontWeight: active ? 500 : 400,
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                {opt.label}
+              </span>
+              {active ? (
+                <Check className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-primary)' }} />
+              ) : null}
+            </DropdownItem>
+          );
+        })}
+      </DropdownContent>
+    </DropdownRoot>
   );
 }

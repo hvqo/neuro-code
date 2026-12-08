@@ -636,31 +636,21 @@ export function ProvidersSection({
           >
             {/* Service Preset */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="block space-y-1">
+              <div className="block space-y-1">
                 <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                   {t('settings.providers.preset')}
                 </span>
-                <select
+                <MonochromeSelect
+                  ariaLabel={t('settings.providers.preset')}
                   value={form.serviceId}
-                  onChange={(e) => applyServicePreset(e.target.value)}
-                  className="w-full rounded-xl border px-3 py-2 text-[13.5px] outline-none"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {services.map((svc) => (
-                    <option
-                      key={svc.service_id}
-                      value={svc.service_id}
-                      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
-                    >
-                      {svc.display_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  fullWidth
+                  options={services.map((svc) => ({
+                    value: svc.service_id,
+                    label: svc.display_name,
+                  }))}
+                  onChange={(next) => applyServicePreset(next)}
+                />
+              </div>
 
               <label className="block space-y-1">
                 <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
@@ -683,61 +673,41 @@ export function ProvidersSection({
 
             {/* Endpoint Variant (when service has multiple regions/plans) */}
             {selectedService?.endpoint_variants && selectedService.endpoint_variants.length > 0 ? (
-              <label className="block space-y-1">
+              <div className="block space-y-1">
                 <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                   {t('settings.providers.endpointVariant')}
                 </span>
-                <select
+                <MonochromeSelect
+                  ariaLabel={t('settings.providers.endpointVariant')}
                   value={form.variantId}
-                  onChange={(e) => applyVariant(e.target.value)}
-                  className="w-full rounded-xl border px-3 py-2 text-[13.5px] outline-none"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {selectedService.endpoint_variants.map((variant) => (
-                    <option
-                      key={variant.variant_id}
-                      value={variant.variant_id}
-                      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
-                    >
-                      {variant.display_name}
-                      {variant.region ? ` (${variant.region})` : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  fullWidth
+                  options={selectedService.endpoint_variants.map((variant) => ({
+                    value: variant.variant_id,
+                    label: `${variant.display_name}${variant.region ? ` (${variant.region})` : ''}`,
+                  }))}
+                  onChange={(next) => applyVariant(next)}
+                />
+              </div>
             ) : null}
 
             {/* Protocol & Model */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="block space-y-1">
+              <div className="block space-y-1">
                 <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                   {t('settings.providers.protocol')}
                 </span>
-                <select
+                <MonochromeSelect
+                  ariaLabel={t('settings.providers.protocol')}
                   value={form.protocol}
-                  onChange={(e) => applyProtocol(e.target.value as ProtocolOption)}
-                  className="w-full rounded-xl border px-3 py-2 font-mono text-[13px] outline-none"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {availableProtocols.map((proto) => (
-                    <option
-                      key={proto}
-                      value={proto}
-                      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
-                    >
-                      {proto}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  fullWidth
+                  mono
+                  options={availableProtocols.map((proto) => ({
+                    value: proto,
+                    label: proto,
+                  }))}
+                  onChange={(next) => applyProtocol(next as ProtocolOption)}
+                />
+              </div>
 
               <label className="block space-y-1">
                 <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
@@ -833,40 +803,22 @@ export function ProvidersSection({
                 />
               </label>
 
-              <label className="block space-y-1">
+              <div className="block space-y-1">
                 <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                   {t('settings.providers.proxyMode')}
                 </span>
-                <select
+                <MonochromeSelect
+                  ariaLabel={t('settings.providers.proxyMode')}
                   value={form.proxyMode}
-                  onChange={(e) => setForm({ ...form, proxyMode: e.target.value as ProxyOption })}
-                  className="w-full rounded-xl border px-3 py-2 text-[13.5px] outline-none"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface-subtle)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <option
-                    value="environment"
-                    style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
-                  >
-                    Environment (HTTP_PROXY)
-                  </option>
-                  <option
-                    value="direct"
-                    style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
-                  >
-                    Direct (No Proxy)
-                  </option>
-                  <option
-                    value="explicit"
-                    style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
-                  >
-                    Explicit Env Var
-                  </option>
-                </select>
-              </label>
+                  fullWidth
+                  options={[
+                    { value: 'environment' as ProxyOption, label: 'Environment (HTTP_PROXY)' },
+                    { value: 'direct' as ProxyOption, label: 'Direct (No Proxy)' },
+                    { value: 'explicit' as ProxyOption, label: 'Explicit Env Var' },
+                  ]}
+                  onChange={(next) => setForm({ ...form, proxyMode: next })}
+                />
+              </div>
             </div>
 
             {form.proxyMode === 'explicit' ? (
