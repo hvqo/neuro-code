@@ -69,7 +69,7 @@ Permissions, workspace identity, and sandbox policy remain separate decisions. S
 
 Neuro Code is **pre-alpha**. The current source tree includes implemented slices for the CLI and headless runtime, Textual TUI, named provider profiles, local tools, SQLite sessions, permission and sandbox controls, MCP connections, and partial ACP.
 
-Provider/model compatibility, platform sandbox coverage, and protocol surface are still evolving. Check the [compatibility matrix](docs/en/compatibility-matrix.md) for current support boundaries and the [development plan](docs/en/rewrite-plan.md) for the roadmap.
+Provider/model compatibility, platform sandbox coverage, and protocol surface are still evolving. Check the [architecture](docs/en/architecture.md) and [compatibility matrix](docs/en/compatibility-matrix.md) for current support boundaries.
 
 ## Documentation
 
@@ -78,7 +78,6 @@ Provider/model compatibility, platform sandbox coverage, and protocol surface ar
 | Product guide | [docs/en/README.md](docs/en/README.md) | [docs/zh-CN/README.md](docs/zh-CN/README.md) |
 | Architecture | [Architecture](docs/en/architecture.md) | [架构](docs/zh-CN/architecture.md) |
 | Compatibility | [Compatibility matrix](docs/en/compatibility-matrix.md) | [兼容性矩阵](docs/zh-CN/compatibility-matrix.md) |
-| Roadmap | [Development plan](docs/en/rewrite-plan.md) | [开发计划](docs/zh-CN/rewrite-plan.md) |
 | Contributing | [Contributing](docs/en/CONTRIBUTING.md) | [贡献指南](docs/zh-CN/CONTRIBUTING.md) |
 | Architecture decisions | [ADRs](docs/en/adr/) | [ADR](docs/zh-CN/adr/) |
 | Preview candidate | [Release candidate](docs/en/release-candidate.md) | [预览候选](docs/zh-CN/release-candidate.md) |

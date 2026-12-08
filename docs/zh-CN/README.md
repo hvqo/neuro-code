@@ -131,7 +131,7 @@ neuro
 
 Neuro Code 处于 **pre-alpha** 阶段。当前源码树已包含 CLI 和无头运行时、Textual TUI、命名 provider profile、本地工具、SQLite session、权限与 sandbox 控制、MCP 连接以及 partial ACP 的已实现切片。
 
-Provider/model 兼容性、平台 sandbox 覆盖范围和协议能力仍在演进。当前支持边界请查看[兼容性矩阵](compatibility-matrix.md)，路线图请查看[开发计划](rewrite-plan.md)。
+Provider/model 兼容性、平台 sandbox 覆盖范围和协议能力仍在演进。当前支持边界请查看[架构](architecture.md)和[兼容性矩阵](compatibility-matrix.md)。
 
 ## 文档
 
@@ -140,7 +140,6 @@ Provider/model 兼容性、平台 sandbox 覆盖范围和协议能力仍在演�
 | 架构 | [架构](architecture.md) | [Architecture](../en/architecture.md) |
 | 兼容性 | [兼容性矩阵](compatibility-matrix.md) | [Compatibility matrix](../en/compatibility-matrix.md) |
 | 预览候选 | [预览候选](release-candidate.md) | [Release candidate](../en/release-candidate.md) |
-| 路线图 | [开发计划](rewrite-plan.md) | [Development plan](../en/rewrite-plan.md) |
 | 贡献 | [贡献指南](CONTRIBUTING.md) | [Contributing](../en/CONTRIBUTING.md) |
 | 架构决策 | [ADR](adr/) | [ADRs](../en/adr/) |
 
