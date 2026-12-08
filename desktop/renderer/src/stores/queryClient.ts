@@ -23,6 +23,7 @@ export const queryKeys = {
   diff: (sessionId: string) => ['session-diff', sessionId] as const,
   undo: (sessionId: string) => ['session-undo', sessionId] as const,
   providers: ['providers'] as const,
+  providerCatalog: ['provider-catalog'] as const,
   settings: ['settings'] as const,
   extensions: ['extensions'] as const,
   trace: (sessionId: string) => ['session-trace', sessionId] as const,

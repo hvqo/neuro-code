@@ -6,12 +6,14 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type {
   DesktopServerConnection,
   NeuroDesktopBridge,
+  SelectAttachmentsResult,
   SelectWorkspaceResult,
 } from './bridge';
 
 const IPC = {
   GET_SERVER_CONNECTION: 'neuro:get-server-connection',
   SELECT_WORKSPACE_DIRECTORY: 'neuro:select-workspace-directory',
+  SELECT_ATTACHMENT_FILES: 'neuro:select-attachment-files',
   OPEN_EXTERNAL: 'neuro:open-external',
   WINDOW_MINIMIZE: 'neuro:window-minimize',
   WINDOW_TOGGLE_MAXIMIZE: 'neuro:window-toggle-maximize',
@@ -25,6 +27,8 @@ const bridge: NeuroDesktopBridge = {
     ipcRenderer.invoke(IPC.GET_SERVER_CONNECTION),
   selectWorkspaceDirectory: (): Promise<SelectWorkspaceResult> =>
     ipcRenderer.invoke(IPC.SELECT_WORKSPACE_DIRECTORY),
+  selectAttachmentFiles: (): Promise<SelectAttachmentsResult> =>
+    ipcRenderer.invoke(IPC.SELECT_ATTACHMENT_FILES),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke(IPC.OPEN_EXTERNAL, url),
   windowControls: {
     minimize: (): Promise<void> => ipcRenderer.invoke(IPC.WINDOW_MINIMIZE),

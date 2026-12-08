@@ -1,6 +1,8 @@
 import type {
   CompactSessionResponse,
+  CreatePermissionRuleRequest,
   CreateProjectRequest,
+  CreateProviderRequest,
   CreateSessionRequest,
   CreateSessionResponse,
   CreateTerminalRequest,
@@ -11,7 +13,10 @@ import type {
   HealthResponse,
   ProjectListResponse,
   ProjectSummarySchema,
+  ProviderCatalogResponse,
   ProviderListResponse,
+  ProviderProfileSchema,
+  ProviderTestResponse,
   SessionDetailResponse,
   SessionDiffResponse,
   SessionListResponse,
@@ -24,6 +29,7 @@ import type {
   UndoExecuteResponse,
   UndoStateResponse,
   UpdateProjectRequest,
+  UpdateProviderRequest,
   UpdateSessionRequest,
   UpdateSettingsRequest,
   WorkspaceMetadataResponse,
@@ -87,11 +93,17 @@ export class DesktopHttpClient {
       bodyText = JSON.stringify(options.body);
     }
 
-    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: bodyText,
-    });
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: bodyText,
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new DesktopApiError(0, 'network_error', `Backend unreachable: ${detail}`);
+    }
 
     if (!response.ok) {
       let code = 'http_error';
@@ -231,21 +243,62 @@ export class DesktopHttpClient {
     );
   }
 
-  // Providers, Settings, Extensions & Trace
+  // Providers (catalog, CRUD, test, active switch)
+  getProviderCatalog(): Promise<ProviderCatalogResponse> {
+    return this.request<ProviderCatalogResponse>('GET', '/api/v1/providers/catalog');
+  }
+
   listProviders(): Promise<ProviderListResponse> {
     return this.request<ProviderListResponse>('GET', '/api/v1/providers');
+  }
+
+  createProvider(body: CreateProviderRequest): Promise<ProviderProfileSchema> {
+    return this.request<ProviderProfileSchema>('POST', '/api/v1/providers', { body });
+  }
+
+  updateProvider(name: string, body: UpdateProviderRequest): Promise<ProviderProfileSchema> {
+    return this.request<ProviderProfileSchema>(
+      'PATCH',
+      `/api/v1/providers/${encodeURIComponent(name)}`,
+      { body },
+    );
+  }
+
+  deleteProvider(name: string): Promise<void> {
+    return this.request<void>('DELETE', `/api/v1/providers/${encodeURIComponent(name)}`, {
+      expectEmpty: true,
+    });
+  }
+
+  testProvider(name: string): Promise<ProviderTestResponse> {
+    return this.request<ProviderTestResponse>(
+      'POST',
+      `/api/v1/providers/${encodeURIComponent(name)}/test`,
+    );
   }
 
   switchActiveProvider(body: SwitchProviderRequest): Promise<SwitchProviderResponse> {
     return this.request<SwitchProviderResponse>('PUT', '/api/v1/providers/active', { body });
   }
 
+  // Settings, Permission Rules, Extensions & Trace
   getSettings(): Promise<SettingsResponse> {
     return this.request<SettingsResponse>('GET', '/api/v1/settings');
   }
 
   updateSettings(body: UpdateSettingsRequest): Promise<SettingsResponse> {
     return this.request<SettingsResponse>('PATCH', '/api/v1/settings', { body });
+  }
+
+  addPermissionRule(body: CreatePermissionRuleRequest): Promise<SettingsResponse> {
+    return this.request<SettingsResponse>('POST', '/api/v1/settings/permission-rules', { body });
+  }
+
+  deletePermissionRule(index: number): Promise<SettingsResponse> {
+    return this.request<SettingsResponse>(
+      'DELETE',
+      `/api/v1/settings/permission-rules/${encodeURIComponent(String(index))}`,
+    );
   }
 
   getExtensions(): Promise<ExtensionsResponse> {
@@ -259,7 +312,7 @@ export class DesktopHttpClient {
     );
   }
 
-  // Interactive terminal creation
+  // Terminals
   createTerminal(body: CreateTerminalRequest = {}): Promise<TerminalSessionResponse> {
     return this.request<TerminalSessionResponse>('POST', '/api/v1/terminals', { body });
   }

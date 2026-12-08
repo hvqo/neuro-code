@@ -67,7 +67,9 @@ export interface NeuroCodeDesktopServerContracts {
   CompactionStartedPayload?: CompactionStartedPayload;
   ContextUsageSchema?: ContextUsageSchema;
   ContextUsageUpdatedPayload?: ContextUsageUpdatedPayload;
+  CreatePermissionRuleRequest?: CreatePermissionRuleRequest;
   CreateProjectRequest?: CreateProjectRequest;
+  CreateProviderRequest?: CreateProviderRequest;
   CreateSessionRequest?: CreateSessionRequest;
   CreateSessionResponse?: CreateSessionResponse;
   CreateTerminalRequest?: CreateTerminalRequest;
@@ -83,6 +85,7 @@ export interface NeuroCodeDesktopServerContracts {
   HealthResponse?: HealthResponse;
   LspExtensionSchema?: LspExtensionSchema;
   McpExtensionSchema?: McpExtensionSchema;
+  PermissionRuleSchema?: PermissionRuleSchema;
   PingClientCommand?: PingClientCommand;
   PlanStepSchema?: PlanStepSchema;
   PlanUpdatedPayload?: PlanUpdatedPayload;
@@ -91,8 +94,12 @@ export interface NeuroCodeDesktopServerContracts {
   ProjectSummarySchema?: ProjectSummarySchema;
   PromptAttachmentSchema?: PromptAttachmentSchema;
   PromptClientCommand?: PromptClientCommand;
+  ProviderCatalogResponse?: ProviderCatalogResponse;
+  ProviderCatalogServiceSchema?: ProviderCatalogServiceSchema;
+  ProviderEndpointVariantSchema?: ProviderEndpointVariantSchema;
   ProviderListResponse?: ProviderListResponse;
   ProviderProfileSchema?: ProviderProfileSchema;
+  ProviderTestResponse?: ProviderTestResponse;
   ReasoningDeltaPayload?: ReasoningDeltaPayload;
   ServerEventEnvelope?: ServerEventEnvelope;
   ServerReadyEvent?: ServerReadyEvent;
@@ -137,6 +144,7 @@ export interface NeuroCodeDesktopServerContracts {
   UndoExecuteResponse?: UndoExecuteResponse;
   UndoStateResponse?: UndoStateResponse;
   UpdateProjectRequest?: UpdateProjectRequest;
+  UpdateProviderRequest?: UpdateProviderRequest;
   UpdateSessionRequest?: UpdateSessionRequest;
   UpdateSettingsRequest?: UpdateSettingsRequest;
   UserInputOptionSchema?: UserInputOptionSchema;
@@ -275,6 +283,16 @@ export interface ContextUsageUpdatedPayload {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CreatePermissionRuleRequest".
+ */
+export interface CreatePermissionRuleRequest {
+  effect: 'allow' | 'ask' | 'deny';
+  operation?: string | null;
+  path_pattern?: string | null;
+  pattern: string;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "CreateProjectRequest".
  */
 export interface CreateProjectRequest {
@@ -283,10 +301,33 @@ export interface CreateProjectRequest {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CreateProviderRequest".
+ */
+export interface CreateProviderRequest {
+  api_key: string;
+  base_url: string;
+  context_window_tokens?: number | null;
+  dialect?: 'standard' | 'xai' | 'deepseek-v4' | 'kimi' | 'glm' | 'minimax';
+  make_default?: boolean;
+  model: string;
+  name: string;
+  protocol:
+    | 'openai-chat'
+    | 'openai-responses'
+    | 'anthropic-messages'
+    | 'gemini-generate-content'
+    | 'gemini-interactions';
+  proxy_mode?: ('environment' | 'direct' | 'explicit') | null;
+  proxy_url_env?: string | null;
+  service_id?: string | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "CreateSessionRequest".
  */
 export interface CreateSessionRequest {
   project_id?: string | null;
+  title?: string | null;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -310,6 +351,7 @@ export interface SessionSummarySchema {
   provider: string;
   sandbox_profile?: string | null;
   snippet?: string | null;
+  title?: string | null;
   updated_at: string;
   [k: string]: unknown;
 }
@@ -483,6 +525,19 @@ export interface HealthResponse {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "PermissionRuleSchema".
+ */
+export interface PermissionRuleSchema {
+  editable?: boolean;
+  effect: 'allow' | 'ask' | 'deny';
+  index: number;
+  operation?: string | null;
+  path_pattern?: string | null;
+  pattern: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "PlanStepSchema".
  */
 export interface PlanStepSchema {
@@ -529,6 +584,49 @@ export interface ProjectSummarySchema {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "ProviderCatalogResponse".
+ */
+export interface ProviderCatalogResponse {
+  protocols: string[];
+  services: ProviderCatalogServiceSchema[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "ProviderCatalogServiceSchema".
+ */
+export interface ProviderCatalogServiceSchema {
+  catalog_strategy: string;
+  credential_style: string;
+  default_base_url: string;
+  default_dialect: string;
+  default_protocol: string;
+  dialect_by_protocol: {
+    [k: string]: string;
+  };
+  display_name: string;
+  endpoint_variants?: ProviderEndpointVariantSchema[];
+  service_id: string;
+  static_models?: string[];
+  supported_protocols: string[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "ProviderEndpointVariantSchema".
+ */
+export interface ProviderEndpointVariantSchema {
+  base_url_by_protocol: {
+    [k: string]: string;
+  };
+  billing_plan?: string | null;
+  display_name: string;
+  region?: string | null;
+  variant_id: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "ProviderListResponse".
  */
 export interface ProviderListResponse {
@@ -549,10 +647,30 @@ export interface ProviderProfileSchema {
   context_window_tokens?: number | null;
   credential_configured: boolean;
   default?: boolean;
+  dialect?: string;
+  managed?: boolean;
   model: string;
   name: string;
   protocol: string;
+  proxy_mode?: 'environment' | 'direct' | 'explicit';
+  proxy_url_env?: string | null;
   selected?: boolean;
+  service_id?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "ProviderTestResponse".
+ */
+export interface ProviderTestResponse {
+  error_kind?: string | null;
+  latency_ms: number;
+  message: string;
+  models?: string[];
+  ok: boolean;
+  profile: string;
+  status_code?: number | null;
+  truncated?: boolean;
   [k: string]: unknown;
 }
 /**
@@ -801,12 +919,20 @@ export interface TracePhaseSummarySchema {
  * via the `definition` "SettingsResponse".
  */
 export interface SettingsResponse {
+  font_scale?: 'standard' | 'comfortable' | 'large';
   interaction_mode: 'normal' | 'accept-edits' | 'plan' | 'auto';
+  interactive_terminal_enabled?: boolean;
   language: 'en' | 'zh-CN';
+  permission_rules?: PermissionRuleSchema[];
+  project_memory_enabled?: boolean;
   reasoning_effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-  sandbox_profile: string;
+  sandbox_profile: 'off' | 'workspace' | 'read-only' | 'strict';
+  shell?: string;
+  state_dir?: string;
   syntax_theme: string;
   theme: string;
+  web_fetch_mode?: 'disabled' | 'auto' | 'local' | 'inline';
+  web_search_mode?: 'disabled' | 'auto' | 'inline' | 'sidecar';
   [k: string]: unknown;
 }
 /**
@@ -1037,22 +1163,54 @@ export interface UpdateProjectRequest {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "UpdateProviderRequest".
+ */
+export interface UpdateProviderRequest {
+  api_key?: string | null;
+  base_url?: string | null;
+  clear_context_window_tokens?: boolean;
+  context_window_tokens?: number | null;
+  dialect?: ('standard' | 'xai' | 'deepseek-v4' | 'kimi' | 'glm' | 'minimax') | null;
+  make_default?: boolean | null;
+  model?: string | null;
+  protocol?:
+    | (
+        | 'openai-chat'
+        | 'openai-responses'
+        | 'anthropic-messages'
+        | 'gemini-generate-content'
+        | 'gemini-interactions'
+      )
+    | null;
+  proxy_mode?: ('environment' | 'direct' | 'explicit') | null;
+  proxy_url_env?: string | null;
+  service_id?: string | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "UpdateSessionRequest".
  */
 export interface UpdateSessionRequest {
   clear_project?: boolean;
   project_id?: string | null;
+  title?: string | null;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "UpdateSettingsRequest".
  */
 export interface UpdateSettingsRequest {
+  font_scale?: ('standard' | 'comfortable' | 'large') | null;
   interaction_mode?: ('normal' | 'accept-edits' | 'plan' | 'auto') | null;
+  interactive_terminal_enabled?: boolean | null;
   language?: ('en' | 'zh-CN') | null;
+  project_memory_enabled?: boolean | null;
   reasoning_effort?: ('low' | 'medium' | 'high' | 'xhigh' | 'max') | null;
+  sandbox_profile?: ('off' | 'workspace' | 'read-only' | 'strict') | null;
   syntax_theme?: string | null;
   theme?: string | null;
+  web_fetch_mode?: ('disabled' | 'auto' | 'local' | 'inline') | null;
+  web_search_mode?: ('disabled' | 'auto' | 'inline' | 'sidecar') | null;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema

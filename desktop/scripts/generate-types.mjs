@@ -25,16 +25,17 @@ const BANNER = `/* eslint-disable */
  * Regenerate via:  npm run generate:types
  */`;
 
-function rewriteRefs(node, isDefinitionRoot = false) {
+function rewriteRefs(node, isDefinitionRoot = false, isPropertiesMap = false) {
   if (Array.isArray(node)) {
-    return node.map((item) => rewriteRefs(item, false));
+    return node.map((item) => rewriteRefs(item, false, false));
   }
   if (node !== null && typeof node === 'object') {
     const out = {};
     for (const [key, value] of Object.entries(node)) {
-      if (key === 'title' && !isDefinitionRoot) {
-        // Strip Pydantic's per-field titles so json-schema-to-typescript does
-        // not emit redundant scalar aliases like ApprovalId1 / Type4.
+      if (key === 'title' && !isDefinitionRoot && !isPropertiesMap) {
+        // Strip Pydantic's per-field schema annotation titles (never property names
+        // inside a `properties` map!) so json-schema-to-typescript does not emit
+        // redundant scalar aliases like ApprovalId1 / Type4.
         continue;
       }
       if (key === '$ref' && typeof value === 'string' && value.startsWith('#/$defs/')) {
@@ -42,11 +43,13 @@ function rewriteRefs(node, isDefinitionRoot = false) {
       } else if (key === '$defs' && value !== null && typeof value === 'object') {
         const defs = {};
         for (const [defName, defSchema] of Object.entries(value)) {
-          defs[defName] = rewriteRefs(defSchema, true);
+          defs[defName] = rewriteRefs(defSchema, true, false);
         }
         out.definitions = defs;
+      } else if (key === 'properties' && value !== null && typeof value === 'object') {
+        out[key] = rewriteRefs(value, false, true);
       } else {
-        out[key] = rewriteRefs(value, false);
+        out[key] = rewriteRefs(value, false, false);
       }
     }
     return out;

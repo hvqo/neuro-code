@@ -170,7 +170,7 @@ describe('Composer', () => {
   const baseProps = {
     workspace: {
       workspace: 'D:/PyCharmProject/neuro-code',
-      sandbox_profile: 'workspace-write',
+      sandbox_profile: 'workspace' as const,
       interaction_mode: 'normal' as const,
       reasoning_effort: 'high' as const,
       selected_provider: 'openai',
@@ -188,7 +188,7 @@ describe('Composer', () => {
       interaction_mode: 'normal' as const,
       language: 'en' as const,
       reasoning_effort: 'high' as const,
-      sandbox_profile: 'workspace-write',
+      sandbox_profile: 'workspace' as const,
       syntax_theme: 'github-light',
       theme: 'light',
     },

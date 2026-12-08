@@ -2,13 +2,19 @@
  * Strict allowlisted IPC handlers between renderer and Electron main process.
  */
 
+import path from 'node:path';
 import { type BrowserWindow, dialog, ipcMain, shell } from 'electron';
-import type { DesktopServerConnection, SelectWorkspaceResult } from './bridge';
+import type {
+  DesktopServerConnection,
+  SelectAttachmentsResult,
+  SelectWorkspaceResult,
+} from './bridge';
 import type { PythonServerSidecar } from './sidecar';
 
 export const IPC_CHANNELS = {
   GET_SERVER_CONNECTION: 'neuro:get-server-connection',
   SELECT_WORKSPACE_DIRECTORY: 'neuro:select-workspace-directory',
+  SELECT_ATTACHMENT_FILES: 'neuro:select-attachment-files',
   OPEN_EXTERNAL: 'neuro:open-external',
   WINDOW_MINIMIZE: 'neuro:window-minimize',
   WINDOW_TOGGLE_MAXIMIZE: 'neuro:window-toggle-maximize',
@@ -57,6 +63,34 @@ export function registerIpcHandlers(
         workspace: selected,
         connection,
       };
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.SELECT_ATTACHMENT_FILES,
+    async (): Promise<SelectAttachmentsResult> => {
+      const win = getWindow();
+      const connection = sidecar.getConnection();
+      const options: Electron.OpenDialogOptions = {
+        defaultPath: connection.workspace,
+        properties: ['openFile', 'multiSelections'],
+        title: 'Attach Files',
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+      if (result.canceled || result.filePaths.length === 0) {
+        return { cancelled: true, paths: [] };
+      }
+      const workspaceRoot = path.resolve(connection.workspace);
+      const formatted = result.filePaths.map((filePath) => {
+        const relative = path.relative(workspaceRoot, path.resolve(filePath));
+        if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) {
+          return relative.replace(/\\/g, '/');
+        }
+        return filePath;
+      });
+      return { cancelled: false, paths: formatted };
     },
   );
 

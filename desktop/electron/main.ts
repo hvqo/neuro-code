@@ -2,21 +2,51 @@
  * Minimal Electron main process shell for Neuro Code Desktop.
  *
  * Owns only window creation, security hardening, cross-platform title bar
- * adaptation, allowlisted IPC registration, and Python sidecar lifecycle.
+ * adaptation, allowlisted IPC registration, privileged `app://` protocol
+ * serving for production bundles, and Python sidecar lifecycle.
  */
 
 import path from 'node:path';
-import { BrowserWindow, app, shell } from 'electron';
+import { pathToFileURL } from 'node:url';
+import { BrowserWindow, app, net, protocol, shell } from 'electron';
 import { isSafeExternalUrl, registerIpcHandlers } from './ipc';
 import { PythonServerSidecar } from './sidecar';
 
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'app',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
 let mainWindow: BrowserWindow | null = null;
 const initialWorkspace = process.env.NEURO_WORKSPACE?.trim() || path.resolve(__dirname, '../..');
+const distRoot = path.resolve(__dirname, '../dist');
 const sidecar = new PythonServerSidecar({
   workspace: initialWorkspace,
   sandbox: process.env.NEURO_SANDBOX?.trim() || undefined,
   repoRoot: path.resolve(__dirname, '../..'),
 });
+
+function registerAppProtocol(): void {
+  protocol.handle('app', (request) => {
+    const parsed = new URL(request.url);
+    const relativePath = decodeURIComponent(parsed.pathname).replace(/^\/+/, '') || 'index.html';
+    const resolved = path.resolve(distRoot, relativePath);
+    // Strict containment check prevents traversal outside dist/.
+    const rel = path.relative(distRoot, resolved);
+    if (rel.startsWith('..') || path.isAbsolute(rel)) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    return net.fetch(pathToFileURL(resolved).toString());
+  });
+}
 
 function createMainWindow(): BrowserWindow {
   const isMac = process.platform === 'darwin';
@@ -63,7 +93,7 @@ function createMainWindow(): BrowserWindow {
     if (devUrl && targetUrl.startsWith(devUrl)) {
       return;
     }
-    if (targetUrl.startsWith('file://')) {
+    if (targetUrl.startsWith('app://neuro-code/')) {
       return;
     }
     event.preventDefault();
@@ -80,7 +110,7 @@ function createMainWindow(): BrowserWindow {
   if (devServerUrl) {
     void win.loadURL(devServerUrl);
   } else {
-    void win.loadFile(path.resolve(__dirname, '../dist/index.html'));
+    void win.loadURL('app://neuro-code/index.html');
   }
 
   return win;
@@ -88,6 +118,7 @@ function createMainWindow(): BrowserWindow {
 
 async function bootstrap(): Promise<void> {
   await app.whenReady();
+  registerAppProtocol();
   registerIpcHandlers(() => mainWindow, sidecar);
   await sidecar.start();
   mainWindow = createMainWindow();

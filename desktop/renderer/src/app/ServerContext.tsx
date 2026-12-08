@@ -10,19 +10,33 @@ import {
   type ReactNode,
 } from 'react';
 import type { DesktopServerConnection } from '../../../electron/bridge';
+import {
+  mapBackendThemeToMode,
+  useLayoutStore,
+  type DesktopFontScale,
+} from '../stores/layoutStore';
 import { queryKeys } from '../stores/queryClient';
 import { useStreamStore } from '../stores/streamStore';
+import { notifyError, notifyInfo } from '../stores/toastStore';
 import { resolveServerConnection } from '../transport/connection';
 import type { ApprovalResponseCommand, PromptAttachmentSchema } from '../transport/generated';
 import { DesktopHttpClient } from '../transport/http';
 import { SessionSocketClient } from '../transport/ws';
 
+export type BackendConnectionState = 'connecting' | 'connected' | 'error';
+
 export interface ServerContextValue {
   connection: DesktopServerConnection | null;
   client: DesktopHttpClient | null;
+  connectionState: BackendConnectionState;
   bootError: string | null;
   setConnection: (next: DesktopServerConnection) => void;
-  sendPrompt: (sessionId: string, text: string, attachments?: PromptAttachmentSchema[]) => Promise<boolean>;
+  retryConnection: () => Promise<void>;
+  sendPrompt: (
+    sessionId: string,
+    text: string,
+    attachments?: PromptAttachmentSchema[],
+  ) => Promise<boolean>;
   cancelTurn: (sessionId: string) => void;
   respondApproval: (
     sessionId: string,
@@ -53,25 +67,48 @@ export function ServerProvider({
   const [connection, setConnectionState] = useState<DesktopServerConnection | null>(
     initialConnection ?? null,
   );
+  const [connectionState, setBackendState] = useState<BackendConnectionState>(
+    initialConnection ? 'connected' : 'connecting',
+  );
   const [bootError, setBootError] = useState<string | null>(null);
   const socketsRef = useRef<Map<string, SessionSocketClient>>(new Map());
+  const hydratedSettingsRef = useRef(false);
+
+  // Keep `system` theme mode synchronized with OS appearance changes.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => useLayoutStore.getState().syncSystemTheme();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
+  const connectAndVerify = useCallback(async () => {
+    setBackendState('connecting');
+    setBootError(null);
+    try {
+      const conn = await resolveServerConnection();
+      const probeClient =
+        httpClientOverride ??
+        new DesktopHttpClient({
+          baseUrl: conn.baseUrl,
+          token: conn.token,
+        });
+      await probeClient.getHealth();
+      setConnectionState(conn);
+      setBackendState('connected');
+      void queryClient.invalidateQueries();
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Failed to connect to local server';
+      setBootError(msg);
+      setBackendState('error');
+    }
+  }, [httpClientOverride, queryClient]);
 
   useEffect(() => {
     if (initialConnection) return;
-    let active = true;
-    resolveServerConnection()
-      .then((conn) => {
-        if (active) setConnectionState(conn);
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setBootError(error instanceof Error ? error.message : 'Failed to connect to local server');
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [initialConnection]);
+    void connectAndVerify();
+  }, [initialConnection, connectAndVerify]);
 
   const closeAllSockets = useCallback(() => {
     for (const sock of socketsRef.current.values()) {
@@ -85,7 +122,9 @@ export function ServerProvider({
   const setConnection = useCallback(
     (next: DesktopServerConnection) => {
       closeAllSockets();
+      hydratedSettingsRef.current = false;
       setConnectionState(next);
+      setBackendState('connected');
       setBootError(null);
       void queryClient.invalidateQueries();
     },
@@ -100,6 +139,33 @@ export function ServerProvider({
       token: connection.token,
     });
   }, [connection, httpClientOverride]);
+
+  // Hydrate persisted language, theme, and font scale from backend once connected.
+  useEffect(() => {
+    if (!client || connectionState !== 'connected' || hydratedSettingsRef.current) return;
+    hydratedSettingsRef.current = true;
+    client
+      .getSettings()
+      .then((settings) => {
+        const layout = useLayoutStore.getState();
+        if (settings.language === 'en' || settings.language === 'zh-CN') {
+          layout.setLanguage(settings.language);
+        }
+        if (
+          settings.font_scale === 'standard' ||
+          settings.font_scale === 'comfortable' ||
+          settings.font_scale === 'large'
+        ) {
+          layout.setFontScale(settings.font_scale as DesktopFontScale);
+        }
+        layout.setThemeMode(mapBackendThemeToMode(settings.theme));
+        queryClient.setQueryData(queryKeys.settings, settings);
+      })
+      .catch((error: unknown) => {
+        hydratedSettingsRef.current = false;
+        notifyError('Failed to load workspace settings', error);
+      });
+  }, [client, connectionState, queryClient]);
 
   const ensureSessionSocket = useCallback(
     (sessionId: string): SessionSocketClient | null => {
@@ -120,6 +186,31 @@ export function ServerProvider({
         },
         onEvent: (envelope) => {
           useStreamStore.getState().applyServerEvent(envelope);
+          if (envelope.type === 'turn_failed') {
+            const errMsg =
+              typeof envelope.payload?.error === 'string'
+                ? envelope.payload.error
+                : 'Turn failed';
+            const needsProvider =
+              /provider|credential|api key|not configured|unknown provider/i.test(errMsg);
+            notifyError(
+              'Agent turn failed',
+              errMsg,
+              needsProvider
+                ? {
+                    label: 'Open Settings',
+                    onClick: () => useLayoutStore.getState().openSettings('providers'),
+                  }
+                : undefined,
+            );
+          } else if (envelope.type === 'error') {
+            const errMsg =
+              typeof envelope.payload?.message === 'string'
+                ? envelope.payload.message
+                : 'Server error';
+            notifyError('Session error', errMsg);
+          }
+
           if (
             envelope.type === 'turn_completed' ||
             envelope.type === 'turn_failed' ||
@@ -154,11 +245,18 @@ export function ServerProvider({
       attachments: PromptAttachmentSchema[] = [],
     ): Promise<boolean> => {
       const socket = ensureSessionSocket(sessionId);
-      if (!socket) return false;
+      if (!socket) {
+        notifyError('Cannot send message', 'Local Neuro Code backend is not connected.', {
+          label: 'Retry',
+          onClick: () => {
+            void connectAndVerify();
+          },
+        });
+        return false;
+      }
 
-      // Wait briefly if the socket was just created and is still opening.
       if (socket.getStatus() !== 'connected') {
-        const deadline = Date.now() + 4_000;
+        const deadline = Date.now() + 5_000;
         while (socket.getStatus() !== 'connected' && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 40));
         }
@@ -167,14 +265,28 @@ export function ServerProvider({
       const sent = socket.sendPrompt(text, attachments);
       if (sent) {
         useStreamStore.getState().beginTurn(sessionId);
+      } else {
+        notifyError(
+          'WebSocket not connected',
+          'Could not deliver message to the session stream. Please retry.',
+          {
+            label: 'Retry',
+            onClick: () => {
+              void connectAndVerify();
+            },
+          },
+        );
       }
       return sent;
     },
-    [ensureSessionSocket],
+    [connectAndVerify, ensureSessionSocket],
   );
 
   const cancelTurn = useCallback((sessionId: string) => {
-    socketsRef.current.get(sessionId)?.sendCancel();
+    const ok = socketsRef.current.get(sessionId)?.sendCancel();
+    if (ok) {
+      notifyInfo('Cancelling current turn…');
+    }
   }, []);
 
   const respondApproval = useCallback(
@@ -184,7 +296,12 @@ export function ServerProvider({
       decision: ApprovalResponseCommand['decision'],
       reason?: string,
     ) => {
-      socketsRef.current.get(sessionId)?.sendApprovalResponse(approvalId, decision, reason);
+      const ok = socketsRef.current
+        .get(sessionId)
+        ?.sendApprovalResponse(approvalId, decision, reason);
+      if (!ok) {
+        notifyError('Approval response not sent', 'Session WebSocket is disconnected.');
+      }
     },
     [],
   );
@@ -195,7 +312,10 @@ export function ServerProvider({
       requestId: string,
       payload: { answer?: string; selectedOption?: string },
     ) => {
-      socketsRef.current.get(sessionId)?.sendUserInputResponse(requestId, payload);
+      const ok = socketsRef.current.get(sessionId)?.sendUserInputResponse(requestId, payload);
+      if (!ok) {
+        notifyError('Reply not sent', 'Session WebSocket is disconnected.');
+      }
     },
     [],
   );
@@ -204,8 +324,10 @@ export function ServerProvider({
     () => ({
       connection,
       client,
+      connectionState,
       bootError,
       setConnection,
+      retryConnection: connectAndVerify,
       sendPrompt,
       cancelTurn,
       respondApproval,
@@ -215,8 +337,10 @@ export function ServerProvider({
     [
       connection,
       client,
+      connectionState,
       bootError,
       setConnection,
+      connectAndVerify,
       sendPrompt,
       cancelTurn,
       respondApproval,
