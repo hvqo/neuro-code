@@ -64,7 +64,7 @@ from neuro_code.application.ports.workspace_changes import (
     WorkspaceChangeReport,
     WorkspaceFileChange,
 )
-from neuro_code.application.runtime.agent import AgentRuntime
+from neuro_code.application.runtime.agent import DEFAULT_SYSTEM_PROMPT, AgentRuntime
 from neuro_code.application.runtime.context_builder import ContextBuilder
 from neuro_code.application.runtime.final_response import ResponseSource
 from neuro_code.application.runtime.finalization import AgentFinalizer
@@ -911,6 +911,26 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("dependent operations sequential", request_system.content)
         self.assertNotIn("multiple read-only operations are independent", persisted_system.content)
 
+    def test_default_system_prompt_covers_core_tool_and_verification_discipline(self) -> None:
+        lines = DEFAULT_SYSTEM_PROMPT.splitlines()
+        self.assertGreaterEqual(len(lines), 15)
+        self.assertLessEqual(len(lines), 35)
+        for token in (
+            "read_file",
+            "grep",
+            "glob",
+            "lsp",
+            "search_replace",
+            "apply_patch",
+            "write_file",
+            "subagent",
+            "workspace_diff",
+            "shell redirection",
+            "Never claim",
+            "blocker",
+        ):
+            self.assertIn(token, DEFAULT_SYSTEM_PROMPT)
+
     async def test_controlled_runtime_projects_budget_guidance_and_typed_telemetry(self) -> None:
         provider = ScriptedProvider(((ModelTextDelta("done"), ModelCompleted("stop")),))
         budget = observation_budget(
@@ -1254,7 +1274,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             store = SqliteSessionStore(root / "sessions.db")
             await store.initialize()
             session_id = await store.create_session(str(root), "scripted", "fixture-model")
-            tool = CollectionFixtureTool("inspect", "fresh repository evidence")
+            tool = CollectionFixtureTool("inspect", "fresh repository evidence " * 30)
             provider = ScriptedProvider(
                 (
                     (
@@ -1292,7 +1312,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 provider_context_window=ProviderContextWindow(
                     "scripted",
                     "fixture-model",
-                    500,
+                    1_200,
                     "profile-v1:scripted",
                 ),
             )
@@ -1434,14 +1454,14 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         primary.model_name,
                         primary.context_affinity,
                         lambda: primary,
-                        context_window_tokens=1_000,
+                        context_window_tokens=2_400,
                     ),
                     ProviderCandidate(
                         fallback.provider_name,
                         fallback.model_name,
                         fallback.context_affinity,
                         lambda: fallback,
-                        context_window_tokens=500,
+                        context_window_tokens=1_200,
                     ),
                 )
             )
@@ -1461,7 +1481,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             runtime = AgentRuntime(
                 provider=provider,
                 tools=MinimalToolCollection(
-                    (CollectionFixtureTool("inspect", "fresh repository evidence"),)
+                    (CollectionFixtureTool("inspect", "fresh repository evidence " * 30),)
                 ),
                 workspace_change_observer=EmptyWorkspaceChangeObserver(),
                 permissions=PermissionManager(),
@@ -1473,7 +1493,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 provider_context_window=ProviderContextWindow(
                     "primary",
                     "primary-model",
-                    1_000,
+                    2_400,
                     "profile-v1:primary",
                 ),
             )
