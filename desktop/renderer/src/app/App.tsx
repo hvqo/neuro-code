@@ -71,10 +71,7 @@ function DesktopShell() {
       {activeView === 'settings' ? (
         <SettingsView />
       ) : (
-        <div
-          className="flex h-full w-full overflow-hidden"
-          style={{ backgroundColor: 'var(--bg-chrome)' }}
-        >
+        <div className="neuro-shell-bg flex h-full w-full overflow-hidden">
           <Sidebar />
           <main className="flex min-w-0 flex-1 gap-2 p-2">
             <ConversationPane />

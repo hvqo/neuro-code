@@ -144,14 +144,12 @@ export function SettingsView() {
     <div
       role="region"
       aria-label="Settings"
-      className="flex h-full w-full overflow-hidden"
-      style={{ backgroundColor: 'var(--bg-chrome)' }}
+      className="neuro-shell-bg flex h-full w-full overflow-hidden"
     >
       {/* Left Settings Navigation Rail (240px) */}
       <aside
         aria-label="Settings navigation"
-        className="flex h-full w-[240px] shrink-0 flex-col select-none"
-        style={{ backgroundColor: 'var(--bg-chrome)' }}
+        className="neuro-acrylic-shell flex h-full w-[240px] shrink-0 flex-col select-none"
       >
         <div
           className={`drag-region flex h-12 shrink-0 items-center gap-2 px-3 ${
@@ -207,8 +205,10 @@ export function SettingsView() {
                         key={item.id}
                         type="button"
                         onClick={() => setSection(item.id)}
-                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[14px] transition-colors ${
-                          active ? 'bg-[var(--bg-active)] font-medium' : 'hover:bg-[var(--bg-hover)]'
+                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13.5px] transition-[background-color,box-shadow,color] duration-150 ${
+                          active
+                            ? 'bg-[var(--bg-canvas)] font-medium shadow-[var(--shadow-pill-active)]'
+                            : 'hover:bg-[var(--bg-hover)]'
                         }`}
                         style={{
                           color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -226,17 +226,10 @@ export function SettingsView() {
         </nav>
       </aside>
 
-      {/* Right Full-Height Rounded Canvas */}
+      {/* Right Full-Height Rounded Acrylic Canvas */}
       <main className="flex min-w-0 flex-1 p-2">
-        <div
-          className="flex min-w-0 flex-1 flex-col overflow-hidden"
-          style={{
-            backgroundColor: 'var(--bg-canvas)',
-            borderRadius: 'var(--radius-canvas)',
-            boxShadow: 'var(--shadow-canvas)',
-          }}
-        >
-          <header className="drag-region flex h-11 shrink-0 items-center justify-end px-3">
+        <div className="neuro-acrylic-canvas flex min-w-0 flex-1 flex-col overflow-hidden">
+          <header className="neuro-acrylic-header drag-region flex h-11 shrink-0 items-center justify-end px-3">
             {isElectronNonMac ? (
               <div className="no-drag flex items-center gap-0.5">
                 <Button

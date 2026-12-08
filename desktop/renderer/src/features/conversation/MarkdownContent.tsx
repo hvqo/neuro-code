@@ -35,23 +35,23 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
 
   return (
     <div
-      className="my-3 overflow-hidden rounded-xl border"
+      className="my-3 overflow-hidden rounded-[12px]"
       style={{
-        borderColor: 'var(--border-hairline)',
-        backgroundColor: 'var(--bg-surface-subtle)',
+        backgroundColor: 'var(--bg-surface-well)',
+        boxShadow: 'var(--shadow-card)',
       }}
     >
       <div
-        className="flex items-center justify-between border-b px-3 py-1.5"
-        style={{ borderColor: 'var(--border-hairline)' }}
+        className="border-hairline-b flex items-center justify-between px-3 py-1.5"
+        style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
       >
-        <span className="font-mono text-[12px]" style={{ color: 'var(--text-muted)' }}>
+        <span className="font-mono text-[11.5px] font-medium" style={{ color: 'var(--text-muted)' }}>
           {language || 'text'}
         </span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition-colors hover:bg-[var(--bg-hover)]"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2 py-0.5 text-[11.5px] font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.96] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           style={{ color: 'var(--text-secondary)' }}
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}

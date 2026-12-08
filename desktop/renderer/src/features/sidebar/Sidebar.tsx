@@ -214,9 +214,13 @@ export function Sidebar() {
     return (
       <div
         key={session.id}
-        className={`group flex items-center justify-between gap-1 rounded-lg py-1.5 pr-1.5 transition-colors ${
+        className={`group flex items-center justify-between gap-1 rounded-[9px] py-1.5 pr-1.5 transition-[background-color,box-shadow] duration-150 ${
           indented ? 'pl-6' : 'pl-2.5'
-        } ${selected ? 'bg-[var(--bg-active)]' : 'hover:bg-[var(--bg-hover)]'}`}
+        } ${
+          selected
+            ? 'bg-[var(--bg-canvas)] shadow-[var(--shadow-pill-active)]'
+            : 'hover:bg-[var(--bg-hover)]'
+        }`}
       >
         <button
           type="button"
@@ -404,8 +408,7 @@ export function Sidebar() {
   return (
     <aside
       aria-label="Sidebar"
-      className="flex h-full w-[268px] shrink-0 flex-col select-none"
-      style={{ backgroundColor: 'var(--bg-chrome)' }}
+      className="neuro-acrylic-shell flex h-full w-[268px] shrink-0 flex-col select-none"
     >
       {/* Top-left minimalist navigation cluster */}
       <div
@@ -475,11 +478,11 @@ export function Sidebar() {
       </div>
 
       {/* Borderless top actions */}
-      <div className="space-y-0.5 px-2.5 pb-2">
+      <div className="space-y-1 px-2.5 pb-2">
         <button
           type="button"
           onClick={() => createSessionMutation.mutate(undefined)}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 font-medium transition-colors hover:bg-[var(--bg-hover)]"
+          className="neuro-card neuro-card-interactive flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 font-medium"
           style={{ fontSize: 'var(--font-sidebar)', color: 'var(--text-primary)' }}
         >
           <Plus className="h-4 w-4" />

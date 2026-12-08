@@ -284,15 +284,10 @@ export function ConversationPane() {
   return (
     <section
       aria-label="Conversation workspace"
-      className="flex min-w-0 flex-1 flex-col overflow-hidden"
-      style={{
-        backgroundColor: 'var(--bg-canvas)',
-        borderRadius: 'var(--radius-canvas)',
-        boxShadow: 'var(--shadow-canvas)',
-      }}
+      className="neuro-acrylic-canvas relative flex min-w-0 flex-1 flex-col overflow-hidden"
     >
-      {/* Minimal top header: extreme top-right whitespace with only workbench drawer toggle */}
-      <header className="drag-region flex h-11 shrink-0 items-center justify-between px-3">
+      {/* Frosted acrylic sticky header: crisp 0.5px bottom hairline + blur behind scrolled chat */}
+      <header className="neuro-acrylic-header drag-region z-20 flex h-11 shrink-0 items-center justify-between px-3">
         <div className="no-drag flex items-center gap-1.5">
           {!sidebarOpen ? (
             <Tooltip content={t('nav.expandSidebar')}>
@@ -357,12 +352,12 @@ export function ConversationPane() {
       {/* Main conversation stream or clean empty state */}
       <div className="@container min-h-0 flex-1 overflow-y-auto px-4">
         {showEmptyState ? (
-          <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center pb-12 text-center">
-            <div className="mb-3">
+          <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center pb-44 text-center">
+            <div className="mb-2.5">
               <NeuroLogo size="lg" />
             </div>
             <p
-              className="mt-1"
+              className="mt-1 tracking-[-0.01em]"
               style={{
                 fontSize: 'var(--font-body)',
                 color: 'var(--text-secondary)',
@@ -370,17 +365,15 @@ export function ConversationPane() {
             >
               {t('empty.subtitle')}
             </p>
-            <div className="mt-7 grid w-full grid-cols-1 gap-2.5 @[520px]:grid-cols-3">
+            <div className="mt-7 grid w-full grid-cols-1 gap-3 @[520px]:grid-cols-3">
               {starterSuggestions.map((suggestion) => (
                 <button
                   key={suggestion}
                   type="button"
                   onClick={() => handleStarterClick(suggestion)}
-                  className="cursor-pointer rounded-2xl px-4 py-3.5 text-left text-[13.5px] leading-relaxed transition-colors hover:bg-[var(--bg-hover)]"
+                  className="neuro-card neuro-card-interactive cursor-pointer rounded-[12px] px-4 py-3.5 text-left text-[13.5px] leading-relaxed"
                   style={{
-                    backgroundColor: 'var(--bg-surface-subtle)',
                     color: 'var(--text-secondary)',
-                    boxShadow: '0 0 0 1px var(--border-hairline)',
                   }}
                 >
                   {suggestion}
@@ -389,7 +382,7 @@ export function ConversationPane() {
             </div>
           </div>
         ) : (
-          <div className="mx-auto max-w-[780px] space-y-5 pb-6 pt-3">
+          <div className="mx-auto max-w-[780px] space-y-5 pb-44 pt-4">
             {messages.map((message, index) => {
               if (message.role === 'user') {
                 return (
@@ -401,6 +394,7 @@ export function ConversationPane() {
                         color: 'var(--text-primary)',
                         fontSize: 'var(--font-body)',
                         lineHeight: 1.65,
+                        boxShadow: '0 0 0 0.5px var(--border-hairline)',
                       }}
                     >
                       {message.content}
@@ -428,7 +422,7 @@ export function ConversationPane() {
 
             {/* Optimistic user message bubble visible immediately while turn is running */}
             {shouldShowPendingUserMessage && stream.pendingUserMessage ? (
-              <div className="flex justify-end" data-testid="pending-user-message">
+              <div className="neuro-surface-enter flex justify-end" data-testid="pending-user-message">
                 <div
                   className="max-w-[82%] whitespace-pre-wrap rounded-[18px] px-4 py-2.5"
                   style={{
@@ -436,6 +430,7 @@ export function ConversationPane() {
                     color: 'var(--text-primary)',
                     fontSize: 'var(--font-body)',
                     lineHeight: 1.65,
+                    boxShadow: '0 0 0 0.5px var(--border-hairline)',
                   }}
                 >
                   {stream.pendingUserMessage.text}
@@ -462,12 +457,15 @@ export function ConversationPane() {
                 {stream.streamingText ? (
                   <MarkdownContent content={stream.streamingText} />
                 ) : stream.isStreaming && stream.toolActivities.length === 0 ? (
-                  <div className="flex items-center gap-1.5 py-1">
+                  <div className="flex items-center gap-2 py-1">
                     <span
                       className="h-1.5 w-1.5 animate-pulse rounded-full"
-                      style={{ backgroundColor: 'var(--text-muted)' }}
+                      style={{ backgroundColor: 'var(--text-secondary)' }}
                     />
-                    <span className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
+                    <span
+                      className="neuro-shimmer text-[13px] font-medium tracking-[-0.01em]"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
                       {t('conversation.working')}
                     </span>
                   </div>
@@ -532,25 +530,35 @@ export function ConversationPane() {
         )}
       </div>
 
-      {/* Two-tier iOS rounded floating Composer */}
-      <Composer
-        workspace={workspaceQuery.data ?? null}
-        settings={settingsQuery.data ?? null}
-        providers={providers}
-        contextUsage={contextUsage}
-        isStreaming={stream.isStreaming}
-        isCompacting={stream.isCompacting || compactMutation.isPending}
-        draftSeed={draftSeed}
-        onSend={(promptText, paths) => void handleSend(promptText, paths)}
-        onCancel={() => {
-          if (activeSessionId) cancelTurn(activeSessionId);
+      {/* Floating frosted acrylic Composer dock hovering over scrolled conversation */}
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-6"
+        style={{
+          background:
+            'linear-gradient(to bottom, var(--composer-fade-top) 0%, var(--composer-fade-bottom) 68%)',
         }}
-        onSelectWorkspace={() => void handleSelectWorkspace()}
-        onSwitchProvider={(profile) => switchProvider.mutate(profile)}
-        onUpdateSettings={(patch) => updateSettings.mutate(patch)}
-        onCompact={() => compactMutation.mutate()}
-        onOpenProviderSettings={() => openSettings('providers')}
-      />
+      >
+        <div className="pointer-events-auto">
+          <Composer
+            workspace={workspaceQuery.data ?? null}
+            settings={settingsQuery.data ?? null}
+            providers={providers}
+            contextUsage={contextUsage}
+            isStreaming={stream.isStreaming}
+            isCompacting={stream.isCompacting || compactMutation.isPending}
+            draftSeed={draftSeed}
+            onSend={(promptText, paths) => void handleSend(promptText, paths)}
+            onCancel={() => {
+              if (activeSessionId) cancelTurn(activeSessionId);
+            }}
+            onSelectWorkspace={() => void handleSelectWorkspace()}
+            onSwitchProvider={(profile) => switchProvider.mutate(profile)}
+            onUpdateSettings={(patch) => updateSettings.mutate(patch)}
+            onCompact={() => compactMutation.mutate()}
+            onOpenProviderSettings={() => openSettings('providers')}
+          />
+        </div>
+      </div>
     </section>
   );
 }

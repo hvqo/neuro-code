@@ -64,24 +64,19 @@ export function TraceTab() {
             value: `${summary.tool_calls} (${formatPercent(summary.parallel_tool_ratio)})`,
           },
         ].map((metric) => (
-          <div
-            key={metric.key}
-            className="rounded-xl p-2.5"
-            style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
-          >
-            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          <div key={metric.key} className="neuro-card rounded-[12px] p-2.5">
+            <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
               {metric.label}
             </div>
-            <div className="tabular-nums mt-0.5 text-sm font-semibold">{metric.value}</div>
+            <div className="tabular-nums mt-0.5 text-[14px] font-semibold tracking-[-0.01em]">
+              {metric.value}
+            </div>
           </div>
         ))}
       </div>
 
       {/* Time breakdown */}
-      <div
-        className="space-y-1 rounded-xl p-3 text-xs"
-        style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
-      >
+      <div className="neuro-card space-y-1.5 rounded-[12px] p-3 text-xs">
         <div className="mb-1.5 text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
           {t('trace.timeBreakdown')}
         </div>

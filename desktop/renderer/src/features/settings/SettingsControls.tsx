@@ -41,10 +41,10 @@ export function SettingsGroup({
         </h2>
       ) : null}
       <div
-        className="divide-y rounded-2xl border"
+        className="divide-y rounded-[14px]"
         style={{
-          borderColor: 'var(--border-hairline)',
           backgroundColor: 'var(--bg-canvas)',
+          boxShadow: 'var(--shadow-card)',
         }}
       >
         {children}
@@ -139,8 +139,11 @@ export function SegmentedControl<T extends string>({
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className="inline-flex rounded-full p-0.5"
-      style={{ backgroundColor: 'var(--bg-surface-soft)' }}
+      className="inline-flex rounded-full p-[2.5px]"
+      style={{
+        backgroundColor: 'var(--bg-surface-soft)',
+        boxShadow: 'inset 0 0 0 0.5px var(--border-hairline)',
+      }}
     >
       {options.map((opt) => {
         const active = opt.value === value;
@@ -151,10 +154,11 @@ export function SegmentedControl<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(opt.value)}
-            className="cursor-pointer rounded-full px-3.5 py-1.5 text-[13px] font-medium transition-colors"
+            className="cursor-pointer rounded-full px-3.5 py-1 text-[12.5px] font-medium tracking-[-0.01em] transition-[background-color,color,box-shadow,transform] duration-150 active:scale-[0.97]"
             style={{
-              backgroundColor: active ? 'var(--accent-solid)' : 'transparent',
-              color: active ? 'var(--accent-solid-fg)' : 'var(--text-secondary)',
+              backgroundColor: active ? 'var(--bg-canvas)' : 'transparent',
+              color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+              boxShadow: active ? 'var(--shadow-pill-active)' : 'none',
             }}
           >
             {opt.label}
@@ -184,11 +188,11 @@ export function MonochromeSelect<T extends string>({
       value={value}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value as T)}
-      className="cursor-pointer rounded-xl border px-3 py-1.5 text-[13.5px] font-medium outline-none transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+      className="cursor-pointer rounded-[10px] px-3 py-1.5 text-[13px] font-medium outline-none transition-[background-color,box-shadow] duration-150 hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
       style={{
-        borderColor: 'var(--border-subtle)',
         backgroundColor: 'var(--bg-surface-subtle)',
         color: 'var(--text-primary)',
+        boxShadow: 'var(--shadow-card)',
       }}
     >
       {options.map((opt) => (

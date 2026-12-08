@@ -28,32 +28,30 @@ export function ApprovalCard({ approval, onDecision }: ApprovalCardProps) {
     <div
       role="region"
       aria-label={`Approval requested for ${approval.tool_name}`}
-      className="rounded-[20px] p-4 transition-all"
-      style={{
-        backgroundColor: 'var(--bg-surface-subtle)',
-        boxShadow: '0 0 0 1px var(--border-hairline)',
-      }}
+      className="neuro-acrylic-card neuro-surface-enter rounded-[14px] p-3.5"
     >
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-2.5">
         <div
-          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px]"
           style={{
             backgroundColor: 'var(--bg-surface-soft)',
             color: 'var(--text-primary)',
+            boxShadow: '0 0 0 0.5px var(--border-hairline)',
           }}
         >
-          <ShieldCheck className="h-4 w-4" />
+          <ShieldCheck className="h-3.5 w-3.5" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="text-[14.5px] font-semibold">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13.5px] font-medium tracking-[-0.01em]">
               {approval.intent || `Approve ${approval.tool_name}`}
             </span>
             <span
-              className="rounded-full px-2 py-0.5 font-mono text-[12px]"
+              className="rounded-[6px] px-1.5 py-0.5 font-mono text-[11.5px]"
               style={{
                 backgroundColor: 'var(--bg-surface-soft)',
                 color: 'var(--text-secondary)',
+                boxShadow: '0 0 0 0.5px var(--border-hairline)',
               }}
             >
               {approval.tool_name}
@@ -61,17 +59,17 @@ export function ApprovalCard({ approval, onDecision }: ApprovalCardProps) {
           </div>
 
           <pre
-            className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap rounded-xl px-3 py-2 font-mono text-[13px]"
+            className="mt-2 max-h-36 overflow-auto whitespace-pre-wrap rounded-[9px] px-3 py-2 font-mono text-[12.5px] leading-relaxed"
             style={{
-              backgroundColor: 'var(--bg-canvas)',
+              backgroundColor: 'var(--bg-surface-well)',
               color: 'var(--text-primary)',
-              boxShadow: '0 0 0 1px var(--border-hairline)',
+              boxShadow: '0 0 0 0.5px var(--border-hairline)',
             }}
           >
             {approval.summary}
           </pre>
 
-          <p className="mt-1.5 text-[13px]" style={{ color: 'var(--text-muted)' }}>
+          <p className="mt-1.5 text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
             {approval.reason}
           </p>
 
@@ -88,10 +86,10 @@ export function ApprovalCard({ approval, onDecision }: ApprovalCardProps) {
                   }
                 }}
                 placeholder={t('approval.denyPlaceholder')}
-                className="flex-1 rounded-full px-3.5 py-1.5 text-[13px] outline-none"
+                className="flex-1 rounded-[8px] px-3 py-1.5 text-[12.5px] outline-none"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
-                  boxShadow: '0 0 0 1px var(--border-subtle)',
+                  boxShadow: '0 0 0 0.5px var(--border-subtle)',
                 }}
               />
               <Button variant="secondary" size="sm" onClick={handleDeny}>
@@ -100,24 +98,24 @@ export function ApprovalCard({ approval, onDecision }: ApprovalCardProps) {
             </div>
           ) : null}
 
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
             <Button
               variant="primary"
-              size="md"
+              size="sm"
               onClick={() => onDecision(approval.approval_id, 'allow_once')}
             >
               {t('approval.allowOnce')}
             </Button>
             <Button
               variant="secondary"
-              size="md"
+              size="sm"
               onClick={() => onDecision(approval.approval_id, 'allow_session')}
             >
               {t('approval.allowSession')}
             </Button>
             <Button
-              variant="secondary"
-              size="md"
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 if (showDenyReason) {
                   handleDeny();

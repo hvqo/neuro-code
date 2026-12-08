@@ -8,13 +8,15 @@ export interface NeuroLogoProps extends HTMLAttributes<HTMLSpanElement> {
  * Pure typographic English wordmark for Neuro Code (no decorative box or icon).
  */
 export function NeuroLogo({ size = 'sm', className = '', style, ...props }: NeuroLogoProps) {
-  const fontSize = size === 'lg' ? '28px' : '15px';
+  const fontSize = size === 'lg' ? '30px' : '14.5px';
   return (
     <span
-      className={`inline-block select-none font-semibold tracking-[-0.02em] ${className}`}
+      className={`inline-block select-none font-semibold ${
+        size === 'lg' ? 'tracking-[-0.03em]' : 'tracking-[-0.02em]'
+      } ${className}`}
       style={{
         fontSize,
-        lineHeight: 1.2,
+        lineHeight: 1.15,
         color: 'var(--text-primary)',
         ...style,
       }}

@@ -23,15 +23,13 @@ export function Dialog({
     <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
       <RadixDialog.Portal>
         <RadixDialog.Overlay
-          className="fixed inset-0 z-50"
+          className="fixed inset-0 z-50 backdrop-blur-[6px]"
           style={{ backgroundColor: 'var(--bg-overlay)' }}
         />
         <RadixDialog.Content
-          className={`fixed left-1/2 top-1/2 z-50 w-[92vw] ${maxWidthClass} -translate-x-1/2 -translate-y-1/2 rounded-[20px] p-5 focus:outline-none`}
+          className={`neuro-acrylic-popover neuro-surface-enter fixed left-1/2 top-1/2 z-50 w-[92vw] ${maxWidthClass} -translate-x-1/2 -translate-y-1/2 rounded-[18px] p-5 focus:outline-none`}
           style={{
-            backgroundColor: 'var(--bg-canvas)',
             color: 'var(--text-primary)',
-            boxShadow: 'var(--shadow-popover)',
           }}
         >
           <div className="mb-4 flex items-start justify-between gap-4">

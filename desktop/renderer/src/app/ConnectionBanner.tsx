@@ -25,11 +25,7 @@ export function ConnectionBanner() {
     return (
       <div
         role="alert"
-        className="mx-4 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[13px]"
-        style={{
-          borderColor: 'var(--border-subtle)',
-          backgroundColor: 'var(--bg-surface-subtle)',
-        }}
+        className="neuro-acrylic-card neuro-surface-enter mx-4 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3.5 py-2 text-[13px]"
       >
         <div className="flex min-w-0 items-center gap-2">
           <WifiOff className="h-4 w-4 shrink-0" />
@@ -52,10 +48,8 @@ export function ConnectionBanner() {
     return (
       <div
         role="status"
-        className="mx-4 mt-2 flex items-center gap-2 rounded-xl border px-3.5 py-2 text-[13px]"
+        className="neuro-acrylic-card mx-4 mt-2 flex items-center gap-2 rounded-[12px] px-3.5 py-2 text-[13px]"
         style={{
-          borderColor: 'var(--border-hairline)',
-          backgroundColor: 'var(--bg-surface-subtle)',
           color: 'var(--text-secondary)',
         }}
       >
@@ -76,11 +70,7 @@ export function ConnectionBanner() {
     return (
       <div
         role="status"
-        className="mx-4 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-[13px]"
-        style={{
-          borderColor: 'var(--border-hairline)',
-          backgroundColor: 'var(--bg-surface-subtle)',
-        }}
+        className="neuro-acrylic-card neuro-surface-enter mx-4 mt-2 flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3.5 py-2 text-[13px]"
       >
         <div className="flex min-w-0 items-center gap-2">
           <AlertTriangle className="h-4 w-4 shrink-0" style={{ color: 'var(--text-secondary)' }} />

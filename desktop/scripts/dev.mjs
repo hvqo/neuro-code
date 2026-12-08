@@ -6,6 +6,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -70,9 +71,11 @@ function killProcessTree(child) {
 }
 
 async function startDevBackend(workspaceDir) {
-  const serverArgs = [
-    'run',
-    'neuro-code',
+  const venvPython =
+    process.platform === 'win32'
+      ? path.join(repoRoot, '.venv', 'Scripts', 'python.exe')
+      : path.join(repoRoot, '.venv', 'bin', 'python');
+  const commonServerFlags = [
     'server',
     '--host',
     '127.0.0.1',
@@ -82,7 +85,12 @@ async function startDevBackend(workspaceDir) {
     workspaceDir,
     '--dev-generate-token',
   ];
-  const child = spawn('uv', serverArgs, {
+  const useVenvPython = fs.existsSync(venvPython);
+  const command = useVenvPython ? venvPython : 'uv';
+  const serverArgs = useVenvPython
+    ? ['-m', 'neuro_code', ...commonServerFlags]
+    : ['run', 'neuro-code', ...commonServerFlags];
+  const child = spawn(command, serverArgs, {
     cwd: repoRoot,
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,

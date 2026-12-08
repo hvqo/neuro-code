@@ -24,12 +24,12 @@ export function ToastViewport() {
           <div
             key={toast.id}
             role={toast.kind === 'error' ? 'alert' : 'status'}
-            className="pointer-events-auto flex items-start gap-2.5 rounded-2xl border px-3.5 py-3"
+            className="neuro-acrylic-popover neuro-surface-enter pointer-events-auto flex items-start gap-2.5 rounded-[14px] px-3.5 py-3"
             style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor:
-                toast.kind === 'error' ? 'var(--text-primary)' : 'var(--border-subtle)',
-              boxShadow: 'var(--shadow-popover)',
+              boxShadow:
+                toast.kind === 'error'
+                  ? 'var(--glass-specular), 0 0 0 0.5px var(--border-strong), 0 10px 30px rgba(0, 0, 0, 0.14)'
+                  : 'var(--shadow-popover)',
             }}
           >
             <Icon

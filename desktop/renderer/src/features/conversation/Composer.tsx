@@ -172,17 +172,16 @@ export function Composer({
     : 0;
 
   return (
-    <div className="mx-auto w-full max-w-[780px] px-4 pb-4 pt-2">
-      {/* Upper recessed soft-gray capsule strip: Local · <workspace> · <branch> */}
-      <div className="mb-1.5 flex items-center justify-start px-2">
+    <div className="mx-auto w-full max-w-[780px] px-4 pb-4 pt-1">
+      {/* Upper recessed frosted capsule strip: Local · <workspace> · <branch> */}
+      <div className="mb-1.5 flex items-center justify-start px-1.5">
         <button
           type="button"
           onClick={onSelectWorkspace}
           title={workspace?.workspace || 'Switch workspace directory'}
-          className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 transition-colors hover:bg-[var(--bg-hover)]"
+          className="neuro-acrylic-card inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 transition-[background-color,box-shadow] duration-150 hover:bg-[var(--bg-hover)]"
           style={{
             fontSize: 'var(--font-composer-control)',
-            backgroundColor: 'var(--bg-surface-subtle)',
             color: 'var(--text-secondary)',
           }}
         >
@@ -195,23 +194,17 @@ export function Composer({
           {branchLabel ? (
             <>
               <span style={{ color: 'var(--text-muted)' }}>·</span>
-              <span className="inline-flex items-center gap-1 truncate font-mono text-[12px]">
+              <span className="inline-flex min-w-0 items-center gap-1 font-mono text-[12px]">
                 <GitBranch className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                {branchLabel}
+                <span className="truncate">{branchLabel}</span>
               </span>
             </>
           ) : null}
         </button>
       </div>
 
-      {/* Lower main iOS rounded floating card (22px radius) */}
-      <div
-        className="rounded-[22px] px-4 pb-3 pt-3.5"
-        style={{
-          backgroundColor: 'var(--bg-canvas)',
-          boxShadow: 'var(--shadow-composer)',
-        }}
-      >
+      {/* Lower main translucent acrylic floating composer card (20px radius) */}
+      <div className="neuro-acrylic-composer rounded-[20px] px-4 pb-3 pt-3.5">
         {attachments.length > 0 ? (
           <div className="mb-2.5 flex flex-wrap gap-1.5">
             {attachments.map((filePath) => (
@@ -305,11 +298,12 @@ export function Composer({
                 <button
                   type="button"
                   aria-label="Select model and reasoning effort"
-                  className="inline-flex h-7 max-w-[200px] min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 transition-colors hover:bg-[var(--bg-hover)]"
+                  className="inline-flex h-7 max-w-[200px] min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.97] hover:bg-[var(--bg-hover)]"
                   style={{
                     fontSize: 'var(--font-composer-control)',
                     backgroundColor: 'var(--bg-surface-soft)',
                     color: 'var(--text-primary)',
+                    boxShadow: '0 0 0 0.5px var(--border-hairline)',
                   }}
                 >
                   <span className="truncate font-medium">{activeModel}</span>

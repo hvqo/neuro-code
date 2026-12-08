@@ -1,88 +1,178 @@
 @import 'tailwindcss';
 
 /* ============================================================================
- * Neuro Code Desktop — Pure Monochrome Design Tokens
- * Strict neutral black/white/gray palette (Light default + 1:1 Dark mirror).
+ * Neuro Code Desktop — Studio Monochrome + Acrylic Glass Design System
+ * Inspired by Swiss/Vercel 0.5px hairline precision (aicss.dev) & frosted glass.
+ * Strict neutral monochrome palette (Light default + 1:1 Dark mirror).
  * ============================================================================ */
 
 :root,
 [data-theme='light'] {
-  --bg-chrome: #f7f7f8;
+  --bg-chrome: #f3f4f6;
+  --bg-shell-backdrop:
+    radial-gradient(ellipse 75% 55% at 12% 0%, rgba(15, 23, 42, 0.038), transparent 62%),
+    radial-gradient(ellipse 65% 55% at 92% 100%, rgba(15, 23, 42, 0.032), transparent 60%),
+    #f3f4f6;
   --bg-canvas: #ffffff;
-  --bg-surface-soft: #f3f4f6;
-  --bg-surface-subtle: #f9f9fa;
-  --bg-hover: #efeff1;
-  --bg-active: #e8e9ec;
-  --bg-overlay: rgba(17, 17, 17, 0.24);
+  --bg-surface-soft: #f4f4f5;
+  --bg-surface-subtle: #fbfbfb;
+  --bg-surface-well: #fafafa;
+  --bg-hover: rgba(17, 17, 17, 0.045);
+  --bg-active: rgba(17, 17, 17, 0.075);
+  --bg-overlay: rgba(11, 13, 18, 0.22);
 
-  --border-hairline: #ebecef;
-  --border-subtle: #e2e4e8;
-  --border-strong: #d1d4db;
+  /* Acrylic / frosted glass layers */
+  --glass-shell-bg: rgba(246, 246, 248, 0.72);
+  --glass-canvas-bg: rgba(255, 255, 255, 0.92);
+  --glass-header-bg: rgba(255, 255, 255, 0.72);
+  --glass-composer-bg: rgba(255, 255, 255, 0.72);
+  --glass-popover-bg: rgba(255, 255, 255, 0.84);
+  --glass-card-bg: rgba(251, 251, 252, 0.82);
+  --glass-workbench-bg: rgba(255, 255, 255, 0.86);
+  --glass-specular: inset 0 0.5px 0 rgba(255, 255, 255, 0.9);
 
-  --text-primary: #111111;
-  --text-secondary: #555860;
-  --text-muted: #8e929b;
+  /* 0.5px precision hairline borders & rings */
+  --border-hairline: rgba(0, 0, 0, 0.08);
+  --border-subtle: rgba(0, 0, 0, 0.12);
+  --border-strong: rgba(0, 0, 0, 0.2);
 
-  --accent-solid-bg: #111111;
-  --accent-solid: #111111;
-  --accent-solid-hover: #262626;
+  --text-primary: #171717;
+  --text-secondary: #52525b;
+  --text-muted: #8e8e93;
+
+  --accent-solid-bg: #0b0d12;
+  --accent-solid: #0b0d12;
+  --accent-solid-hover: #262932;
   --accent-solid-fg: #ffffff;
 
-  --diff-add-bg: #edf8f0;
-  --diff-add-fg: #186a3b;
-  --diff-del-bg: #fceeef;
-  --diff-del-fg: #9b2226;
+  --focus-ring: #006aff;
 
-  --shadow-canvas: 0 1px 2px rgba(0, 0, 0, 0.03), 0 0 0 1px var(--border-hairline);
-  --shadow-composer: 0 4px 20px rgba(0, 0, 0, 0.05), 0 0 0 1px var(--border-hairline);
-  --shadow-popover: 0 10px 30px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--border-hairline);
+  --diff-add-bg: rgba(21, 160, 106, 0.09);
+  --diff-add-fg: #126b47;
+  --diff-del-bg: rgba(220, 38, 38, 0.08);
+  --diff-del-fg: #a61e22;
+
+  /* Multi-layer micro-shadows (0.5px ring + crisp ambient depth) */
+  --shadow-card:
+    0 0 0 0.5px rgba(0, 0, 0, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.045),
+    0 2px 4px rgba(0, 0, 0, 0.02);
+  --shadow-card-hover:
+    0 0 0 0.5px rgba(0, 0, 0, 0.14),
+    0 4px 10px rgba(0, 0, 0, 0.04),
+    0 8px 16px rgba(0, 0, 0, 0.025),
+    0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-canvas:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.025),
+    0 10px 28px rgba(0, 0, 0, 0.035);
+  --shadow-composer:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(0, 0, 0, 0.09),
+    0 4px 12px rgba(0, 0, 0, 0.04),
+    0 14px 36px rgba(0, 0, 0, 0.065);
+  --shadow-popover:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(0, 0, 0, 0.09),
+    0 10px 30px rgba(0, 0, 0, 0.09),
+    0 2px 6px rgba(0, 0, 0, 0.04);
+  --shadow-pill-active:
+    0 0 0 0.5px rgba(0, 0, 0, 0.08),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+  --composer-fade-top: rgba(255, 255, 255, 0);
+  --composer-fade-bottom: rgba(255, 255, 255, 0.82);
 }
 
 [data-theme='dark'] {
-  --bg-chrome: #0e0e10;
-  --bg-canvas: #141416;
-  --bg-surface-soft: #222226;
-  --bg-surface-subtle: #1a1a1e;
-  --bg-hover: #242429;
-  --bg-active: #2c2c32;
-  --bg-overlay: rgba(0, 0, 0, 0.6);
+  --bg-chrome: #09090b;
+  --bg-shell-backdrop:
+    radial-gradient(ellipse 75% 55% at 12% 0%, rgba(255, 255, 255, 0.045), transparent 58%),
+    radial-gradient(ellipse 65% 55% at 92% 100%, rgba(255, 255, 255, 0.032), transparent 58%),
+    #09090b;
+  --bg-canvas: #121215;
+  --bg-surface-soft: rgba(255, 255, 255, 0.06);
+  --bg-surface-subtle: #18181b;
+  --bg-surface-well: #101012;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-active: rgba(255, 255, 255, 0.1);
+  --bg-overlay: rgba(0, 0, 0, 0.62);
 
-  --border-hairline: #26262a;
-  --border-subtle: #313137;
-  --border-strong: #42424a;
+  /* Dark frosted acrylic surfaces */
+  --glass-shell-bg: rgba(14, 14, 17, 0.72);
+  --glass-canvas-bg: rgba(18, 18, 21, 0.88);
+  --glass-header-bg: rgba(18, 18, 21, 0.72);
+  --glass-composer-bg: rgba(24, 24, 28, 0.76);
+  --glass-popover-bg: rgba(26, 26, 30, 0.84);
+  --glass-card-bg: rgba(24, 24, 28, 0.78);
+  --glass-workbench-bg: rgba(18, 18, 21, 0.82);
+  --glass-specular: inset 0 0.5px 0 rgba(255, 255, 255, 0.11);
+
+  --border-hairline: rgba(255, 255, 255, 0.11);
+  --border-subtle: rgba(255, 255, 255, 0.15);
+  --border-strong: rgba(255, 255, 255, 0.24);
 
   --text-primary: #f5f5f7;
   --text-secondary: #a1a1aa;
-  --text-muted: #6f7078;
+  --text-muted: #73737c;
 
-  --accent-solid-bg: #ffffff;
-  --accent-solid: #ffffff;
+  --accent-solid-bg: #f5f5f5;
+  --accent-solid: #f5f5f5;
   --accent-solid-hover: #e4e4e7;
-  --accent-solid-fg: #0e0e10;
+  --accent-solid-fg: #0a0a0b;
 
-  --diff-add-bg: rgba(34, 139, 78, 0.16);
-  --diff-add-fg: #7bd89a;
-  --diff-del-bg: rgba(190, 48, 56, 0.18);
-  --diff-del-fg: #f5989d;
+  --focus-ring: #3d8bff;
 
-  --shadow-canvas: 0 1px 3px rgba(0, 0, 0, 0.35), 0 0 0 1px var(--border-hairline);
-  --shadow-composer: 0 8px 28px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-hairline);
-  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-hairline);
+  --diff-add-bg: rgba(52, 211, 153, 0.12);
+  --diff-add-fg: #6ee7b7;
+  --diff-del-bg: rgba(248, 113, 113, 0.13);
+  --diff-del-fg: #fca5a5;
+
+  --shadow-card:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(255, 255, 255, 0.11),
+    0 1px 2px rgba(0, 0, 0, 0.42),
+    0 2px 5px rgba(0, 0, 0, 0.28);
+  --shadow-card-hover:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(255, 255, 255, 0.2),
+    0 6px 16px rgba(0, 0, 0, 0.44),
+    0 2px 4px rgba(0, 0, 0, 0.32);
+  --shadow-canvas:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(255, 255, 255, 0.1),
+    0 8px 32px rgba(0, 0, 0, 0.5);
+  --shadow-composer:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(255, 255, 255, 0.13),
+    0 12px 36px rgba(0, 0, 0, 0.58),
+    0 2px 8px rgba(0, 0, 0, 0.36);
+  --shadow-popover:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(255, 255, 255, 0.14),
+    0 16px 42px rgba(0, 0, 0, 0.68),
+    0 2px 6px rgba(0, 0, 0, 0.4);
+  --shadow-pill-active:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
+    0 0 0 0.5px rgba(255, 255, 255, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.4);
+  --composer-fade-top: rgba(18, 18, 21, 0);
+  --composer-fade-bottom: rgba(18, 18, 21, 0.94);
 }
 
 /* ============================================================================
- * Typography Scale Tiers (Default: comfortable enlarged desktop reading tier)
+ * Typography Scale Tiers (Default: comfortable desktop reading tier)
  * ============================================================================ */
 
 :root,
 [data-font-scale='comfortable'] {
   --font-body: 15px;
-  --font-sidebar: 14px;
+  --font-sidebar: 13.5px;
   --font-composer: 15px;
-  --font-composer-control: 13px;
-  --font-code: 13.5px;
+  --font-composer-control: 12.5px;
+  --font-code: 13px;
   --font-settings-title: 26px;
-  --font-settings-group: 15px;
+  --font-settings-group: 14.5px;
   --font-helper: 13px;
 }
 
@@ -93,33 +183,36 @@
   --font-composer-control: 12px;
   --font-code: 12.5px;
   --font-settings-title: 24px;
-  --font-settings-group: 14px;
+  --font-settings-group: 13.5px;
   --font-helper: 12.5px;
 }
 
 [data-font-scale='large'] {
   --font-body: 16.5px;
-  --font-sidebar: 15px;
+  --font-sidebar: 14.5px;
   --font-composer: 16px;
   --font-composer-control: 13.5px;
-  --font-code: 14.5px;
+  --font-code: 14px;
   --font-settings-title: 28px;
-  --font-settings-group: 16px;
+  --font-settings-group: 15.5px;
   --font-helper: 14px;
 }
 
 :root {
   --radius-canvas: 16px;
   --radius-bubble: 18px;
-  --radius-card: 20px;
-  --radius-composer: 22px;
+  --radius-card: 14px;
+  --radius-composer: 20px;
   --radius-pill: 9999px;
 
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+
   --font-sans:
-    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto,
+    'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   --font-mono:
-    'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    'Geist Mono', 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, monospace;
 }
 
 * {
@@ -134,11 +227,12 @@ body,
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--bg-chrome);
+  background: var(--bg-shell-backdrop);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: var(--font-body);
   line-height: 1.6;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -160,6 +254,199 @@ kbd,
 
 .no-drag {
   -webkit-app-region: no-drag;
+}
+
+/* ============================================================================
+ * Acrylic / Frosted-Glass Material Utilities & Micro-Animations
+ * ============================================================================ */
+
+.neuro-shell-bg {
+  background: var(--bg-shell-backdrop);
+}
+
+.neuro-acrylic-shell {
+  background-color: var(--glass-shell-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  backdrop-filter: blur(24px) saturate(165%);
+}
+
+.neuro-acrylic-canvas {
+  background-color: var(--glass-canvas-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+  border-radius: var(--radius-canvas);
+  box-shadow: var(--shadow-canvas);
+}
+
+.neuro-acrylic-workbench {
+  background-color: var(--glass-workbench-bg);
+  -webkit-backdrop-filter: blur(24px) saturate(175%);
+  backdrop-filter: blur(24px) saturate(175%);
+  border-radius: var(--radius-canvas);
+  box-shadow: var(--shadow-canvas);
+}
+
+.neuro-acrylic-header {
+  background-color: var(--glass-header-bg);
+  -webkit-backdrop-filter: saturate(180%) blur(14px);
+  backdrop-filter: saturate(180%) blur(14px);
+  border-bottom: 0.5px solid var(--border-hairline);
+}
+
+.neuro-acrylic-composer {
+  background-color: var(--glass-composer-bg);
+  -webkit-backdrop-filter: saturate(185%) blur(24px);
+  backdrop-filter: saturate(185%) blur(24px);
+  box-shadow: var(--shadow-composer);
+  transition:
+    box-shadow 200ms var(--ease-out-expo),
+    background-color 200ms var(--ease-out-expo);
+}
+
+.neuro-acrylic-composer:focus-within {
+  box-shadow:
+    var(--glass-specular),
+    0 0 0 0.5px var(--border-strong),
+    0 6px 16px rgba(0, 0, 0, 0.055),
+    0 18px 42px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme='dark'] .neuro-acrylic-composer:focus-within {
+  box-shadow:
+    var(--glass-specular),
+    0 0 0 0.5px rgba(255, 255, 255, 0.22),
+    0 12px 36px rgba(0, 0, 0, 0.62),
+    0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+.neuro-acrylic-popover {
+  background-color: var(--glass-popover-bg);
+  -webkit-backdrop-filter: saturate(185%) blur(24px);
+  backdrop-filter: saturate(185%) blur(24px);
+  box-shadow: var(--shadow-popover);
+}
+
+.neuro-acrylic-card {
+  background-color: var(--glass-card-bg);
+  -webkit-backdrop-filter: saturate(170%) blur(18px);
+  backdrop-filter: saturate(170%) blur(18px);
+  box-shadow: var(--shadow-card);
+  transition:
+    box-shadow 180ms var(--ease-out-expo),
+    background-color 180ms var(--ease-out-expo),
+    transform 180ms var(--ease-out-expo);
+}
+
+.neuro-card {
+  background-color: var(--bg-surface-subtle);
+  box-shadow: var(--shadow-card);
+  transition:
+    box-shadow 180ms var(--ease-out-expo),
+    background-color 180ms var(--ease-out-expo),
+    transform 180ms var(--ease-out-expo);
+}
+
+.neuro-card-interactive:hover {
+  box-shadow: var(--shadow-card-hover);
+  transform: translateY(-1px);
+}
+
+.neuro-card-interactive:active {
+  transform: translateY(0);
+}
+
+/* Keycap badges (A / B / C / D) inspired by aicss.dev ApprovalCard */
+.neuro-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+  background-color: var(--bg-hover);
+  color: var(--text-secondary);
+  box-shadow: 0 0 0 0.5px var(--border-hairline);
+  transition:
+    background-color 160ms var(--ease-out-expo),
+    color 160ms var(--ease-out-expo);
+}
+
+/* Signature aicss.dev shimmer for active Thinking / Working labels */
+@keyframes neuro-shimmer-sweep {
+  0% {
+    -webkit-mask-position: 100% 0;
+    mask-position: 100% 0;
+  }
+  100% {
+    -webkit-mask-position: 0% 0;
+    mask-position: 0% 0;
+  }
+}
+
+.neuro-shimmer {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 1) 36%,
+    rgba(0, 0, 0, 0.36) 50%,
+    rgba(0, 0, 0, 1) 64%,
+    rgba(0, 0, 0, 1) 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 1) 0%,
+    rgba(0, 0, 0, 1) 36%,
+    rgba(0, 0, 0, 0.36) 50%,
+    rgba(0, 0, 0, 1) 64%,
+    rgba(0, 0, 0, 1) 100%
+  );
+  -webkit-mask-size: 300% 100%;
+  mask-size: 300% 100%;
+  animation: neuro-shimmer-sweep 2.2s cubic-bezier(0.25, 0.1, 0.25, 1) infinite;
+}
+
+/* Smooth glass entrance for popovers, menus, dialogs, toasts */
+@keyframes neuro-surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.neuro-surface-enter {
+  animation: neuro-surface-in 170ms var(--ease-out-expo) both;
+}
+
+/* Smooth 0fr -> 1fr accordion disclosure */
+.neuro-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms var(--ease-out-expo);
+}
+
+.neuro-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+}
+
+.neuro-collapse > div {
+  overflow: hidden;
+}
+
+/* Hairline border helpers */
+.border-hairline-b {
+  border-bottom: 0.5px solid var(--border-hairline);
+}
+
+.border-hairline-t {
+  border-top: 0.5px solid var(--border-hairline);
 }
 
 /* Minimal monochrome scrollbars */
@@ -202,8 +489,8 @@ kbd,
 .neuro-markdown h3,
 .neuro-markdown h4 {
   font-weight: 600;
-  letter-spacing: -0.015em;
-  margin: 1.15em 0 0.5em;
+  letter-spacing: -0.02em;
+  margin: 1.2em 0 0.5em;
   color: var(--text-primary);
 }
 
@@ -211,10 +498,10 @@ kbd,
   font-size: 1.3em;
 }
 .neuro-markdown h2 {
-  font-size: 1.16em;
+  font-size: 1.15em;
 }
 .neuro-markdown h3 {
-  font-size: 1.05em;
+  font-size: 1.04em;
 }
 
 .neuro-markdown ul,
@@ -227,48 +514,59 @@ kbd,
   margin: 0.25em 0;
 }
 
+.neuro-markdown :not(pre) > code {
+  font-size: 0.88em;
+  padding: 0.14em 0.42em;
+  border-radius: 5px;
+  background-color: var(--bg-surface-soft);
+  box-shadow: 0 0 0 0.5px var(--border-hairline);
+  color: var(--text-primary);
+}
+
 .neuro-markdown blockquote {
-  margin: 0.75em 0;
-  padding: 0.25em 0.95em;
+  margin: 0.8em 0;
+  padding: 0.3em 0.95em;
   border-left: 2px solid var(--border-strong);
   color: var(--text-secondary);
 }
 
 .neuro-markdown hr {
   border: 0;
-  border-top: 1px solid var(--border-hairline);
-  margin: 1em 0;
+  border-top: 0.5px solid var(--border-hairline);
+  margin: 1.1em 0;
 }
 
 .neuro-markdown table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.85em 0;
-  font-size: 14px;
+  margin: 0.9em 0;
+  font-size: 13.5px;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 0 0 0.5px var(--border-hairline);
 }
 
 .neuro-markdown th,
 .neuro-markdown td {
-  border: 1px solid var(--border-hairline);
+  border: 0.5px solid var(--border-hairline);
   padding: 7px 11px;
   text-align: left;
 }
 
 .neuro-markdown th {
-  background: var(--bg-surface-subtle);
+  background: var(--bg-surface-well);
   font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .neuro-markdown a {
   color: var(--text-primary);
   text-decoration: underline;
+  text-decoration-color: var(--border-strong);
   text-underline-offset: 3px;
+  transition: text-decoration-color 150ms var(--ease-out-expo);
 }
 
-.neuro-markdown :not(pre) > code {
-  font-size: 0.9em;
-  padding: 0.14em 0.4em;
-  border-radius: 6px;
-  background: var(--bg-surface-soft);
-  color: var(--text-primary);
+.neuro-markdown a:hover {
+  text-decoration-color: var(--text-primary);
 }

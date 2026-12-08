@@ -23,11 +23,9 @@ export function DropdownContent({
         align={align}
         side={side}
         sideOffset={sideOffset}
-        className={`z-50 min-w-[180px] rounded-[14px] p-1.5 focus:outline-none ${className}`.trim()}
+        className={`neuro-acrylic-popover neuro-surface-enter z-50 min-w-[184px] rounded-[14px] p-1.5 focus:outline-none ${className}`.trim()}
         style={{
-          backgroundColor: 'var(--bg-canvas)',
           color: 'var(--text-primary)',
-          boxShadow: 'var(--shadow-popover)',
         }}
       >
         {children}
@@ -51,7 +49,7 @@ export function DropdownItem({
     <DropdownMenu.Item
       disabled={disabled}
       onSelect={onSelect}
-      className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] outline-none select-none data-[disabled]:opacity-40 data-[highlighted]:bg-[var(--bg-hover)] ${className}`.trim()}
+      className={`flex cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-[13px] outline-none select-none transition-colors duration-100 data-[disabled]:opacity-40 data-[highlighted]:bg-[var(--bg-hover)] ${className}`.trim()}
     >
       {children}
     </DropdownMenu.Item>

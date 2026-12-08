@@ -23,11 +23,9 @@ export function PopoverContent({
         align={align}
         side={side}
         sideOffset={sideOffset}
-        className={`z-50 rounded-[16px] p-3 focus:outline-none ${className}`.trim()}
+        className={`neuro-acrylic-popover neuro-surface-enter z-50 rounded-[14px] p-3.5 focus:outline-none ${className}`.trim()}
         style={{
-          backgroundColor: 'var(--bg-canvas)',
           color: 'var(--text-primary)',
-          boxShadow: 'var(--shadow-popover)',
         }}
       >
         {children}
