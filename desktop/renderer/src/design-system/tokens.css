@@ -70,6 +70,44 @@
   --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-hairline);
 }
 
+/* ============================================================================
+ * Typography Scale Tiers (Default: comfortable enlarged desktop reading tier)
+ * ============================================================================ */
+
+:root,
+[data-font-scale='comfortable'] {
+  --font-body: 15px;
+  --font-sidebar: 14px;
+  --font-composer: 15px;
+  --font-composer-control: 13px;
+  --font-code: 13.5px;
+  --font-settings-title: 26px;
+  --font-settings-group: 15px;
+  --font-helper: 13px;
+}
+
+[data-font-scale='standard'] {
+  --font-body: 14px;
+  --font-sidebar: 13px;
+  --font-composer: 14px;
+  --font-composer-control: 12px;
+  --font-code: 12.5px;
+  --font-settings-title: 24px;
+  --font-settings-group: 14px;
+  --font-helper: 12.5px;
+}
+
+[data-font-scale='large'] {
+  --font-body: 16.5px;
+  --font-sidebar: 15px;
+  --font-composer: 16px;
+  --font-composer-control: 13.5px;
+  --font-code: 14.5px;
+  --font-settings-title: 28px;
+  --font-settings-group: 16px;
+  --font-helper: 14px;
+}
+
 :root {
   --radius-canvas: 16px;
   --radius-bubble: 18px;
@@ -99,8 +137,8 @@ body,
   background-color: var(--bg-chrome);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: var(--font-body);
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -146,7 +184,7 @@ kbd,
 /* Clean markdown typography on the main monochrome canvas */
 .neuro-markdown {
   color: var(--text-primary);
-  font-size: 14.5px;
+  font-size: var(--font-body);
   line-height: 1.65;
   word-break: break-word;
 }
@@ -164,34 +202,34 @@ kbd,
 .neuro-markdown h3,
 .neuro-markdown h4 {
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   margin: 1.15em 0 0.5em;
   color: var(--text-primary);
 }
 
 .neuro-markdown h1 {
-  font-size: 1.25em;
+  font-size: 1.3em;
 }
 .neuro-markdown h2 {
-  font-size: 1.12em;
+  font-size: 1.16em;
 }
 .neuro-markdown h3 {
-  font-size: 1.02em;
+  font-size: 1.05em;
 }
 
 .neuro-markdown ul,
 .neuro-markdown ol {
-  margin: 0.4em 0 0.8em;
-  padding-left: 1.4em;
+  margin: 0.45em 0 0.85em;
+  padding-left: 1.45em;
 }
 
 .neuro-markdown li {
-  margin: 0.2em 0;
+  margin: 0.25em 0;
 }
 
 .neuro-markdown blockquote {
-  margin: 0.7em 0;
-  padding: 0.2em 0.9em;
+  margin: 0.75em 0;
+  padding: 0.25em 0.95em;
   border-left: 2px solid var(--border-strong);
   color: var(--text-secondary);
 }
@@ -205,14 +243,14 @@ kbd,
 .neuro-markdown table {
   border-collapse: collapse;
   width: 100%;
-  margin: 0.8em 0;
-  font-size: 13px;
+  margin: 0.85em 0;
+  font-size: 14px;
 }
 
 .neuro-markdown th,
 .neuro-markdown td {
   border: 1px solid var(--border-hairline);
-  padding: 6px 10px;
+  padding: 7px 11px;
   text-align: left;
 }
 
@@ -228,8 +266,8 @@ kbd,
 }
 
 .neuro-markdown :not(pre) > code {
-  font-size: 0.88em;
-  padding: 0.12em 0.38em;
+  font-size: 0.9em;
+  padding: 0.14em 0.4em;
   border-radius: 6px;
   background: var(--bg-surface-soft);
   color: var(--text-primary);

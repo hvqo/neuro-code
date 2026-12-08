@@ -2,11 +2,13 @@ import { Check, Copy } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { highlightCodeBlock } from './highlighter';
+import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
+import { highlightCodeBlock } from './highlighter';
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
   const theme = useLayoutStore((s) => s.theme);
+  const t = useT();
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -43,27 +45,31 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
         className="flex items-center justify-between border-b px-3 py-1.5"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <span className="font-mono text-[11px]" style={{ color: 'var(--text-muted)' }}>
+        <span className="font-mono text-[12px]" style={{ color: 'var(--text-muted)' }}>
           {language || 'text'}
         </span>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] transition-colors hover:bg-[var(--bg-hover)]"
           style={{ color: 'var(--text-secondary)' }}
         >
           {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? t('action.copied') : t('action.copy')}
         </button>
       </div>
 
       {highlighted ? (
         <div
-          className="overflow-x-auto px-3.5 py-3 text-[12.5px] leading-relaxed [&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0"
+          className="overflow-x-auto px-3.5 py-3 leading-relaxed [&_pre]:!m-0 [&_pre]:!bg-transparent [&_pre]:!p-0"
+          style={{ fontSize: 'var(--font-code)' }}
           dangerouslySetInnerHTML={{ __html: highlighted }}
         />
       ) : (
-        <pre className="m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-relaxed">
+        <pre
+          className="m-0 overflow-x-auto px-3.5 py-3 font-mono leading-relaxed"
+          style={{ fontSize: 'var(--font-code)' }}
+        >
           <code>{code}</code>
         </pre>
       )}

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useServer } from '../../app/ServerContext';
+import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
 
@@ -15,6 +16,7 @@ function formatPercent(ratio: number | null | undefined): string {
 
 export function TraceTab() {
   const { client } = useServer();
+  const t = useT();
   const activeSessionId = useLayoutStore((s) => s.activeSessionId);
 
   const traceQuery = useQuery({
@@ -30,8 +32,8 @@ export function TraceTab() {
   if (!latest) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center">
-        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          Run a turn to inspect latency waterfall and cache efficiency.
+        <p className="text-[13.5px]" style={{ color: 'var(--text-muted)' }}>
+          {t('workbench.noTrace')}
         </p>
       </div>
     );

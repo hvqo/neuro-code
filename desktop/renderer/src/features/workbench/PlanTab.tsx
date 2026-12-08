@@ -1,12 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { Check, Circle, Dot } from 'lucide-react';
 import { useServer } from '../../app/ServerContext';
+import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
 import { EMPTY_SESSION_STREAM, useStreamStore } from '../../stores/streamStore';
 
 export function PlanTab() {
   const { client } = useServer();
+  const t = useT();
   const activeSessionId = useLayoutStore((s) => s.activeSessionId);
   const livePlan = useStreamStore((s) =>
     activeSessionId ? (s.sessions[activeSessionId] ?? EMPTY_SESSION_STREAM).livePlan : null,
@@ -26,8 +28,8 @@ export function PlanTab() {
   if (!plan || plan.steps.length === 0) {
     return (
       <div className="flex h-full items-center justify-center p-6 text-center">
-        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          No active plan for this conversation yet.
+        <p className="text-[13.5px]" style={{ color: 'var(--text-muted)' }}>
+          {t('workbench.noPlan')}
         </p>
       </div>
     );

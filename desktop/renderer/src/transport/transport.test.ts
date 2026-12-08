@@ -109,6 +109,69 @@ describe('DesktopHttpClient', () => {
 
     await expect(client.deleteSession('sess-1')).resolves.toBeUndefined();
   });
+
+  it('calls provider catalog, CRUD, test, and permission rule routes cleanly', async () => {
+    const requests: Array<{ method: string; url: string; body?: string }> = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      requests.push({
+        method: init?.method ?? 'GET',
+        url: String(input),
+        body: typeof init?.body === 'string' ? init.body : undefined,
+      });
+      if (init?.method === 'DELETE' && String(input).includes('/providers/')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response(JSON.stringify({ ok: true, services: [], protocols: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const client = new DesktopHttpClient({
+      baseUrl: '',
+      token: 'dev-tok',
+      fetchImpl: fetchMock,
+    });
+
+    await client.getProviderCatalog();
+    await client.createProvider({
+      name: 'deepseek',
+      protocol: 'openai-chat',
+      model: 'deepseek-chat',
+      base_url: 'https://api.deepseek.com/v1',
+      api_key: 'sk-test',
+    });
+    await client.testProvider('deepseek');
+    await client.deleteProvider('deepseek');
+    await client.addPermissionRule({ effect: 'deny', pattern: 'bash:rm *' });
+    await client.deletePermissionRule(0);
+
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+      'GET /api/v1/providers/catalog',
+      'POST /api/v1/providers',
+      'POST /api/v1/providers/deepseek/test',
+      'DELETE /api/v1/providers/deepseek',
+      'POST /api/v1/settings/permission-rules',
+      'DELETE /api/v1/settings/permission-rules/0',
+    ]);
+  });
+
+  it('wraps network fetch errors as DesktopApiError(0, network_error)', async () => {
+    const fetchMock: typeof fetch = async () => {
+      throw new TypeError('Failed to fetch');
+    };
+    const client = new DesktopHttpClient({
+      baseUrl: 'http://127.0.0.1:43210',
+      token: 'tok',
+      fetchImpl: fetchMock,
+    });
+
+    await expect(client.getSettings()).rejects.toMatchObject({
+      name: 'DesktopApiError',
+      status: 0,
+      code: 'network_error',
+    });
+  });
 });
 
 describe('SessionSocketClient', () => {
