@@ -4,26 +4,46 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import json
 import logging
 import os
 import sys
+import tempfile
+import time
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from neuro_code.application.permissions.policy import (
     PermissionEffect,
     PermissionManager,
     PermissionRule,
+    PermissionRuleStore,
 )
+from neuro_code.application.ports.agent_preferences import AgentPreferences
 from neuro_code.application.ports.approval import PermissionApprover
-from neuro_code.application.ports.configuration import AppConfig, override_provider
+from neuro_code.application.ports.configuration import (
+    AppConfig,
+    override_provider,
+    override_sandbox,
+)
 from neuro_code.application.ports.git_inspection import GitInspectionApplication, GitInspectionView
+from neuro_code.application.ports.provider_catalog import (
+    ProviderCatalog,
+    ProviderCatalogError,
+    ProviderConnectionSpec,
+)
+from neuro_code.application.ports.provider_services import DEFAULT_PROVIDER_SERVICE_CATALOG
+from neuro_code.application.ports.provider_settings import ManagedProviderProfile
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.terminal import InteractiveTerminalSession
 from neuro_code.application.ports.ui_preferences import UiPreferencesStore
 from neuro_code.application.ports.user_interaction import UserInteractionPort
+from neuro_code.application.ports.web_fetch import WebFetchMode
+from neuro_code.application.ports.web_search import WebSearchMode
 from neuro_code.application.sessions.binding import ConversationBinding
 from neuro_code.application.sessions.library import SessionLibraryStore
 from neuro_code.application.sessions.service import SessionApplicationService
@@ -31,6 +51,7 @@ from neuro_code.application.sessions.summary import SessionSummaryQueryService
 from neuro_code.application.sessions.terminal_sessions import LocalInteractiveTerminalManager
 from neuro_code.application.settings import ApplicationSettings
 from neuro_code.bootstrap.composition import ApplicationComposition
+from neuro_code.bootstrap.configuration import load_config
 from neuro_code.domain.conversation.events import AgentEventKind
 from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
@@ -38,22 +59,43 @@ from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.terminal.models import DEFAULT_TERMINAL_OUTPUT_CAPACITY, TerminalSize
 from neuro_code.domain.workspace_undo import WorkspaceUndoAssociation
 from neuro_code.infrastructure.persistence.ui_preferences import JsonUiPreferencesStore
+from neuro_code.infrastructure.providers.provider_catalog import HttpProviderCatalog
+from neuro_code.infrastructure.providers.provider_settings import JsonProviderSettingsStore
 from neuro_code.infrastructure.workspace.paths import FilesystemWorkspacePathResolver
 from neuro_code.interfaces.server.app import serve_desktop_server
-from neuro_code.interfaces.server.auth import resolve_server_token, validate_loopback_host
+from neuro_code.interfaces.server.auth import (
+    resolve_server_token,
+    sanitize_error_message,
+    validate_loopback_host,
+)
 from neuro_code.interfaces.server.runtime import DesktopServerRuntime
 from neuro_code.interfaces.server.schemas import (
+    CreatePermissionRuleRequest,
+    CreateProviderRequest,
     ExtensionsResponse,
+    FontScaleName,
     LspExtensionSchema,
     McpExtensionSchema,
+    PermissionRuleSchema,
     ProviderListResponse,
     ProviderProfileSchema,
+    ProviderTestResponse,
+    ProxyModeName,
+    SandboxProfileName,
     SessionDiffFileSchema,
     SessionDiffResponse,
     SkillExtensionSchema,
     SwitchProviderResponse,
+    UpdateProviderRequest,
+    WebFetchModeName,
+    WebSearchModeName,
 )
+from neuro_code.shared.async_utils import run_blocking
 from neuro_code.shared.errors import ConfigurationError, TerminalError
+
+_DESKTOP_PREFS_VERSION = 1
+_DESKTOP_PREFS_FILENAME = "desktop-preferences.json"
+_VALID_FONT_SCALES = frozenset({"standard", "comfortable", "large"})
 
 
 def _default_shell_argv() -> tuple[str, tuple[str, ...]]:
@@ -72,6 +114,7 @@ class BootstrapServerBackend:
         application: ApplicationComposition,
         *,
         ui_preferences: UiPreferencesStore | None = None,
+        provider_catalog: ProviderCatalog | None = None,
     ) -> None:
         self._application = application
         self._config: AppConfig = application.config
@@ -81,8 +124,36 @@ class BootstrapServerBackend:
             if ui_preferences is not None
             else JsonUiPreferencesStore(self._config.state_dir / "ui-preferences.json")
         )
+        self._provider_settings = JsonProviderSettingsStore(self._config.state_dir)
+        self._provider_catalog: ProviderCatalog = (
+            provider_catalog if provider_catalog is not None else HttpProviderCatalog()
+        )
+        self._desktop_prefs_path = self._config.state_dir / _DESKTOP_PREFS_FILENAME
+        self._desktop_prefs_lock = asyncio.Lock()
+        self._permission_rules_lock = asyncio.Lock()
         self._terminals: LocalInteractiveTerminalManager | None = None
         self._terminal_lock = asyncio.Lock()
+
+        # Load persisted desktop-specific overrides (font scale, terminal toggle, memory toggle)
+        # while respecting any explicit CLI --sandbox flag set at startup.
+        desktop_prefs = self._read_desktop_prefs_sync()
+        self._font_scale: FontScaleName = cast(
+            FontScaleName,
+            desktop_prefs.get("font_scale")
+            if desktop_prefs.get("font_scale") in _VALID_FONT_SCALES
+            else "comfortable",
+        )
+        self._interactive_terminal_enabled: bool = bool(
+            desktop_prefs.get("interactive_terminal_enabled", True)
+        )
+        self._project_memory_enabled: bool = bool(desktop_prefs.get("project_memory_enabled", True))
+        saved_sandbox = desktop_prefs.get("sandbox_profile")
+        if (
+            self._application.settings.sandbox is None
+            and isinstance(saved_sandbox, str)
+            and saved_sandbox in {p.value for p in SandboxProfile}
+        ):
+            self._config = override_sandbox(self._config, SandboxProfile(saved_sandbox))
 
     @property
     def workspace_root(self) -> Path:
@@ -119,27 +190,312 @@ class BootstrapServerBackend:
     def ui_preferences(self) -> UiPreferencesStore:
         return self._ui_preferences
 
+    def _permission_rules_path(self) -> Path:
+        if self._application.settings.permission_rules_path is not None:
+            return self._application.settings.permission_rules_path
+        return self._config.state_dir / "permission-rules.json"
+
+    def _read_desktop_prefs_sync(self) -> dict[str, Any]:
+        try:
+            payload = json.loads(self._desktop_prefs_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, OSError, UnicodeError, json.JSONDecodeError):
+            return {}
+        if not isinstance(payload, dict) or payload.get("version") != _DESKTOP_PREFS_VERSION:
+            return {}
+        return payload
+
+    def _write_desktop_prefs_sync(self, updates: dict[str, Any]) -> None:
+        payload = self._read_desktop_prefs_sync()
+        payload["version"] = _DESKTOP_PREFS_VERSION
+        payload.update(updates)
+        self._desktop_prefs_path.parent.mkdir(parents=True, exist_ok=True)
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self._desktop_prefs_path.parent,
+                prefix=f".{self._desktop_prefs_path.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as tmp:
+                temp_path = Path(tmp.name)
+                json.dump(payload, tmp, ensure_ascii=False, indent=2)
+                tmp.write("\n")
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            with contextlib.suppress(OSError):
+                os.chmod(temp_path, 0o600)
+            os.replace(temp_path, self._desktop_prefs_path)
+            temp_path = None
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+
+    async def _reload_config(self, *, preferred_profile: str | None = None) -> None:
+        current_sandbox = self._config.sandbox_profile
+        current_web_search = self._config.web_search_mode
+        current_web_fetch = self._config.web_fetch_mode
+        reloaded = await run_blocking(load_config, self._config.cwd)
+        reloaded = override_sandbox(reloaded, current_sandbox)
+        reloaded = replace(
+            reloaded,
+            web_search_mode=current_web_search,
+            web_fetch_mode=current_web_fetch,
+        )
+        if preferred_profile and preferred_profile in reloaded.providers:
+            target = reloaded.providers[preferred_profile]
+            redacted = target.redacted_dict(os.environ)
+            if target.available and bool(redacted.get("credential_configured", False)):
+                reloaded = override_provider(reloaded, provider=preferred_profile)
+        self._config = reloaded
+        self._application.config = reloaded
+
+    def _managed_profile_names(self) -> set[str]:
+        try:
+            # Synchronously check managed metadata if present to tag managed profiles.
+            metadata_path = self._provider_settings.metadata_path
+            if not metadata_path.is_file():
+                return set()
+            raw = json.loads(metadata_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("providers"), list):
+                return {
+                    str(entry["name"])
+                    for entry in raw["providers"]
+                    if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+                }
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            pass
+        return set()
+
+    def _project_provider_profile(
+        self,
+        name: str,
+        *,
+        managed_names: set[str],
+    ) -> ProviderProfileSchema:
+        profile = self._config.providers[name]
+        redacted = profile.redacted_dict(os.environ)
+        return ProviderProfileSchema(
+            name=name,
+            protocol=str(redacted.get("protocol", profile.protocol)),
+            model=str(redacted.get("model", profile.model)),
+            available=bool(profile.available),
+            credential_configured=bool(redacted.get("credential_configured", False)),
+            default=name == self._config.default_provider,
+            selected=name == self._config.selected_provider,
+            context_window_tokens=profile.context_window_tokens,
+            base_url=profile.base_url,
+            service_id=profile.service_id,
+            dialect=profile.dialect,
+            proxy_mode=cast(ProxyModeName, profile.proxy_mode),
+            proxy_url_env=profile.proxy_url_env,
+            managed=name in managed_names or profile.auth == "stored",
+        )
+
     def list_provider_profiles(self) -> ProviderListResponse:
-        profiles: list[ProviderProfileSchema] = []
-        for name, profile in sorted(self._config.providers.items()):
-            redacted = profile.redacted_dict(os.environ)
-            profiles.append(
-                ProviderProfileSchema(
-                    name=name,
-                    protocol=str(redacted.get("protocol", profile.protocol)),
-                    model=str(redacted.get("model", profile.model)),
-                    available=bool(profile.available),
-                    credential_configured=bool(redacted.get("credential_configured", False)),
-                    default=name == self._config.default_provider,
-                    selected=name == self._config.selected_provider,
-                    context_window_tokens=profile.context_window_tokens,
-                    base_url=profile.base_url,
-                )
-            )
+        managed_names = self._managed_profile_names()
+        profiles = [
+            self._project_provider_profile(name, managed_names=managed_names)
+            for name in sorted(self._config.providers)
+        ]
         return ProviderListResponse(
             selected_profile=self._config.selected_provider,
             default_profile=self._config.default_provider,
             profiles=profiles,
+        )
+
+    async def create_provider_profile(
+        self,
+        request: CreateProviderRequest,
+    ) -> ProviderProfileSchema:
+        name = request.name.strip()
+        existing_managed = await self._provider_settings.load()
+        if existing_managed.profile(name) is not None:
+            raise ConfigurationError(f"provider profile {name!r} already exists")
+        proxy_mode = request.proxy_mode
+        proxy_url_env = request.proxy_url_env.strip() if request.proxy_url_env else None
+        if proxy_mode != "explicit":
+            proxy_url_env = None
+        managed = ManagedProviderProfile(
+            name=name,
+            protocol=request.protocol,
+            model=request.model.strip(),
+            base_url=request.base_url.strip(),
+            dialect=request.dialect,
+            service_id=request.service_id.strip() if request.service_id else None,
+            context_window_tokens=request.context_window_tokens,
+            proxy_mode=proxy_mode,
+            proxy_url_env=proxy_url_env,
+            api_key=request.api_key.strip(),
+        )
+        await self._provider_settings.save_profile(managed, make_default=request.make_default)
+        await self._reload_config(preferred_profile=name if request.make_default else None)
+        managed_names = self._managed_profile_names()
+        return self._project_provider_profile(name, managed_names=managed_names)
+
+    async def update_provider_profile(
+        self,
+        name: str,
+        request: UpdateProviderRequest,
+    ) -> ProviderProfileSchema:
+        current_settings = await self._provider_settings.load()
+        existing = current_settings.profile(name)
+        config_existing = self._config.providers.get(name)
+        if existing is None and config_existing is None:
+            raise ConfigurationError(f"unknown provider profile: {name}")
+
+        protocol = (
+            request.protocol
+            if request.protocol is not None
+            else (existing.protocol if existing is not None else config_existing.protocol)  # type: ignore[union-attr]
+        )
+        model = (
+            request.model.strip()
+            if request.model is not None
+            else (existing.model if existing is not None else config_existing.model)  # type: ignore[union-attr]
+        )
+        base_url = (
+            request.base_url.strip()
+            if request.base_url is not None
+            else (existing.base_url if existing is not None else config_existing.base_url)  # type: ignore[union-attr]
+        )
+        dialect = (
+            request.dialect
+            if request.dialect is not None
+            else (existing.dialect if existing is not None else config_existing.dialect)  # type: ignore[union-attr]
+        )
+        service_id = (
+            request.service_id.strip() or None
+            if request.service_id is not None
+            else (existing.service_id if existing is not None else config_existing.service_id)  # type: ignore[union-attr]
+        )
+        if request.clear_context_window_tokens:
+            context_window_tokens = None
+        elif request.context_window_tokens is not None:
+            context_window_tokens = request.context_window_tokens
+        else:
+            context_window_tokens = (
+                existing.context_window_tokens
+                if existing is not None
+                else config_existing.context_window_tokens  # type: ignore[union-attr]
+            )
+        proxy_mode = (
+            request.proxy_mode
+            if request.proxy_mode is not None
+            else (existing.proxy_mode if existing is not None else config_existing.proxy_mode)  # type: ignore[union-attr]
+        )
+        if request.proxy_mode is not None and request.proxy_mode != "explicit":
+            proxy_url_env = None
+        elif request.proxy_url_env is not None:
+            proxy_url_env = request.proxy_url_env.strip() or None
+        else:
+            proxy_url_env = (
+                existing.proxy_url_env if existing is not None else config_existing.proxy_url_env  # type: ignore[union-attr]
+            )
+        api_key = request.api_key.strip() if request.api_key is not None else None
+        if api_key is None and existing is None and config_existing is not None:
+            # Allow promoting a config.toml env-backed profile only if an API key is available.
+            with contextlib.suppress(ConfigurationError):
+                api_key = config_existing.api_key(os.environ)
+
+        updated = ManagedProviderProfile(
+            name=name,
+            protocol=protocol,
+            model=model,
+            base_url=base_url,
+            dialect=dialect,
+            service_id=service_id,
+            context_window_tokens=context_window_tokens,
+            proxy_mode=proxy_mode,
+            proxy_url_env=proxy_url_env,
+            api_key=api_key,
+        )
+        make_default = (
+            request.make_default
+            if request.make_default is not None
+            else (current_settings.default_provider == name)
+        )
+        await self._provider_settings.save_profile(updated, make_default=make_default)
+        await self._reload_config(preferred_profile=name if make_default else None)
+        managed_names = self._managed_profile_names()
+        return self._project_provider_profile(name, managed_names=managed_names)
+
+    async def delete_provider_profile(self, name: str) -> None:
+        current = await self._provider_settings.load()
+        if current.profile(name) is None:
+            if name in self._config.providers:
+                raise ConfigurationError(
+                    f"provider profile {name!r} is defined in config.toml and cannot be deleted from UI"
+                )
+            raise ConfigurationError(f"unknown provider profile: {name}")
+        await self._provider_settings.delete_profile(name)
+        await self._reload_config()
+
+    async def test_provider_profile(self, name: str) -> ProviderTestResponse:
+        if name not in self._config.providers:
+            raise ConfigurationError(f"unknown provider profile: {name}")
+        profile = self._config.providers[name]
+        started = time.perf_counter()
+        try:
+            api_key = profile.api_key(os.environ)
+            http_policy = profile.http_client_policy(os.environ)
+            service = DEFAULT_PROVIDER_SERVICE_CATALOG.match_profile(
+                service_id=profile.service_id,
+                protocol=profile.protocol,
+                dialect=profile.dialect,
+                base_url=profile.base_url,
+            )
+            catalog_strategy = (
+                service.catalog_strategy_for(profile.protocol) if service is not None else None
+            )
+            spec = ProviderConnectionSpec(
+                protocol=profile.protocol,
+                base_url=profile.base_url,
+                api_key=api_key,
+                dialect=profile.dialect,
+                service_id=profile.service_id,
+                catalog_strategy=catalog_strategy,
+            )
+            result = await self._provider_catalog.discover_models(spec, http_policy=http_policy)
+        except ProviderCatalogError as error:
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            message = sanitize_error_message(
+                str(error),
+                redaction_values=self.redaction_values(),
+            )
+            return ProviderTestResponse(
+                profile=name,
+                ok=False,
+                latency_ms=elapsed_ms,
+                models=[],
+                truncated=False,
+                message=message,
+                error_kind=error.kind,
+                status_code=error.status_code,
+            )
+        except ConfigurationError as error:
+            elapsed_ms = int((time.perf_counter() - started) * 1000)
+            return ProviderTestResponse(
+                profile=name,
+                ok=False,
+                latency_ms=elapsed_ms,
+                models=[],
+                truncated=False,
+                message=sanitize_error_message(
+                    str(error),
+                    redaction_values=self.redaction_values(),
+                ),
+                error_kind="configuration",
+            )
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+        return ProviderTestResponse(
+            profile=name,
+            ok=True,
+            latency_ms=elapsed_ms,
+            models=list(result.models),
+            truncated=result.truncated,
+            message=f"Connected ({len(result.models)} models discovered)",
         )
 
     def switch_active_provider(
@@ -177,6 +533,180 @@ class BootstrapServerBackend:
             changed=changed,
             context_window_tokens=selected.context_window_tokens,
         )
+
+    async def get_runtime_settings_fields(self) -> dict[str, Any]:
+        shell_exec, _ = _default_shell_argv()
+        agent_prefs = AgentPreferences()
+        with contextlib.suppress(ValueError, OSError):
+            agent_prefs = await self._ui_preferences.load_effective_agent_preferences(
+                self._config.cwd
+            )
+        effective_search = (
+            agent_prefs.web_search_mode
+            if agent_prefs.web_search_mode in {m.value for m in WebSearchMode}
+            else self._config.web_search_mode.value
+        )
+        effective_fetch = (
+            agent_prefs.web_fetch_mode
+            if agent_prefs.web_fetch_mode in {m.value for m in WebFetchMode}
+            else self._config.web_fetch_mode.value
+        )
+        return {
+            "font_scale": self._font_scale,
+            "web_search_mode": effective_search,
+            "web_fetch_mode": effective_fetch,
+            "interactive_terminal_enabled": self._interactive_terminal_enabled,
+            "shell": shell_exec,
+            "state_dir": str(self._config.state_dir),
+            "project_memory_enabled": self._project_memory_enabled,
+        }
+
+    async def apply_runtime_settings_update(
+        self,
+        *,
+        sandbox_profile: SandboxProfileName | None = None,
+        font_scale: FontScaleName | None = None,
+        web_search_mode: WebSearchModeName | None = None,
+        web_fetch_mode: WebFetchModeName | None = None,
+        interactive_terminal_enabled: bool | None = None,
+        project_memory_enabled: bool | None = None,
+    ) -> bool:
+        needs_reset = False
+        desktop_updates: dict[str, Any] = {}
+
+        if sandbox_profile is not None:
+            parsed_sandbox = SandboxProfile(sandbox_profile)
+            if parsed_sandbox is not self._config.sandbox_profile:
+                self._config = override_sandbox(self._config, parsed_sandbox)
+                self._application.config = self._config
+                needs_reset = True
+                async with self._terminal_lock:
+                    if self._terminals is not None:
+                        with contextlib.suppress(BaseException):
+                            await self._terminals.shutdown()
+                        self._terminals = None
+            desktop_updates["sandbox_profile"] = parsed_sandbox.value
+
+        if font_scale is not None:
+            if font_scale not in _VALID_FONT_SCALES:
+                raise ConfigurationError(f"unsupported font_scale: {font_scale}")
+            self._font_scale = font_scale
+            desktop_updates["font_scale"] = font_scale
+
+        if interactive_terminal_enabled is not None:
+            if interactive_terminal_enabled != self._interactive_terminal_enabled:
+                self._interactive_terminal_enabled = interactive_terminal_enabled
+                needs_reset = True
+            desktop_updates["interactive_terminal_enabled"] = interactive_terminal_enabled
+
+        if project_memory_enabled is not None:
+            self._project_memory_enabled = project_memory_enabled
+            desktop_updates["project_memory_enabled"] = project_memory_enabled
+
+        if desktop_updates:
+            async with self._desktop_prefs_lock:
+                await run_blocking(self._write_desktop_prefs_sync, desktop_updates)
+
+        if web_search_mode is not None or web_fetch_mode is not None:
+            current_prefs = AgentPreferences()
+            with contextlib.suppress(ValueError, OSError):
+                current_prefs = await self._ui_preferences.load_agent_preferences()
+            new_search = (
+                WebSearchMode(web_search_mode).value
+                if web_search_mode is not None
+                else current_prefs.web_search_mode
+            )
+            new_fetch = (
+                WebFetchMode(web_fetch_mode).value
+                if web_fetch_mode is not None
+                else current_prefs.web_fetch_mode
+            )
+            updated_prefs = replace(
+                current_prefs,
+                web_search_mode=new_search,
+                web_search_profile=None
+                if web_search_mode is not None
+                else current_prefs.web_search_profile,
+                web_fetch_mode=new_fetch,
+            )
+            await self._ui_preferences.save_agent_preferences(updated_prefs)
+            self._config = replace(
+                self._config,
+                web_search_mode=(
+                    WebSearchMode(web_search_mode)
+                    if web_search_mode is not None
+                    else self._config.web_search_mode
+                ),
+                web_fetch_mode=(
+                    WebFetchMode(web_fetch_mode)
+                    if web_fetch_mode is not None
+                    else self._config.web_fetch_mode
+                ),
+            )
+            self._application.config = self._config
+            needs_reset = True
+
+        return needs_reset
+
+    async def list_permission_rules(self) -> list[PermissionRuleSchema]:
+        async with self._permission_rules_lock:
+            persisted = await run_blocking(
+                lambda: PermissionRuleStore(self._permission_rules_path()).load()
+            )
+        items: list[PermissionRuleSchema] = []
+        for idx, rule in enumerate(persisted):
+            items.append(
+                PermissionRuleSchema(
+                    index=idx,
+                    effect=rule.effect.value,
+                    pattern=rule.pattern,
+                    path_pattern=rule.path_pattern,
+                    operation=rule.operation,
+                    editable=True,
+                )
+            )
+        offset = len(items)
+        for idx, rule in enumerate(self._application.settings.permission_rules):
+            items.append(
+                PermissionRuleSchema(
+                    index=offset + idx,
+                    effect=rule.effect.value,
+                    pattern=rule.pattern,
+                    path_pattern=rule.path_pattern,
+                    operation=rule.operation,
+                    editable=False,
+                )
+            )
+        return items
+
+    async def add_permission_rule(
+        self,
+        request: CreatePermissionRuleRequest,
+    ) -> list[PermissionRuleSchema]:
+        rule = PermissionRule(
+            PermissionEffect(request.effect),
+            request.pattern.strip(),
+            request.path_pattern.strip() if request.path_pattern else None,
+            request.operation.strip() if request.operation else None,
+        )
+        async with self._permission_rules_lock:
+            store = PermissionRuleStore(self._permission_rules_path())
+            current = await run_blocking(store.load)
+            updated = tuple(dict.fromkeys((*current, rule)))
+            await run_blocking(store.save, updated)
+        return await self.list_permission_rules()
+
+    async def delete_permission_rule(self, index: int) -> list[PermissionRuleSchema]:
+        async with self._permission_rules_lock:
+            store = PermissionRuleStore(self._permission_rules_path())
+            current = await run_blocking(store.load)
+            if index < 0 or index >= len(current):
+                raise ConfigurationError(
+                    f"permission rule index {index} is out of range or read-only"
+                )
+            updated = tuple(rule for idx, rule in enumerate(current) if idx != index)
+            await run_blocking(store.save, updated)
+        return await self.list_permission_rules()
 
     def discover_extensions(self) -> ExtensionsResponse:
         skill_result = self._application.rediscover_skills(self._config.cwd)
@@ -222,6 +752,9 @@ class BootstrapServerBackend:
         interaction_mode: InteractionMode,
         reasoning_effort: ReasoningEffort,
     ) -> ConversationBinding:
+        persisted_rules = await run_blocking(
+            lambda: PermissionRuleStore(self._permission_rules_path()).load()
+        )
         binding = await self._application.create_binding(
             config=self._config,
             resume_id=session_id,
@@ -229,6 +762,8 @@ class BootstrapServerBackend:
             user_interaction=user_interaction,
             reasoning_effort=reasoning_effort,
             enable_background_tasks=True,
+            enable_local_attached_terminals=self._interactive_terminal_enabled,
+            inherited_permission_rules=persisted_rules,
         )
         binding.runner.set_interaction_mode(interaction_mode)
         return binding

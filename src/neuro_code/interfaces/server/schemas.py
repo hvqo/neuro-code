@@ -272,6 +272,48 @@ class UndoExecuteResponse(_ResponseModel):
 # ---------------------------------------------------------------------------
 
 
+ProviderProtocolName = Literal[
+    "openai-chat",
+    "openai-responses",
+    "anthropic-messages",
+    "gemini-generate-content",
+    "gemini-interactions",
+]
+ProviderDialectName = Literal["standard", "xai", "deepseek-v4", "kimi", "glm", "minimax"]
+ProxyModeName = Literal["environment", "direct", "explicit"]
+SandboxProfileName = Literal["off", "workspace", "read-only", "strict"]
+FontScaleName = Literal["standard", "comfortable", "large"]
+WebSearchModeName = Literal["disabled", "auto", "inline", "sidecar"]
+WebFetchModeName = Literal["disabled", "auto", "local", "inline"]
+
+
+class ProviderEndpointVariantSchema(_ResponseModel):
+    variant_id: str
+    display_name: str
+    base_url_by_protocol: dict[str, str]
+    region: str | None = None
+    billing_plan: str | None = None
+
+
+class ProviderCatalogServiceSchema(_ResponseModel):
+    service_id: str
+    display_name: str
+    default_protocol: str
+    supported_protocols: list[str]
+    default_base_url: str
+    default_dialect: str
+    dialect_by_protocol: dict[str, str]
+    static_models: list[str] = Field(default_factory=list)
+    endpoint_variants: list[ProviderEndpointVariantSchema] = Field(default_factory=list)
+    credential_style: str
+    catalog_strategy: str
+
+
+class ProviderCatalogResponse(_ResponseModel):
+    protocols: list[str]
+    services: list[ProviderCatalogServiceSchema]
+
+
 class ProviderProfileSchema(_ResponseModel):
     """Redacted presentation-safe provider profile (never exposes credentials)."""
 
@@ -284,12 +326,56 @@ class ProviderProfileSchema(_ResponseModel):
     selected: bool = False
     context_window_tokens: int | None = None
     base_url: str | None = None
+    service_id: str | None = None
+    dialect: str = "standard"
+    proxy_mode: ProxyModeName = "environment"
+    proxy_url_env: str | None = None
+    managed: bool = False
 
 
 class ProviderListResponse(_ResponseModel):
     selected_profile: str | None = None
     default_profile: str | None = None
     profiles: list[ProviderProfileSchema]
+
+
+class CreateProviderRequest(_StrictRequestModel):
+    name: str = Field(min_length=1, max_length=64)
+    protocol: ProviderProtocolName
+    model: str = Field(min_length=1, max_length=512)
+    base_url: str = Field(min_length=1, max_length=2048)
+    api_key: str = Field(min_length=1, max_length=16384)
+    service_id: str | None = Field(default=None, max_length=128)
+    dialect: ProviderDialectName = "standard"
+    context_window_tokens: int | None = Field(default=None, ge=1024, le=10_000_000)
+    proxy_mode: ProxyModeName | None = None
+    proxy_url_env: str | None = Field(default=None, max_length=128)
+    make_default: bool = True
+
+
+class UpdateProviderRequest(_StrictRequestModel):
+    protocol: ProviderProtocolName | None = None
+    model: str | None = Field(default=None, min_length=1, max_length=512)
+    base_url: str | None = Field(default=None, min_length=1, max_length=2048)
+    api_key: str | None = Field(default=None, min_length=1, max_length=16384)
+    service_id: str | None = Field(default=None, max_length=128)
+    dialect: ProviderDialectName | None = None
+    context_window_tokens: int | None = Field(default=None, ge=1024, le=10_000_000)
+    clear_context_window_tokens: bool = False
+    proxy_mode: ProxyModeName | None = None
+    proxy_url_env: str | None = Field(default=None, max_length=128)
+    make_default: bool | None = None
+
+
+class ProviderTestResponse(_ResponseModel):
+    profile: str
+    ok: bool
+    latency_ms: int
+    models: list[str] = Field(default_factory=list)
+    truncated: bool = False
+    message: str
+    error_kind: str | None = None
+    status_code: int | None = None
 
 
 class SwitchProviderRequest(_StrictRequestModel):
@@ -305,13 +391,37 @@ class SwitchProviderResponse(_ResponseModel):
     context_window_tokens: int | None = None
 
 
+class PermissionRuleSchema(_ResponseModel):
+    index: int
+    effect: Literal["allow", "ask", "deny"]
+    pattern: str
+    path_pattern: str | None = None
+    operation: str | None = None
+    editable: bool = True
+
+
+class CreatePermissionRuleRequest(_StrictRequestModel):
+    effect: Literal["allow", "ask", "deny"]
+    pattern: str = Field(min_length=1, max_length=256)
+    path_pattern: str | None = Field(default=None, max_length=512)
+    operation: str | None = Field(default=None, max_length=64)
+
+
 class SettingsResponse(_ResponseModel):
     interaction_mode: Literal["normal", "accept-edits", "plan", "auto"]
     reasoning_effort: Literal["low", "medium", "high", "xhigh", "max"]
     language: Literal["en", "zh-CN"]
     theme: str
     syntax_theme: str
-    sandbox_profile: str
+    sandbox_profile: SandboxProfileName
+    font_scale: FontScaleName = "comfortable"
+    web_search_mode: WebSearchModeName = "auto"
+    web_fetch_mode: WebFetchModeName = "auto"
+    interactive_terminal_enabled: bool = True
+    shell: str = ""
+    state_dir: str = ""
+    project_memory_enabled: bool = True
+    permission_rules: list[PermissionRuleSchema] = Field(default_factory=list)
 
 
 class UpdateSettingsRequest(_StrictRequestModel):
@@ -320,6 +430,12 @@ class UpdateSettingsRequest(_StrictRequestModel):
     language: Literal["en", "zh-CN"] | None = None
     theme: str | None = None
     syntax_theme: str | None = None
+    sandbox_profile: SandboxProfileName | None = None
+    font_scale: FontScaleName | None = None
+    web_search_mode: WebSearchModeName | None = None
+    web_fetch_mode: WebFetchModeName | None = None
+    interactive_terminal_enabled: bool | None = None
+    project_memory_enabled: bool | None = None
 
 
 class SkillExtensionSchema(_ResponseModel):
@@ -792,10 +908,18 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         SessionDiffFileSchema,
         SessionDiffResponse,
         UndoExecuteResponse,
+        ProviderEndpointVariantSchema,
+        ProviderCatalogServiceSchema,
+        ProviderCatalogResponse,
         ProviderProfileSchema,
         ProviderListResponse,
+        CreateProviderRequest,
+        UpdateProviderRequest,
+        ProviderTestResponse,
         SwitchProviderRequest,
         SwitchProviderResponse,
+        PermissionRuleSchema,
+        CreatePermissionRuleRequest,
         SettingsResponse,
         UpdateSettingsRequest,
         SkillExtensionSchema,
@@ -878,13 +1002,16 @@ __all__ = [
     "CompactionStartedPayload",
     "ContextUsageSchema",
     "ContextUsageUpdatedPayload",
+    "CreatePermissionRuleRequest",
     "CreateProjectRequest",
+    "CreateProviderRequest",
     "CreateSessionRequest",
     "CreateSessionResponse",
     "CreateTerminalRequest",
     "ErrorEventPayload",
     "ErrorResponse",
     "ExtensionsResponse",
+    "FontScaleName",
     "ForkSessionResponse",
     "GitBranchSummary",
     "GitDiffSectionSchema",
@@ -894,6 +1021,7 @@ __all__ = [
     "HealthResponse",
     "LspExtensionSchema",
     "McpExtensionSchema",
+    "PermissionRuleSchema",
     "PingClientCommand",
     "PlanStepSchema",
     "PlanUpdatedPayload",
@@ -902,9 +1030,17 @@ __all__ = [
     "ProjectSummarySchema",
     "PromptAttachmentSchema",
     "PromptClientCommand",
+    "ProviderCatalogResponse",
+    "ProviderCatalogServiceSchema",
+    "ProviderDialectName",
+    "ProviderEndpointVariantSchema",
     "ProviderListResponse",
     "ProviderProfileSchema",
+    "ProviderProtocolName",
+    "ProviderTestResponse",
+    "ProxyModeName",
     "ReasoningDeltaPayload",
+    "SandboxProfileName",
     "ServerEventEnvelope",
     "ServerEventType",
     "ServerReadyEvent",
@@ -949,12 +1085,15 @@ __all__ = [
     "UndoExecuteResponse",
     "UndoStateResponse",
     "UpdateProjectRequest",
+    "UpdateProviderRequest",
     "UpdateSessionRequest",
     "UpdateSettingsRequest",
     "UserInputOptionSchema",
     "UserInputRequestedPayload",
     "UserInputResolvedPayload",
     "UserInputResponseCommand",
+    "WebFetchModeName",
+    "WebSearchModeName",
     "WorkspaceMetadataResponse",
     "WorkspaceUndoStatePayload",
     "export_contract_models",

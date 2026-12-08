@@ -270,6 +270,38 @@ class ServerAuthHttpAndHandshakeTests(unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertEqual(proto_ws.status, 404)
 
+                    # CORS preflight succeeds for allowlisted loopback/app origins and fails closed otherwise.
+                    cors_ok = await client.options(
+                        "/api/v1/sessions",
+                        headers={"Origin": "http://127.0.0.1:5173"},
+                    )
+                    self.assertEqual(cors_ok.status, 204)
+                    self.assertEqual(
+                        cors_ok.headers.get("Access-Control-Allow-Origin"),
+                        "http://127.0.0.1:5173",
+                    )
+                    self.assertIn(
+                        "Authorization",
+                        cors_ok.headers.get("Access-Control-Allow-Headers", ""),
+                    )
+
+                    cors_bad = await client.options(
+                        "/api/v1/sessions",
+                        headers={"Origin": "https://evil.example.com"},
+                    )
+                    self.assertEqual(cors_bad.status, 403)
+                    self.assertIsNone(cors_bad.headers.get("Access-Control-Allow-Origin"))
+
+                    cors_health = await client.get(
+                        "/api/v1/health",
+                        headers={"Origin": "http://127.0.0.1:5173"},
+                    )
+                    self.assertEqual(cors_health.status, 200)
+                    self.assertEqual(
+                        cors_health.headers.get("Access-Control-Allow-Origin"),
+                        "http://127.0.0.1:5173",
+                    )
+
                     # Non-git workspace returns available=False on /workspace/git.
                     non_git = await client.get(
                         "/api/v1/workspace/git",

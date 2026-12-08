@@ -19,6 +19,10 @@ from neuro_code.application.permissions.contracts import (
 )
 from neuro_code.application.ports.approval import PermissionApprover
 from neuro_code.application.ports.git_inspection import GitInspectionApplication
+from neuro_code.application.ports.provider_services import (
+    DEFAULT_PROVIDER_SERVICE_CATALOG,
+    SUPPORTED_PROTOCOLS,
+)
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.terminal import InteractiveTerminalSession
 from neuro_code.application.ports.ui_preferences import UiPreferencesStore
@@ -52,13 +56,23 @@ from neuro_code.interfaces.server.schemas import (
     CompactionCompletedPayload,
     CompactionStartedPayload,
     ContextUsageUpdatedPayload,
+    CreatePermissionRuleRequest,
+    CreateProviderRequest,
     ErrorEventPayload,
     ExtensionsResponse,
+    FontScaleName,
+    PermissionRuleSchema,
     PlanStepSchema,
     PlanUpdatedPayload,
     PongPayload,
+    ProviderCatalogResponse,
+    ProviderCatalogServiceSchema,
+    ProviderEndpointVariantSchema,
     ProviderListResponse,
+    ProviderProfileSchema,
+    ProviderTestResponse,
     ReasoningDeltaPayload,
+    SandboxProfileName,
     ServerEventEnvelope,
     ServerEventType,
     SessionDiffResponse,
@@ -77,10 +91,13 @@ from neuro_code.interfaces.server.schemas import (
     TurnCompletedPayload,
     TurnFailedPayload,
     UndoStateResponse,
+    UpdateProviderRequest,
     UpdateSettingsRequest,
     UserInputOptionSchema,
     UserInputRequestedPayload,
     UserInputResolvedPayload,
+    WebFetchModeName,
+    WebSearchModeName,
     WorkspaceUndoStatePayload,
 )
 from neuro_code.shared.errors import ConfigurationError, NeuroCodeError
@@ -120,12 +137,49 @@ class ServerBackend(Protocol):
 
     def list_provider_profiles(self) -> ProviderListResponse: ...
 
+    async def create_provider_profile(
+        self,
+        request: CreateProviderRequest,
+    ) -> ProviderProfileSchema: ...
+
+    async def update_provider_profile(
+        self,
+        name: str,
+        request: UpdateProviderRequest,
+    ) -> ProviderProfileSchema: ...
+
+    async def delete_provider_profile(self, name: str) -> None: ...
+
+    async def test_provider_profile(self, name: str) -> ProviderTestResponse: ...
+
     def switch_active_provider(
         self,
         profile_name: str,
         *,
         model: str | None = None,
     ) -> SwitchProviderResponse: ...
+
+    async def get_runtime_settings_fields(self) -> dict[str, Any]: ...
+
+    async def apply_runtime_settings_update(
+        self,
+        *,
+        sandbox_profile: SandboxProfileName | None = None,
+        font_scale: FontScaleName | None = None,
+        web_search_mode: WebSearchModeName | None = None,
+        web_fetch_mode: WebFetchModeName | None = None,
+        interactive_terminal_enabled: bool | None = None,
+        project_memory_enabled: bool | None = None,
+    ) -> bool: ...
+
+    async def list_permission_rules(self) -> list[PermissionRuleSchema]: ...
+
+    async def add_permission_rule(
+        self,
+        request: CreatePermissionRuleRequest,
+    ) -> list[PermissionRuleSchema]: ...
+
+    async def delete_permission_rule(self, index: int) -> list[PermissionRuleSchema]: ...
 
     def discover_extensions(self) -> ExtensionsResponse: ...
 
@@ -882,6 +936,8 @@ class DesktopServerRuntime:
             self._theme = await self.backend.ui_preferences.load_theme()
         if self._syntax_theme is None:
             self._syntax_theme = await self.backend.ui_preferences.load_syntax_theme()
+        extra = await self.backend.get_runtime_settings_fields()
+        rules = await self.backend.list_permission_rules()
         return SettingsResponse(
             interaction_mode=mode.value,
             reasoning_effort=effort.value,
@@ -889,6 +945,14 @@ class DesktopServerRuntime:
             theme=self._theme.value,
             syntax_theme=self._syntax_theme.value,
             sandbox_profile=self.backend.sandbox_profile.value,
+            font_scale=cast(FontScaleName, extra.get("font_scale", "comfortable")),
+            web_search_mode=cast(WebSearchModeName, extra.get("web_search_mode", "auto")),
+            web_fetch_mode=cast(WebFetchModeName, extra.get("web_fetch_mode", "auto")),
+            interactive_terminal_enabled=bool(extra.get("interactive_terminal_enabled", True)),
+            shell=str(extra.get("shell", "")),
+            state_dir=str(extra.get("state_dir", "")),
+            project_memory_enabled=bool(extra.get("project_memory_enabled", True)),
+            permission_rules=rules,
         )
 
     async def update_settings(self, update: UpdateSettingsRequest) -> SettingsResponse:
@@ -909,10 +973,18 @@ class DesktopServerRuntime:
             await self.backend.ui_preferences.save_language(language)
             self._language = language
         if update.theme is not None:
-            try:
-                theme = UiTheme(update.theme)
-            except ValueError as error:
-                raise ConfigurationError(f"unsupported theme: {update.theme}") from error
+            theme_aliases = {
+                "light": UiTheme.PORCELAIN,
+                "dark": UiTheme.GRAPHITE,
+                "system": UiTheme.SYSTEM,
+            }
+            if update.theme in theme_aliases:
+                theme = theme_aliases[update.theme]
+            else:
+                try:
+                    theme = UiTheme(update.theme)
+                except ValueError as error:
+                    raise ConfigurationError(f"unsupported theme: {update.theme}") from error
             await self.backend.ui_preferences.save_theme(theme)
             self._theme = theme
         if update.syntax_theme is not None:
@@ -924,7 +996,113 @@ class DesktopServerRuntime:
                 ) from error
             await self.backend.ui_preferences.save_syntax_theme(syntax_theme)
             self._syntax_theme = syntax_theme
+        if any(
+            value is not None
+            for value in (
+                update.sandbox_profile,
+                update.font_scale,
+                update.web_search_mode,
+                update.web_fetch_mode,
+                update.interactive_terminal_enabled,
+                update.project_memory_enabled,
+            )
+        ):
+            needs_reset = await self.backend.apply_runtime_settings_update(
+                sandbox_profile=update.sandbox_profile,
+                font_scale=update.font_scale,
+                web_search_mode=update.web_search_mode,
+                web_fetch_mode=update.web_fetch_mode,
+                interactive_terminal_enabled=update.interactive_terminal_enabled,
+                project_memory_enabled=update.project_memory_enabled,
+            )
+            if needs_reset:
+                for controller in tuple(self._sessions.values()):
+                    if not controller.has_active_turn:
+                        await controller.reset_binding()
         return await self.get_settings()
+
+    async def add_permission_rule(
+        self,
+        request: CreatePermissionRuleRequest,
+    ) -> SettingsResponse:
+        await self.backend.add_permission_rule(request)
+        for controller in tuple(self._sessions.values()):
+            if not controller.has_active_turn:
+                await controller.reset_binding()
+        return await self.get_settings()
+
+    async def delete_permission_rule(self, index: int) -> SettingsResponse:
+        await self.backend.delete_permission_rule(index)
+        for controller in tuple(self._sessions.values()):
+            if not controller.has_active_turn:
+                await controller.reset_binding()
+        return await self.get_settings()
+
+    def provider_catalog(self) -> ProviderCatalogResponse:
+        services: list[ProviderCatalogServiceSchema] = []
+        for service in DEFAULT_PROVIDER_SERVICE_CATALOG.services:
+            variants = [
+                ProviderEndpointVariantSchema(
+                    variant_id=variant.variant_id,
+                    display_name=variant.display_name,
+                    base_url_by_protocol=dict(variant.base_url_by_protocol),
+                    region=variant.region,
+                    billing_plan=variant.billing_plan,
+                )
+                for variant in service.endpoint_variants
+            ]
+            services.append(
+                ProviderCatalogServiceSchema(
+                    service_id=service.service_id,
+                    display_name=service.display_name,
+                    default_protocol=service.default_protocol,
+                    supported_protocols=sorted(service.supported_protocols),
+                    default_base_url=service.default_base_url,
+                    default_dialect=service.default_dialect,
+                    dialect_by_protocol=dict(service.dialect_by_protocol),
+                    static_models=list(service.static_models),
+                    endpoint_variants=variants,
+                    credential_style=str(service.credential_style),
+                    catalog_strategy=str(service.model_catalog_strategy),
+                )
+            )
+        return ProviderCatalogResponse(
+            protocols=sorted(SUPPORTED_PROTOCOLS),
+            services=services,
+        )
+
+    async def create_provider(self, request: CreateProviderRequest) -> ProviderProfileSchema:
+        profile = await self.backend.create_provider_profile(request)
+        for controller in tuple(self._sessions.values()):
+            if not controller.has_active_turn:
+                await controller.reset_binding()
+        return profile
+
+    async def update_provider(
+        self,
+        name: str,
+        request: UpdateProviderRequest,
+    ) -> ProviderProfileSchema:
+        if any(controller.has_active_turn for controller in self._sessions.values()):
+            raise ConfigurationError(
+                "cannot modify provider profile while a session turn is running"
+            )
+        profile = await self.backend.update_provider_profile(name, request)
+        for controller in tuple(self._sessions.values()):
+            await controller.reset_binding()
+        return profile
+
+    async def delete_provider(self, name: str) -> None:
+        if any(controller.has_active_turn for controller in self._sessions.values()):
+            raise ConfigurationError(
+                "cannot delete provider profile while a session turn is running"
+            )
+        await self.backend.delete_provider_profile(name)
+        for controller in tuple(self._sessions.values()):
+            await controller.reset_binding()
+
+    async def test_provider(self, name: str) -> ProviderTestResponse:
+        return await self.backend.test_provider_profile(name)
 
     async def get_session_controller(self, session_id: str) -> SessionController:
         # Ensure the session exists before creating a controller.

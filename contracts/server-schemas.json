@@ -378,6 +378,58 @@
       "title": "ContextUsageUpdatedPayload",
       "type": "object"
     },
+    "CreatePermissionRuleRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "effect": {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ],
+          "title": "Effect",
+          "type": "string"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operation"
+        },
+        "path_pattern": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path Pattern"
+        },
+        "pattern": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "effect",
+        "pattern"
+      ],
+      "title": "CreatePermissionRuleRequest",
+      "type": "object"
+    },
     "CreateProjectRequest": {
       "additionalProperties": false,
       "properties": {
@@ -404,6 +456,130 @@
         "name"
       ],
       "title": "CreateProjectRequest",
+      "type": "object"
+    },
+    "CreateProviderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "api_key": {
+          "maxLength": 16384,
+          "minLength": 1,
+          "title": "Api Key",
+          "type": "string"
+        },
+        "base_url": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Base Url",
+          "type": "string"
+        },
+        "context_window_tokens": {
+          "anyOf": [
+            {
+              "maximum": 10000000,
+              "minimum": 1024,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Window Tokens"
+        },
+        "dialect": {
+          "default": "standard",
+          "enum": [
+            "standard",
+            "xai",
+            "deepseek-v4",
+            "kimi",
+            "glm",
+            "minimax"
+          ],
+          "title": "Dialect",
+          "type": "string"
+        },
+        "make_default": {
+          "default": true,
+          "title": "Make Default",
+          "type": "boolean"
+        },
+        "model": {
+          "maxLength": 512,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "protocol": {
+          "enum": [
+            "openai-chat",
+            "openai-responses",
+            "anthropic-messages",
+            "gemini-generate-content",
+            "gemini-interactions"
+          ],
+          "title": "Protocol",
+          "type": "string"
+        },
+        "proxy_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "environment",
+                "direct",
+                "explicit"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proxy Mode"
+        },
+        "proxy_url_env": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proxy Url Env"
+        },
+        "service_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Service Id"
+        }
+      },
+      "required": [
+        "name",
+        "protocol",
+        "model",
+        "base_url",
+        "api_key"
+      ],
+      "title": "CreateProviderRequest",
       "type": "object"
     },
     "CreateSessionRequest": {
@@ -968,6 +1144,63 @@
       "title": "McpExtensionSchema",
       "type": "object"
     },
+    "PermissionRuleSchema": {
+      "properties": {
+        "editable": {
+          "default": true,
+          "title": "Editable",
+          "type": "boolean"
+        },
+        "effect": {
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ],
+          "title": "Effect",
+          "type": "string"
+        },
+        "index": {
+          "title": "Index",
+          "type": "integer"
+        },
+        "operation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operation"
+        },
+        "path_pattern": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path Pattern"
+        },
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "effect",
+        "pattern"
+      ],
+      "title": "PermissionRuleSchema",
+      "type": "object"
+    },
     "PingClientCommand": {
       "additionalProperties": false,
       "properties": {
@@ -1137,6 +1370,153 @@
       "title": "PromptClientCommand",
       "type": "object"
     },
+    "ProviderCatalogResponse": {
+      "properties": {
+        "protocols": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Protocols",
+          "type": "array"
+        },
+        "services": {
+          "items": {
+            "$ref": "#/$defs/ProviderCatalogServiceSchema"
+          },
+          "title": "Services",
+          "type": "array"
+        }
+      },
+      "required": [
+        "protocols",
+        "services"
+      ],
+      "title": "ProviderCatalogResponse",
+      "type": "object"
+    },
+    "ProviderCatalogServiceSchema": {
+      "properties": {
+        "catalog_strategy": {
+          "title": "Catalog Strategy",
+          "type": "string"
+        },
+        "credential_style": {
+          "title": "Credential Style",
+          "type": "string"
+        },
+        "default_base_url": {
+          "title": "Default Base Url",
+          "type": "string"
+        },
+        "default_dialect": {
+          "title": "Default Dialect",
+          "type": "string"
+        },
+        "default_protocol": {
+          "title": "Default Protocol",
+          "type": "string"
+        },
+        "dialect_by_protocol": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Dialect By Protocol",
+          "type": "object"
+        },
+        "display_name": {
+          "title": "Display Name",
+          "type": "string"
+        },
+        "endpoint_variants": {
+          "items": {
+            "$ref": "#/$defs/ProviderEndpointVariantSchema"
+          },
+          "title": "Endpoint Variants",
+          "type": "array"
+        },
+        "service_id": {
+          "title": "Service Id",
+          "type": "string"
+        },
+        "static_models": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Static Models",
+          "type": "array"
+        },
+        "supported_protocols": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supported Protocols",
+          "type": "array"
+        }
+      },
+      "required": [
+        "service_id",
+        "display_name",
+        "default_protocol",
+        "supported_protocols",
+        "default_base_url",
+        "default_dialect",
+        "dialect_by_protocol",
+        "credential_style",
+        "catalog_strategy"
+      ],
+      "title": "ProviderCatalogServiceSchema",
+      "type": "object"
+    },
+    "ProviderEndpointVariantSchema": {
+      "properties": {
+        "base_url_by_protocol": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Base Url By Protocol",
+          "type": "object"
+        },
+        "billing_plan": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Billing Plan"
+        },
+        "display_name": {
+          "title": "Display Name",
+          "type": "string"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region"
+        },
+        "variant_id": {
+          "title": "Variant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "variant_id",
+        "display_name",
+        "base_url_by_protocol"
+      ],
+      "title": "ProviderEndpointVariantSchema",
+      "type": "object"
+    },
     "ProviderListResponse": {
       "properties": {
         "default_profile": {
@@ -1217,6 +1597,16 @@
           "title": "Default",
           "type": "boolean"
         },
+        "dialect": {
+          "default": "standard",
+          "title": "Dialect",
+          "type": "string"
+        },
+        "managed": {
+          "default": false,
+          "title": "Managed",
+          "type": "boolean"
+        },
         "model": {
           "title": "Model",
           "type": "string"
@@ -1229,10 +1619,44 @@
           "title": "Protocol",
           "type": "string"
         },
+        "proxy_mode": {
+          "default": "environment",
+          "enum": [
+            "environment",
+            "direct",
+            "explicit"
+          ],
+          "title": "Proxy Mode",
+          "type": "string"
+        },
+        "proxy_url_env": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proxy Url Env"
+        },
         "selected": {
           "default": false,
           "title": "Selected",
           "type": "boolean"
+        },
+        "service_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Service Id"
         }
       },
       "required": [
@@ -1243,6 +1667,70 @@
         "credential_configured"
       ],
       "title": "ProviderProfileSchema",
+      "type": "object"
+    },
+    "ProviderTestResponse": {
+      "properties": {
+        "error_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error Kind"
+        },
+        "latency_ms": {
+          "title": "Latency Ms",
+          "type": "integer"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Models",
+          "type": "array"
+        },
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        },
+        "status_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Status Code"
+        },
+        "truncated": {
+          "default": false,
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "profile",
+        "ok",
+        "latency_ms",
+        "message"
+      ],
+      "title": "ProviderTestResponse",
       "type": "object"
     },
     "ReasoningDeltaPayload": {
@@ -1739,6 +2227,16 @@
     },
     "SettingsResponse": {
       "properties": {
+        "font_scale": {
+          "default": "comfortable",
+          "enum": [
+            "standard",
+            "comfortable",
+            "large"
+          ],
+          "title": "Font Scale",
+          "type": "string"
+        },
         "interaction_mode": {
           "enum": [
             "normal",
@@ -1749,6 +2247,11 @@
           "title": "Interaction Mode",
           "type": "string"
         },
+        "interactive_terminal_enabled": {
+          "default": true,
+          "title": "Interactive Terminal Enabled",
+          "type": "boolean"
+        },
         "language": {
           "enum": [
             "en",
@@ -1756,6 +2259,18 @@
           ],
           "title": "Language",
           "type": "string"
+        },
+        "permission_rules": {
+          "items": {
+            "$ref": "#/$defs/PermissionRuleSchema"
+          },
+          "title": "Permission Rules",
+          "type": "array"
+        },
+        "project_memory_enabled": {
+          "default": true,
+          "title": "Project Memory Enabled",
+          "type": "boolean"
         },
         "reasoning_effort": {
           "enum": [
@@ -1769,7 +2284,23 @@
           "type": "string"
         },
         "sandbox_profile": {
+          "enum": [
+            "off",
+            "workspace",
+            "read-only",
+            "strict"
+          ],
           "title": "Sandbox Profile",
+          "type": "string"
+        },
+        "shell": {
+          "default": "",
+          "title": "Shell",
+          "type": "string"
+        },
+        "state_dir": {
+          "default": "",
+          "title": "State Dir",
           "type": "string"
         },
         "syntax_theme": {
@@ -1778,6 +2309,28 @@
         },
         "theme": {
           "title": "Theme",
+          "type": "string"
+        },
+        "web_fetch_mode": {
+          "default": "auto",
+          "enum": [
+            "disabled",
+            "auto",
+            "local",
+            "inline"
+          ],
+          "title": "Web Fetch Mode",
+          "type": "string"
+        },
+        "web_search_mode": {
+          "default": "auto",
+          "enum": [
+            "disabled",
+            "auto",
+            "inline",
+            "sidecar"
+          ],
+          "title": "Web Search Mode",
           "type": "string"
         }
       },
@@ -3120,6 +3673,168 @@
       "title": "UpdateProjectRequest",
       "type": "object"
     },
+    "UpdateProviderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "api_key": {
+          "anyOf": [
+            {
+              "maxLength": 16384,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Key"
+        },
+        "base_url": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Url"
+        },
+        "clear_context_window_tokens": {
+          "default": false,
+          "title": "Clear Context Window Tokens",
+          "type": "boolean"
+        },
+        "context_window_tokens": {
+          "anyOf": [
+            {
+              "maximum": 10000000,
+              "minimum": 1024,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Window Tokens"
+        },
+        "dialect": {
+          "anyOf": [
+            {
+              "enum": [
+                "standard",
+                "xai",
+                "deepseek-v4",
+                "kimi",
+                "glm",
+                "minimax"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dialect"
+        },
+        "make_default": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Make Default"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "enum": [
+                "openai-chat",
+                "openai-responses",
+                "anthropic-messages",
+                "gemini-generate-content",
+                "gemini-interactions"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Protocol"
+        },
+        "proxy_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "environment",
+                "direct",
+                "explicit"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proxy Mode"
+        },
+        "proxy_url_env": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proxy Url Env"
+        },
+        "service_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Service Id"
+        }
+      },
+      "title": "UpdateProviderRequest",
+      "type": "object"
+    },
     "UpdateSessionRequest": {
       "additionalProperties": false,
       "properties": {
@@ -3161,6 +3876,23 @@
     "UpdateSettingsRequest": {
       "additionalProperties": false,
       "properties": {
+        "font_scale": {
+          "anyOf": [
+            {
+              "enum": [
+                "standard",
+                "comfortable",
+                "large"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Font Scale"
+        },
         "interaction_mode": {
           "anyOf": [
             {
@@ -3179,6 +3911,18 @@
           "default": null,
           "title": "Interaction Mode"
         },
+        "interactive_terminal_enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interactive Terminal Enabled"
+        },
         "language": {
           "anyOf": [
             {
@@ -3194,6 +3938,18 @@
           ],
           "default": null,
           "title": "Language"
+        },
+        "project_memory_enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Memory Enabled"
         },
         "reasoning_effort": {
           "anyOf": [
@@ -3213,6 +3969,24 @@
           ],
           "default": null,
           "title": "Reasoning Effort"
+        },
+        "sandbox_profile": {
+          "anyOf": [
+            {
+              "enum": [
+                "off",
+                "workspace",
+                "read-only",
+                "strict"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sandbox Profile"
         },
         "syntax_theme": {
           "anyOf": [
@@ -3237,6 +4011,42 @@
           ],
           "default": null,
           "title": "Theme"
+        },
+        "web_fetch_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "disabled",
+                "auto",
+                "local",
+                "inline"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Web Fetch Mode"
+        },
+        "web_search_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "disabled",
+                "auto",
+                "inline",
+                "sidecar"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Web Search Mode"
         }
       },
       "title": "UpdateSettingsRequest",
@@ -3543,7 +4353,9 @@
     "CompactionStartedPayload",
     "ContextUsageSchema",
     "ContextUsageUpdatedPayload",
+    "CreatePermissionRuleRequest",
     "CreateProjectRequest",
+    "CreateProviderRequest",
     "CreateSessionRequest",
     "CreateSessionResponse",
     "CreateTerminalRequest",
@@ -3559,6 +4371,7 @@
     "HealthResponse",
     "LspExtensionSchema",
     "McpExtensionSchema",
+    "PermissionRuleSchema",
     "PingClientCommand",
     "PlanStepSchema",
     "PlanUpdatedPayload",
@@ -3567,8 +4380,12 @@
     "ProjectSummarySchema",
     "PromptAttachmentSchema",
     "PromptClientCommand",
+    "ProviderCatalogResponse",
+    "ProviderCatalogServiceSchema",
+    "ProviderEndpointVariantSchema",
     "ProviderListResponse",
     "ProviderProfileSchema",
+    "ProviderTestResponse",
     "ReasoningDeltaPayload",
     "ServerEventEnvelope",
     "ServerReadyEvent",
@@ -3611,6 +4428,7 @@
     "UndoExecuteResponse",
     "UndoStateResponse",
     "UpdateProjectRequest",
+    "UpdateProviderRequest",
     "UpdateSessionRequest",
     "UpdateSettingsRequest",
     "UserInputOptionSchema",
@@ -3656,8 +4474,14 @@
     "ContextUsageUpdatedPayload": {
       "$ref": "#/$defs/ContextUsageUpdatedPayload"
     },
+    "CreatePermissionRuleRequest": {
+      "$ref": "#/$defs/CreatePermissionRuleRequest"
+    },
     "CreateProjectRequest": {
       "$ref": "#/$defs/CreateProjectRequest"
+    },
+    "CreateProviderRequest": {
+      "$ref": "#/$defs/CreateProviderRequest"
     },
     "CreateSessionRequest": {
       "$ref": "#/$defs/CreateSessionRequest"
@@ -3704,6 +4528,9 @@
     "McpExtensionSchema": {
       "$ref": "#/$defs/McpExtensionSchema"
     },
+    "PermissionRuleSchema": {
+      "$ref": "#/$defs/PermissionRuleSchema"
+    },
     "PingClientCommand": {
       "$ref": "#/$defs/PingClientCommand"
     },
@@ -3728,11 +4555,23 @@
     "PromptClientCommand": {
       "$ref": "#/$defs/PromptClientCommand"
     },
+    "ProviderCatalogResponse": {
+      "$ref": "#/$defs/ProviderCatalogResponse"
+    },
+    "ProviderCatalogServiceSchema": {
+      "$ref": "#/$defs/ProviderCatalogServiceSchema"
+    },
+    "ProviderEndpointVariantSchema": {
+      "$ref": "#/$defs/ProviderEndpointVariantSchema"
+    },
     "ProviderListResponse": {
       "$ref": "#/$defs/ProviderListResponse"
     },
     "ProviderProfileSchema": {
       "$ref": "#/$defs/ProviderProfileSchema"
+    },
+    "ProviderTestResponse": {
+      "$ref": "#/$defs/ProviderTestResponse"
     },
     "ReasoningDeltaPayload": {
       "$ref": "#/$defs/ReasoningDeltaPayload"
@@ -3865,6 +4704,9 @@
     },
     "UpdateProjectRequest": {
       "$ref": "#/$defs/UpdateProjectRequest"
+    },
+    "UpdateProviderRequest": {
+      "$ref": "#/$defs/UpdateProviderRequest"
     },
     "UpdateSessionRequest": {
       "$ref": "#/$defs/UpdateSessionRequest"

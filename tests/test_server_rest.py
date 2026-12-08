@@ -12,11 +12,17 @@ from unittest.mock import patch
 
 from aiohttp.test_utils import TestClient, TestServer
 
+from neuro_code.application.ports.http import HttpClientPolicy
 from neuro_code.application.ports.model import (
     ModelCapability,
     ModelCapabilitySet,
     ModelProvider,
     ModelToolPolicy,
+)
+from neuro_code.application.ports.provider_catalog import (
+    ProviderCatalogError,
+    ProviderCatalogResult,
+    ProviderConnectionSpec,
 )
 from neuro_code.application.settings import ApplicationSettings
 from neuro_code.bootstrap.composition import ApplicationComposition
@@ -489,6 +495,198 @@ class ServerRestApiTests(unittest.IsolatedAsyncioTestCase):
                     bad_method = await client.delete("/api/v1/workspace", headers=headers)
                     self.assertEqual(bad_method.status, 405)
                     self.assertEqual((await bad_method.json())["code"], "method_not_allowed")
+
+    async def test_provider_catalog_crud_connectivity_and_extended_settings_rules(self) -> None:
+        token = "rest-providers-settings-token"
+        created_secret = "sk-managed-deepseek-secret-77777"
+
+        class _FakeCatalog:
+            def __init__(self) -> None:
+                self.should_fail = False
+
+            async def discover_models(
+                self,
+                spec: ProviderConnectionSpec,
+                *,
+                http_policy: HttpClientPolicy,
+            ) -> ProviderCatalogResult:
+                del http_policy
+                if self.should_fail:
+                    raise ProviderCatalogError(
+                        "authentication",
+                        status_code=401,
+                        detail=f"bad key {spec.api_key}",
+                    )
+                return ProviderCatalogResult(models=("deepseek-chat", "deepseek-reasoner"))
+
+        fake_catalog = _FakeCatalog()
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo, _, env = _init_git_repo_and_config(directory)
+            with patch.dict("os.environ", env, clear=False):
+                composition = await ApplicationComposition.open(
+                    ApplicationSettings(cwd=repo, sandbox="off"),
+                    provider_factory=lambda cfg, fo: cast(ModelProvider, _ScriptedProvider([])),
+                )
+                backend = BootstrapServerBackend(composition, provider_catalog=fake_catalog)
+                runtime = DesktopServerRuntime(backend)
+                app = create_server_app(runtime, token=token)
+                headers = {"Authorization": f"Bearer {token}"}
+
+                async with TestClient(TestServer(app)) as client:
+                    # 1. Provider catalog exposes all 13 services and supported protocols.
+                    cat_resp = await client.get("/api/v1/providers/catalog", headers=headers)
+                    self.assertEqual(cat_resp.status, 200)
+                    cat = await cat_resp.json()
+                    self.assertEqual(len(cat["services"]), 13)
+                    self.assertIn("openai-chat", cat["protocols"])
+                    service_ids = {s["service_id"] for s in cat["services"]}
+                    self.assertIn("deepseek", service_ids)
+                    self.assertIn("kimi", service_ids)
+                    self.assertIn("bailian", service_ids)
+
+                    # 2. Create managed provider profile (secret never echoed back).
+                    create_resp = await client.post(
+                        "/api/v1/providers",
+                        headers=headers,
+                        json={
+                            "name": "my-deepseek",
+                            "service_id": "deepseek",
+                            "protocol": "openai-chat",
+                            "dialect": "deepseek-v4",
+                            "base_url": "https://api.deepseek.com/v1",
+                            "model": "deepseek-chat",
+                            "api_key": created_secret,
+                            "context_window_tokens": 128000,
+                            "proxy_mode": "direct",
+                            "make_default": True,
+                        },
+                    )
+                    self.assertEqual(create_resp.status, 201)
+                    created_text = await create_resp.text()
+                    self.assertNotIn(created_secret, created_text)
+                    created = await create_resp.json()
+                    self.assertEqual(created["name"], "my-deepseek")
+                    self.assertTrue(created["managed"])
+                    self.assertTrue(created["credential_configured"])
+                    self.assertTrue(created["default"])
+                    self.assertEqual(created["proxy_mode"], "direct")
+
+                    # Duplicate name returns 400.
+                    dup_resp = await client.post(
+                        "/api/v1/providers",
+                        headers=headers,
+                        json={
+                            "name": "my-deepseek",
+                            "protocol": "openai-chat",
+                            "base_url": "https://api.deepseek.com/v1",
+                            "model": "deepseek-chat",
+                            "api_key": created_secret,
+                        },
+                    )
+                    self.assertEqual(dup_resp.status, 400)
+
+                    # 3. Update managed provider profile without re-sending API key.
+                    patch_resp = await client.patch(
+                        "/api/v1/providers/my-deepseek",
+                        headers=headers,
+                        json={"model": "deepseek-reasoner", "proxy_mode": "environment"},
+                    )
+                    self.assertEqual(patch_resp.status, 200)
+                    patched = await patch_resp.json()
+                    self.assertEqual(patched["model"], "deepseek-reasoner")
+                    self.assertEqual(patched["proxy_mode"], "environment")
+
+                    # 4. Connectivity test succeeds & returns discovered models; failures redact secret.
+                    test_ok = await client.post(
+                        "/api/v1/providers/my-deepseek/test",
+                        headers=headers,
+                    )
+                    self.assertEqual(test_ok.status, 200)
+                    ok_body = await test_ok.json()
+                    self.assertTrue(ok_body["ok"])
+                    self.assertEqual(ok_body["models"], ["deepseek-chat", "deepseek-reasoner"])
+
+                    fake_catalog.should_fail = True
+                    test_fail = await client.post(
+                        "/api/v1/providers/my-deepseek/test",
+                        headers=headers,
+                    )
+                    self.assertEqual(test_fail.status, 200)
+                    fail_text = await test_fail.text()
+                    self.assertNotIn(created_secret, fail_text)
+                    fail_body = await test_fail.json()
+                    self.assertFalse(fail_body["ok"])
+                    self.assertEqual(fail_body["error_kind"], "authentication")
+                    self.assertEqual(fail_body["status_code"], 401)
+
+                    # 5. Delete managed provider profile.
+                    del_resp = await client.delete(
+                        "/api/v1/providers/my-deepseek",
+                        headers=headers,
+                    )
+                    self.assertEqual(del_resp.status, 204)
+
+                    # Deleting config.toml-only profile returns 400.
+                    del_cfg = await client.delete(
+                        "/api/v1/providers/primary",
+                        headers=headers,
+                    )
+                    self.assertEqual(del_cfg.status, 400)
+
+                    # 6. Extended settings read/write + theme aliases + sandbox/web/font/terminal.
+                    upd_settings = await client.patch(
+                        "/api/v1/settings",
+                        headers=headers,
+                        json={
+                            "theme": "dark",
+                            "language": "zh-CN",
+                            "sandbox_profile": "workspace",
+                            "font_scale": "large",
+                            "web_search_mode": "sidecar",
+                            "web_fetch_mode": "local",
+                            "interactive_terminal_enabled": False,
+                            "project_memory_enabled": False,
+                        },
+                    )
+                    self.assertEqual(upd_settings.status, 200)
+                    settings_data = await upd_settings.json()
+                    self.assertEqual(settings_data["theme"], "graphite")
+                    self.assertEqual(settings_data["language"], "zh-CN")
+                    self.assertEqual(settings_data["sandbox_profile"], "workspace")
+                    self.assertEqual(settings_data["font_scale"], "large")
+                    self.assertEqual(settings_data["web_search_mode"], "sidecar")
+                    self.assertEqual(settings_data["web_fetch_mode"], "local")
+                    self.assertFalse(settings_data["interactive_terminal_enabled"])
+                    self.assertFalse(settings_data["project_memory_enabled"])
+                    self.assertTrue(settings_data["state_dir"])
+                    self.assertTrue(settings_data["shell"])
+
+                    # 7. Permission rules add & delete persist atomically.
+                    add_rule = await client.post(
+                        "/api/v1/settings/permission-rules",
+                        headers=headers,
+                        json={"effect": "deny", "pattern": "bash:rm -rf *"},
+                    )
+                    self.assertEqual(add_rule.status, 201)
+                    rules = (await add_rule.json())["permission_rules"]
+                    self.assertEqual(len(rules), 1)
+                    self.assertEqual(rules[0]["effect"], "deny")
+                    self.assertEqual(rules[0]["pattern"], "bash:rm -rf *")
+                    self.assertTrue(rules[0]["editable"])
+
+                    del_rule = await client.delete(
+                        "/api/v1/settings/permission-rules/0",
+                        headers=headers,
+                    )
+                    self.assertEqual(del_rule.status, 200)
+                    self.assertEqual((await del_rule.json())["permission_rules"], [])
+
+                    bad_rule_idx = await client.delete(
+                        "/api/v1/settings/permission-rules/99",
+                        headers=headers,
+                    )
+                    self.assertEqual(bad_rule_idx.status, 400)
 
 
 if __name__ == "__main__":

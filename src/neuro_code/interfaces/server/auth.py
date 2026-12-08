@@ -266,106 +266,168 @@ def create_auth_middleware(
             values.extend(redaction_values_provider())
         return tuple(dict.fromkeys(item for item in values if item))
 
+    def _apply_cors(response: web.StreamResponse, origin: str | None) -> web.StreamResponse:
+        if origin and is_allowed_origin(origin) and not isinstance(response, web.WebSocketResponse):
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Vary"] = "Origin"
+        return response
+
     @web.middleware
     async def auth_and_error_middleware(
         request: web.Request,
         handler: Handler,
     ) -> web.StreamResponse:
         path = request.path
+        origin = request.headers.get("Origin")
         is_health = path == HEALTH_PATH and request.method == "GET"
+
+        if request.method == "OPTIONS" and path.startswith("/api/v1/"):
+            if origin and is_allowed_origin(origin):
+                return web.Response(
+                    status=204,
+                    headers={
+                        "Access-Control-Allow-Origin": origin,
+                        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+                        "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept",
+                        "Access-Control-Max-Age": "600",
+                        "Vary": "Origin",
+                        "Cache-Control": "no-store",
+                        "X-Content-Type-Options": "nosniff",
+                    },
+                )
+            return json_error_response(
+                status=403,
+                code="forbidden_origin",
+                message="origin is not allowed for desktop server",
+                redaction_values=_redactions(),
+            )
 
         if not is_health and path.startswith("/api/v1/"):
             if path.startswith(_WS_PREFIX):
                 ok, status, reason = verify_websocket_auth(request, expected_token)
                 if not ok:
-                    return json_error_response(
-                        status=status,
-                        code="forbidden_origin" if status == 403 else "unauthorized",
-                        message=reason,
-                        redaction_values=_redactions(),
+                    return _apply_cors(
+                        json_error_response(
+                            status=status,
+                            code="forbidden_origin" if status == 403 else "unauthorized",
+                            message=reason,
+                            redaction_values=_redactions(),
+                        ),
+                        origin,
                     )
             else:
                 auth_header = request.headers.get("Authorization")
                 if not verify_bearer_token(auth_header, expected_token):
-                    return json_error_response(
-                        status=401,
-                        code="unauthorized",
-                        message="missing or invalid Bearer token",
-                        redaction_values=_redactions(),
+                    return _apply_cors(
+                        json_error_response(
+                            status=401,
+                            code="unauthorized",
+                            message="missing or invalid Bearer token",
+                            redaction_values=_redactions(),
+                        ),
+                        origin,
                     )
 
         try:
             response = await handler(request)
         except web.HTTPException as http_error:
             if http_error.status == 404:
-                return json_error_response(
-                    status=404,
-                    code="not_found",
-                    message="endpoint not found",
-                    redaction_values=_redactions(),
+                return _apply_cors(
+                    json_error_response(
+                        status=404,
+                        code="not_found",
+                        message="endpoint not found",
+                        redaction_values=_redactions(),
+                    ),
+                    origin,
                 )
             if http_error.status == 405:
-                return json_error_response(
-                    status=405,
-                    code="method_not_allowed",
-                    message="method not allowed",
-                    redaction_values=_redactions(),
+                return _apply_cors(
+                    json_error_response(
+                        status=405,
+                        code="method_not_allowed",
+                        message="method not allowed",
+                        redaction_values=_redactions(),
+                    ),
+                    origin,
                 )
-            return json_error_response(
-                status=http_error.status,
-                code="http_error",
-                message=http_error.reason or "request failed",
-                redaction_values=_redactions(),
+            return _apply_cors(
+                json_error_response(
+                    status=http_error.status,
+                    code="http_error",
+                    message=http_error.reason or "request failed",
+                    redaction_values=_redactions(),
+                ),
+                origin,
             )
         except SessionError as error:
             lowered = str(error).casefold()
             is_missing = "not found" in lowered or "unknown session" in lowered
-            return json_error_response(
-                status=404 if is_missing else 400,
-                code="session_not_found" if is_missing else "session_error",
-                message=str(error),
-                redaction_values=_redactions(),
+            return _apply_cors(
+                json_error_response(
+                    status=404 if is_missing else 400,
+                    code="session_not_found" if is_missing else "session_error",
+                    message=str(error),
+                    redaction_values=_redactions(),
+                ),
+                origin,
             )
         except PermissionDenied as error:
-            return json_error_response(
-                status=403,
-                code="permission_denied",
-                message=str(error),
-                redaction_values=_redactions(),
+            return _apply_cors(
+                json_error_response(
+                    status=403,
+                    code="permission_denied",
+                    message=str(error),
+                    redaction_values=_redactions(),
+                ),
+                origin,
             )
         except (ConfigurationError, ValueError) as error:
-            return json_error_response(
-                status=400,
-                code="invalid_request",
-                message=str(error),
-                redaction_values=_redactions(),
+            return _apply_cors(
+                json_error_response(
+                    status=400,
+                    code="invalid_request",
+                    message=str(error),
+                    redaction_values=_redactions(),
+                ),
+                origin,
             )
         except TerminalError as error:
-            return json_error_response(
-                status=400,
-                code="terminal_error",
-                message=str(error),
-                redaction_values=_redactions(),
+            return _apply_cors(
+                json_error_response(
+                    status=400,
+                    code="terminal_error",
+                    message=str(error),
+                    redaction_values=_redactions(),
+                ),
+                origin,
             )
         except NeuroCodeError as error:
-            return json_error_response(
-                status=500,
-                code="application_error",
-                message=str(error),
-                redaction_values=_redactions(),
+            return _apply_cors(
+                json_error_response(
+                    status=500,
+                    code="application_error",
+                    message=str(error),
+                    redaction_values=_redactions(),
+                ),
+                origin,
             )
         except Exception:
             # Never expose raw exception messages or tracebacks to clients.
-            return json_error_response(
-                status=500,
-                code="internal_error",
-                message="internal server error",
-                redaction_values=_redactions(),
+            return _apply_cors(
+                json_error_response(
+                    status=500,
+                    code="internal_error",
+                    message="internal server error",
+                    redaction_values=_redactions(),
+                ),
+                origin,
             )
 
         if not isinstance(response, web.WebSocketResponse):
             response.headers.setdefault("Cache-Control", "no-store")
             response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            _apply_cors(response, origin)
         return response
 
     return auth_and_error_middleware
