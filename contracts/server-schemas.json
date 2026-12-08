@@ -489,14 +489,8 @@
         },
         "dialect": {
           "default": "standard",
-          "enum": [
-            "standard",
-            "xai",
-            "deepseek-v4",
-            "kimi",
-            "glm",
-            "minimax"
-          ],
+          "maxLength": 64,
+          "minLength": 1,
           "title": "Dialect",
           "type": "string"
         },
@@ -3726,14 +3720,8 @@
         "dialect": {
           "anyOf": [
             {
-              "enum": [
-                "standard",
-                "xai",
-                "deepseek-v4",
-                "kimi",
-                "glm",
-                "minimax"
-              ],
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             },
             {

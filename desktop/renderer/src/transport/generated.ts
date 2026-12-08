@@ -307,7 +307,7 @@ export interface CreateProviderRequest {
   api_key: string;
   base_url: string;
   context_window_tokens?: number | null;
-  dialect?: 'standard' | 'xai' | 'deepseek-v4' | 'kimi' | 'glm' | 'minimax';
+  dialect?: string;
   make_default?: boolean;
   model: string;
   name: string;
@@ -1170,7 +1170,7 @@ export interface UpdateProviderRequest {
   base_url?: string | null;
   clear_context_window_tokens?: boolean;
   context_window_tokens?: number | null;
-  dialect?: ('standard' | 'xai' | 'deepseek-v4' | 'kimi' | 'glm' | 'minimax') | null;
+  dialect?: string | null;
   make_default?: boolean | null;
   model?: string | null;
   protocol?:

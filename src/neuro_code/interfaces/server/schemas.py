@@ -279,7 +279,6 @@ ProviderProtocolName = Literal[
     "gemini-generate-content",
     "gemini-interactions",
 ]
-ProviderDialectName = Literal["standard", "xai", "deepseek-v4", "kimi", "glm", "minimax"]
 ProxyModeName = Literal["environment", "direct", "explicit"]
 SandboxProfileName = Literal["off", "workspace", "read-only", "strict"]
 FontScaleName = Literal["standard", "comfortable", "large"]
@@ -346,7 +345,7 @@ class CreateProviderRequest(_StrictRequestModel):
     base_url: str = Field(min_length=1, max_length=2048)
     api_key: str = Field(min_length=1, max_length=16384)
     service_id: str | None = Field(default=None, max_length=128)
-    dialect: ProviderDialectName = "standard"
+    dialect: str = Field(default="standard", min_length=1, max_length=64)
     context_window_tokens: int | None = Field(default=None, ge=1024, le=10_000_000)
     proxy_mode: ProxyModeName | None = None
     proxy_url_env: str | None = Field(default=None, max_length=128)
@@ -359,7 +358,7 @@ class UpdateProviderRequest(_StrictRequestModel):
     base_url: str | None = Field(default=None, min_length=1, max_length=2048)
     api_key: str | None = Field(default=None, min_length=1, max_length=16384)
     service_id: str | None = Field(default=None, max_length=128)
-    dialect: ProviderDialectName | None = None
+    dialect: str | None = Field(default=None, min_length=1, max_length=64)
     context_window_tokens: int | None = Field(default=None, ge=1024, le=10_000_000)
     clear_context_window_tokens: bool = False
     proxy_mode: ProxyModeName | None = None
@@ -1032,7 +1031,6 @@ __all__ = [
     "PromptClientCommand",
     "ProviderCatalogResponse",
     "ProviderCatalogServiceSchema",
-    "ProviderDialectName",
     "ProviderEndpointVariantSchema",
     "ProviderListResponse",
     "ProviderProfileSchema",
