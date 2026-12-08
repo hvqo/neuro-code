@@ -1,0 +1,424 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Minus, PanelLeft, PanelRight, Square, X } from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useServer } from '../../app/ServerContext';
+import { NeuroLogo } from '../../design-system/NeuroLogo';
+import { Button, Tooltip } from '../../design-system/primitives';
+import { useLayoutStore } from '../../stores/layoutStore';
+import { queryKeys } from '../../stores/queryClient';
+import { EMPTY_SESSION_STREAM, useStreamStore } from '../../stores/streamStore';
+import type { ContextUsageSchema, SettingsResponse } from '../../transport/generated';
+import { ApprovalCard } from './ApprovalCard';
+import { Composer } from './Composer';
+import { MarkdownContent } from './MarkdownContent';
+import { ThinkingDisclosure } from './ThinkingDisclosure';
+import { ToolActivityList } from './ToolActivityGroup';
+import { UserInputCard } from './UserInputCard';
+
+const STARTER_SUGGESTIONS = [
+  'Summarize this repository’s architecture and key entrypoints',
+  'Inspect recent Git changes and flag any potential regressions',
+  'Run the test suite and explain any failures or coverage gaps',
+];
+
+export function ConversationPane() {
+  const {
+    client,
+    connection,
+    setConnection,
+    sendPrompt,
+    cancelTurn,
+    respondApproval,
+    respondUserInput,
+    ensureSessionSocket,
+  } = useServer();
+  const queryClient = useQueryClient();
+
+  const sidebarOpen = useLayoutStore((s) => s.sidebarOpen);
+  const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
+  const workbenchOpen = useLayoutStore((s) => s.workbenchOpen);
+  const toggleWorkbench = useLayoutStore((s) => s.toggleWorkbench);
+  const activeSessionId = useLayoutStore((s) => s.activeSessionId);
+  const selectSession = useLayoutStore((s) => s.selectSession);
+
+  const stream = useStreamStore((s) =>
+    activeSessionId ? (s.sessions[activeSessionId] ?? EMPTY_SESSION_STREAM) : EMPTY_SESSION_STREAM,
+  );
+  const clearError = useStreamStore((s) => s.clearError);
+
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (activeSessionId) {
+      ensureSessionSocket(activeSessionId);
+    }
+  }, [activeSessionId, ensureSessionSocket]);
+
+  const workspaceQuery = useQuery({
+    queryKey: queryKeys.workspace,
+    queryFn: async () => {
+      if (!client) throw new Error('Server unavailable');
+      return client.getWorkspace();
+    },
+    enabled: Boolean(client),
+  });
+
+  const settingsQuery = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: async () => {
+      if (!client) throw new Error('Server unavailable');
+      return client.getSettings();
+    },
+    enabled: Boolean(client),
+  });
+
+  const providersQuery = useQuery({
+    queryKey: queryKeys.providers,
+    queryFn: async () => {
+      if (!client) throw new Error('Server unavailable');
+      return client.listProviders();
+    },
+    enabled: Boolean(client),
+  });
+
+  const detailQuery = useQuery({
+    queryKey: queryKeys.sessionDetail(activeSessionId ?? '__none__'),
+    queryFn: async () => {
+      if (!client || !activeSessionId) return null;
+      return client.getSessionDetail(activeSessionId);
+    },
+    enabled: Boolean(client && activeSessionId),
+  });
+
+  const updateSettings = useMutation({
+    mutationFn: async (patch: {
+      interaction_mode?: SettingsResponse['interaction_mode'];
+      reasoning_effort?: SettingsResponse['reasoning_effort'];
+    }) => {
+      if (!client) throw new Error('Server unavailable');
+      return client.updateSettings(patch);
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(queryKeys.settings, updated);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
+    },
+  });
+
+  const switchProvider = useMutation({
+    mutationFn: async (profile: string) => {
+      if (!client) throw new Error('Server unavailable');
+      return client.switchActiveProvider({ profile });
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
+    },
+  });
+
+  const compactMutation = useMutation({
+    mutationFn: async () => {
+      if (!client || !activeSessionId) return null;
+      return client.compactSession(activeSessionId);
+    },
+    onSuccess: () => {
+      if (activeSessionId) {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.sessionDetail(activeSessionId) });
+      }
+    },
+  });
+
+  const handleSend = async (promptText: string, attachmentPaths: string[]) => {
+    if (!client) return;
+    let targetSessionId = activeSessionId;
+    if (!targetSessionId) {
+      const created = await client.createSession({});
+      targetSessionId = created.session.id;
+      selectSession(targetSessionId);
+      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    }
+    const attachments = attachmentPaths.map((filePath) => ({ path: filePath }));
+    await sendPrompt(targetSessionId, promptText, attachments);
+  };
+
+  const handleSelectWorkspace = async () => {
+    if (!window.neuroDesktop) return;
+    const picked = await window.neuroDesktop.selectWorkspaceDirectory();
+    if (!picked.cancelled && picked.connection) {
+      selectSession(null);
+      setConnection(picked.connection);
+    }
+  };
+
+  const messages = detailQuery.data?.messages ?? [];
+  const contextUsage: ContextUsageSchema | null = useMemo(() => {
+    if (stream.liveContextUsage) {
+      return {
+        estimated_tokens: stream.liveContextUsage.estimated_tokens ?? null,
+        context_window_tokens: stream.liveContextUsage.context_window_tokens ?? null,
+        utilization_ratio: stream.liveContextUsage.utilization_ratio ?? null,
+      };
+    }
+    return detailQuery.data?.context_usage ?? null;
+  }, [detailQuery.data?.context_usage, stream.liveContextUsage]);
+
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [
+    messages.length,
+    stream.streamingText,
+    stream.toolActivities.length,
+    stream.pendingApprovals.length,
+    stream.pendingUserInputs.length,
+  ]);
+
+  const showEmptyState =
+    messages.length === 0 && !stream.isStreaming && !stream.streamingText && stream.toolActivities.length === 0;
+  const isElectronNonMac =
+    Boolean(window.neuroDesktop) && connection?.platform !== 'darwin';
+
+  return (
+    <section
+      aria-label="Conversation workspace"
+      className="flex min-w-0 flex-1 flex-col overflow-hidden"
+      style={{
+        backgroundColor: 'var(--bg-canvas)',
+        borderRadius: 'var(--radius-canvas)',
+        boxShadow: 'var(--shadow-canvas)',
+      }}
+    >
+      {/* Minimal top header: extreme top-right whitespace with only workbench drawer toggle */}
+      <header className="drag-region flex h-11 shrink-0 items-center justify-between px-3">
+        <div className="no-drag flex items-center gap-1.5">
+          {!sidebarOpen ? (
+            <Tooltip content="Expand sidebar">
+              <Button
+                variant="icon"
+                size="sm"
+                aria-label="Expand sidebar"
+                onClick={toggleSidebar}
+              >
+                <PanelLeft className="h-4 w-4" />
+              </Button>
+            </Tooltip>
+          ) : null}
+        </div>
+
+        <div className="no-drag flex items-center gap-1">
+          <Tooltip content={workbenchOpen ? 'Hide workbench' : 'Open workbench'}>
+            <Button
+              variant="icon"
+              size="sm"
+              aria-label="Toggle workbench drawer"
+              aria-pressed={workbenchOpen}
+              onClick={toggleWorkbench}
+            >
+              <PanelRight className="h-4 w-4" />
+            </Button>
+          </Tooltip>
+
+          {isElectronNonMac ? (
+            <div className="ml-1 flex items-center gap-0.5 pl-1">
+              <Button
+                variant="icon"
+                size="sm"
+                aria-label="Minimize window"
+                onClick={() => void window.neuroDesktop?.windowControls.minimize()}
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </Button>
+              <Button
+                variant="icon"
+                size="sm"
+                aria-label="Maximize window"
+                onClick={() => void window.neuroDesktop?.windowControls.toggleMaximize()}
+              >
+                <Square className="h-3 w-3" />
+              </Button>
+              <Button
+                variant="icon"
+                size="sm"
+                aria-label="Close window"
+                onClick={() => void window.neuroDesktop?.windowControls.close()}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      </header>
+
+      {/* Main conversation stream or clean empty state */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-4">
+        {showEmptyState ? (
+          <div className="mx-auto flex h-full max-w-[640px] flex-col items-center justify-center pb-12 text-center">
+            <div
+              className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl"
+              style={{
+                backgroundColor: 'var(--bg-surface-soft)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <NeuroLogo className="h-6 w-6" />
+            </div>
+            <h1 className="text-xl font-semibold tracking-tight">What would you like to build?</h1>
+            <p className="mt-1.5 text-sm" style={{ color: 'var(--text-muted)' }}>
+              Ask about this repository, edit code safely, or run checks.
+            </p>
+            <div className="mt-6 flex w-full flex-col gap-2 sm:flex-row">
+              {STARTER_SUGGESTIONS.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onClick={() => void handleSend(suggestion, [])}
+                  className="flex-1 cursor-pointer rounded-2xl px-3.5 py-3 text-left text-xs leading-relaxed transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-subtle)',
+                    color: 'var(--text-secondary)',
+                    boxShadow: '0 0 0 1px var(--border-hairline)',
+                  }}
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="mx-auto max-w-[780px] space-y-5 pb-6 pt-2">
+            {messages.map((message, index) => {
+              if (message.role === 'user') {
+                return (
+                  <div key={`msg-${index}`} className="flex justify-end">
+                    <div
+                      className="max-w-[82%] whitespace-pre-wrap rounded-[18px] px-4 py-2.5 text-[14.5px] leading-relaxed"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-soft)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      {message.content}
+                    </div>
+                  </div>
+                );
+              }
+              if (message.role === 'assistant') {
+                return (
+                  <div key={`msg-${index}`} className="space-y-1">
+                    {message.reasoning ? (
+                      <ThinkingDisclosure reasoning={message.reasoning} elapsedMs={null} />
+                    ) : null}
+                    {message.content ? <MarkdownContent content={message.content} /> : null}
+                  </div>
+                );
+              }
+              return null;
+            })}
+
+            {/* Live streaming turn projection */}
+            {stream.isStreaming ||
+            stream.streamingText ||
+            stream.streamingReasoning ||
+            stream.toolActivities.length > 0 ? (
+              <div className="space-y-2">
+                {stream.streamingReasoning ? (
+                  <ThinkingDisclosure
+                    reasoning={stream.streamingReasoning}
+                    elapsedMs={stream.thinkingElapsedMs}
+                    streaming={stream.isStreaming && !stream.streamingText}
+                  />
+                ) : null}
+
+                <ToolActivityList items={stream.toolActivities} />
+
+                {stream.streamingText ? (
+                  <MarkdownContent content={stream.streamingText} />
+                ) : stream.isStreaming && stream.toolActivities.length === 0 ? (
+                  <div className="flex items-center gap-1.5 py-1">
+                    <span
+                      className="h-1.5 w-1.5 animate-pulse rounded-full"
+                      style={{ backgroundColor: 'var(--text-muted)' }}
+                    />
+                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      Working…
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Inline error banner if a turn failed */}
+            {stream.lastError ? (
+              <div
+                className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs"
+                style={{
+                  backgroundColor: 'var(--bg-surface-subtle)',
+                  color: 'var(--text-secondary)',
+                  boxShadow: '0 0 0 1px var(--border-subtle)',
+                }}
+              >
+                <span>{stream.lastError}</span>
+                {activeSessionId ? (
+                  <button
+                    type="button"
+                    onClick={() => clearError(activeSessionId)}
+                    className="cursor-pointer font-medium hover:underline"
+                  >
+                    Dismiss
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Inline Approval & ask_user cards directly above Composer */}
+            {activeSessionId && stream.pendingApprovals.length > 0 ? (
+              <div className="space-y-2.5 pt-2">
+                {stream.pendingApprovals.map((approval) => (
+                  <ApprovalCard
+                    key={approval.approval_id}
+                    approval={approval}
+                    onDecision={(approvalId, decision, reason) =>
+                      respondApproval(activeSessionId, approvalId, decision, reason)
+                    }
+                  />
+                ))}
+              </div>
+            ) : null}
+
+            {activeSessionId && stream.pendingUserInputs.length > 0 ? (
+              <div className="space-y-2.5 pt-2">
+                {stream.pendingUserInputs.map((req) => (
+                  <UserInputCard
+                    key={req.request_id}
+                    request={req}
+                    onRespond={(requestId, payload) =>
+                      respondUserInput(activeSessionId, requestId, payload)
+                    }
+                  />
+                ))}
+              </div>
+            ) : null}
+
+            <div ref={scrollEndRef} />
+          </div>
+        )}
+      </div>
+
+      {/* Two-tier iOS rounded floating Composer */}
+      <Composer
+        workspace={workspaceQuery.data ?? null}
+        settings={settingsQuery.data ?? null}
+        providers={providersQuery.data?.profiles ?? []}
+        contextUsage={contextUsage}
+        isStreaming={stream.isStreaming}
+        isCompacting={stream.isCompacting || compactMutation.isPending}
+        onSend={(promptText, paths) => void handleSend(promptText, paths)}
+        onCancel={() => {
+          if (activeSessionId) cancelTurn(activeSessionId);
+        }}
+        onSelectWorkspace={() => void handleSelectWorkspace()}
+        onSwitchProvider={(profile) => switchProvider.mutate(profile)}
+        onUpdateSettings={(patch) => updateSettings.mutate(patch)}
+        onCompact={() => compactMutation.mutate()}
+      />
+    </section>
+  );
+}
