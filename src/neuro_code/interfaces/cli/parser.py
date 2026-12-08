@@ -93,6 +93,12 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
         default=argparse.SUPPRESS,
         help="test or check command to run after code changes (for example, pytest)",
     )
+    parser.add_argument(
+        "--enable-interactive-terminals",
+        action="store_true",
+        default=False,
+        help="expose interactive PTY terminal tools to the agent",
+    )
 
 
 def _add_acp_arguments(parser: argparse.ArgumentParser) -> None:

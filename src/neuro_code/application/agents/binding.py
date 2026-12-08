@@ -30,12 +30,9 @@ _TOOL_CAPABILITIES: dict[str, AgentCapability] = {
     **dict.fromkeys(
         (
             "read_file",
-            "read_files",
             "list_dir",
-            "list_tree",
             "glob",
             "grep",
-            "grep_many",
             "workspace_diff",
             "skill",
         ),
@@ -75,12 +72,9 @@ _TOOL_CAPABILITIES: dict[str, AgentCapability] = {
 _READ_TOOL_NAMES = frozenset(
     {
         "read_file",
-        "read_files",
         "list_dir",
-        "list_tree",
         "glob",
         "grep",
-        "grep_many",
         "workspace_diff",
         "skill",
         "lsp",

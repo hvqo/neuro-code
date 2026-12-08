@@ -64,7 +64,9 @@ async def run_agent(args: argparse.Namespace, services: CliServices) -> int:
         binding = await application.create_binding(
             resume_id=args.resume,
             user_interaction=CliUserInteraction(interactive=args.output_format == "plain"),
-            enable_local_attached_terminals=True,
+            enable_local_attached_terminals=bool(
+                getattr(args, "enable_interactive_terminals", False)
+            ),
         )
         last_context_notice: str | None = None
         context_notice_text = {

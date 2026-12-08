@@ -162,10 +162,10 @@ Auxiliary local stores remain decoupled behind application ports:
   Pre-output failover, typed `ProviderFailure` classification, circuit/retry
   policy, and shared `HttpClientPolicy` apply uniformly across adapters.
 - **Built-in coding tools**: Bounded file read/search (`read_file`,
-  `read_files`, `list_dir`, `list_tree`, `glob`, `grep`, `grep_many`), exact
-  `search_replace` and `apply_patch` editing, workspace turn checkpoints and
-  `/undo`, Bash + background/interactive terminal tools, plan tools, and
-  optional hosted/Brave web search and safe web fetch.
+  `list_dir`, `glob`, `grep`), `write_file`, exact/tolerant `search_replace`
+  and `apply_patch` editing, workspace turn checkpoints and `/undo`, Bash +
+  optional background/interactive terminal tools, plan tools, and optional
+  hosted/Brave web search and safe web fetch.
 - **Managed Git worktrees**: `WorktreeApplicationService`
   (`neuro_code.application.worktrees.service`) manages isolated Git worktrees
   for parallel workspace tasks with cross-process SQLite coordination.

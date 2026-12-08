@@ -30,12 +30,9 @@ MAX_SUBAGENT_CAPABILITY_MCP_SERVERS = 32
 _READ_TOOL_NAMES = frozenset(
     {
         "read_file",
-        "read_files",
         "list_dir",
-        "list_tree",
         "glob",
         "grep",
-        "grep_many",
         "workspace_diff",
         "skill",
         "lsp",
@@ -70,12 +67,9 @@ _NETWORK_TOOL_NAMES = frozenset(
 WRITABLE_SUBAGENT_READ_TOOL_NAMES = frozenset(
     {
         "read_file",
-        "read_files",
         "list_dir",
-        "list_tree",
         "glob",
         "grep",
-        "grep_many",
         "skill",
         "lsp",
     }

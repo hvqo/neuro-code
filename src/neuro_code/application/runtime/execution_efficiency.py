@@ -18,9 +18,7 @@ MAX_EFFICIENCY_EVIDENCE_FINGERPRINTS = 64
 LOW_INFORMATION_SINGLETON_BATCHES = 2
 MAX_EFFICIENCY_BACKTRACKS = 128
 
-_SIMPLE_EVIDENCE_TOOLS = frozenset(
-    {"read_file", "read_files", "grep_many", "list_tree", "glob", "git_inspect"}
-)
+_SIMPLE_EVIDENCE_TOOLS = frozenset({"read_file", "grep", "list_dir", "glob", "git_inspect"})
 _EXPLORE_BATCH_GUIDANCE = (
     "Runtime execution phase: EXPLORE. Reconcile identifiable evidence needs with the current "
     "Plan and Working Set. Request independent file reads, searches, or checks together; wait "

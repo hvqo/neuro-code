@@ -27,14 +27,13 @@ from neuro_code.infrastructure.tools.client_terminal import ClientTerminalTool
 from neuro_code.infrastructure.tools.filesystem_discovery import (
     GlobTool,
     ListDirTool,
-    ListTreeTool,
 )
 from neuro_code.infrastructure.tools.filesystem_mutation import (
     ApplyPatchTool,
     SearchReplaceTool,
 )
-from neuro_code.infrastructure.tools.filesystem_read import ReadFilesTool, ReadFileTool
-from neuro_code.infrastructure.tools.filesystem_search import GrepManyTool, GrepTool
+from neuro_code.infrastructure.tools.filesystem_read import ReadFileTool
+from neuro_code.infrastructure.tools.filesystem_search import GrepTool
 from neuro_code.infrastructure.tools.plans import UpdatePlanTool
 from neuro_code.infrastructure.tools.registry import default_tool_registry
 from neuro_code.infrastructure.workspace.paths import resolve_workspace_path, workspaces_match
@@ -306,11 +305,10 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
 
             registry = default_tool_registry(client_file_system=client_file_system)
             self.assertNotIn("search_replace", registry.names())
+            self.assertNotIn("write_file", registry.names())
             self.assertNotIn("list_dir", registry.names())
-            self.assertNotIn("list_tree", registry.names())
             self.assertNotIn("glob", registry.names())
             self.assertNotIn("grep", registry.names())
-            self.assertNotIn("grep_many", registry.names())
             with self.assertRaisesRegex(ToolError, "does not support text-file replacement"):
                 await SearchReplaceTool().execute(
                     {"path": "remote.txt", "old": "before", "new": "after"},
@@ -320,6 +318,7 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_client_file_registry_does_not_expose_local_patch_or_diff(self) -> None:
         registry = default_tool_registry(client_file_system=ClientFileSystemFixture())
         self.assertIn("search_replace", registry.names())
+        self.assertIn("write_file", registry.names())
         self.assertNotIn("apply_patch", registry.names())
         self.assertNotIn("workspace_diff", registry.names())
 
@@ -340,227 +339,6 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
                 ToolContext(root, output_byte_limit=12, client_file_system=bounded),
             )
             self.assertIn("[output truncated]", result.content)
-
-    async def test_read_files_preserves_order_isolates_errors_and_updates_trackers(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = _canonical_path(directory)
-            first = root / "first.py"
-            second = root / "second.py"
-            first.write_text("alpha\napi_key=fixture-secret\n", encoding="utf-8")
-            second.write_text("beta\ngamma\n", encoding="utf-8")
-            instruction_tracker = PathRecordingTracker(root)
-            skill_tracker = PathRecordingTracker(root)
-            result = await ReadFilesTool().execute(
-                {
-                    "files": [
-                        {"path": "second.py", "start_line": 2, "max_lines": 1},
-                        {"path": "missing.py"},
-                        {"path": "first.py", "max_lines": 2},
-                    ]
-                },
-                ToolContext(
-                    root,
-                    redaction_values=("fixture-secret",),
-                    instruction_tracker=instruction_tracker,
-                    skill_tracker=skill_tracker,
-                ),
-            )
-
-            second_header = result.content.index("=== file: second.py ===")
-            missing_header = result.content.index("=== file: missing.py ===")
-            first_header = result.content.index("=== file: first.py ===")
-            self.assertLess(second_header, missing_header)
-            self.assertLess(missing_header, first_header)
-            self.assertIn("     2\tgamma", result.content)
-            self.assertIn("status: error", result.content)
-            self.assertIn("api_key=[REDACTED]", result.content)
-            self.assertNotIn("fixture-secret", result.content)
-            self.assertFalse(result.is_error)
-            self.assertEqual(
-                result.metadata,
-                {
-                    "requested": 3,
-                    "succeeded": 2,
-                    "failed": 1,
-                    "truncated": False,
-                    "client_delegated": False,
-                },
-            )
-            self.assertEqual(instruction_tracker.paths, [second, first])
-            self.assertEqual(skill_tracker.paths, [second, first])
-
-    async def test_read_files_enforces_count_output_and_workspace_bounds(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            tempfile.TemporaryDirectory() as outside_directory,
-        ):
-            root = _canonical_path(directory)
-            outside = _canonical_path(outside_directory) / "outside.txt"
-            outside.write_text("outside", encoding="utf-8")
-            target = root / "large.txt"
-            target.write_text("line\n" * 100, encoding="utf-8")
-            with self.assertRaisesRegex(ToolError, "between 1 and 16"):
-                await ReadFilesTool().execute(
-                    {"files": [{"path": "large.txt"}] * 17},
-                    ToolContext(root),
-                )
-            invalid_lines = await ReadFilesTool().execute(
-                {"files": [{"path": "large.txt", "max_lines": 5001}]},
-                ToolContext(root),
-            )
-            self.assertTrue(invalid_lines.is_error)
-            self.assertIn("max_lines must be between 1 and 5000", invalid_lines.content)
-
-            bounded = await ReadFilesTool().execute(
-                {"files": [{"path": "large.txt", "max_lines": 100}]},
-                ToolContext(root, output_byte_limit=80),
-            )
-            self.assertLessEqual(len(bounded.content.encode("utf-8")), 80)
-            self.assertTrue(bounded.metadata and bounded.metadata["truncated"])
-            self.assertTrue(bounded.content.endswith("[output truncated]"))
-
-            escaped = await ReadFilesTool().execute(
-                {
-                    "files": [
-                        {"path": "large.txt", "max_lines": 1},
-                        {"path": str(outside)},
-                    ]
-                },
-                ToolContext(root),
-            )
-            self.assertFalse(escaped.is_error)
-            self.assertIn("large.txt", escaped.content)
-            self.assertIn("escapes the workspace", escaped.content)
-
-    async def test_read_files_delegates_each_request_to_client_filesystem(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = _canonical_path(directory)
-            first = root / "first.txt"
-            second = root / "second.txt"
-            client = ClientFileSystemFixture(
-                contents={
-                    str(first): "one\ntwo\nthree",
-                    str(second): "four\nfive",
-                }
-            )
-            result = await ReadFilesTool().execute(
-                {
-                    "files": [
-                        {"path": "first.txt", "start_line": 2, "max_lines": 2},
-                        {"path": "second.txt", "max_lines": 1},
-                    ]
-                },
-                ToolContext(root, client_file_system=client),
-            )
-
-            self.assertEqual(client.reads, [(first, 2, 2), (second, 1, 1)])
-            self.assertIn("     2\ttwo", result.content)
-            self.assertIn("     1\tfour", result.content)
-            self.assertTrue(result.metadata and result.metadata["client_delegated"])
-
-    async def test_list_tree_is_deterministic_bounded_and_skips_unsafe_directories(self) -> None:
-        with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
-            root = _canonical_path(directory)
-            (root / "src" / "nested").mkdir(parents=True)
-            (root / "src" / "z.py").write_text("z", encoding="utf-8")
-            (root / "src" / "a.py").write_text("a", encoding="utf-8")
-            (root / "src" / "nested" / "deep.py").write_text("deep", encoding="utf-8")
-            for ignored in (".git", ".cache", ".venv", "node_modules", "dist", "__pycache__"):
-                (root / ignored).mkdir()
-                (root / ignored / "hidden.txt").write_text("hidden", encoding="utf-8")
-            if hasattr(os, "symlink"):
-                with suppress(OSError):
-                    (root / "outside-link").symlink_to(Path(outside), target_is_directory=True)
-
-            result = await ListTreeTool().execute(
-                {"path": ".", "max_depth": 2, "max_entries": 20},
-                ToolContext(root),
-            )
-
-            self.assertEqual(result.content.splitlines(), ["src/", "  a.py", "  nested/", "  z.py"])
-            self.assertNotIn("hidden.txt", result.content)
-            self.assertNotIn("outside-link", result.content)
-            self.assertEqual(result.metadata and result.metadata["ignored_directories"], 6)
-
-            limited = await ListTreeTool().execute(
-                {"path": ".", "max_depth": 3, "max_entries": 2},
-                ToolContext(root),
-            )
-            self.assertEqual(len(limited.content.splitlines()), 2)
-            self.assertTrue(limited.metadata and limited.metadata["entry_limited"])
-            byte_limited = await ListTreeTool().execute(
-                {"path": ".", "max_depth": 3, "max_entries": 20},
-                ToolContext(root, output_byte_limit=20),
-            )
-            self.assertTrue(byte_limited.metadata and byte_limited.metadata["byte_limited"])
-            self.assertLessEqual(len(byte_limited.content.encode("utf-8")), 20)
-            with self.assertRaisesRegex(ToolError, "escapes the workspace"):
-                await ListTreeTool().execute({"path": str(Path(outside))}, ToolContext(root))
-
-    async def test_grep_many_groups_queries_filters_paths_and_isolates_invalid_regex(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = _canonical_path(directory)
-            (root / "src").mkdir()
-            (root / "src" / "b.py").write_text("alpha\nbeta\n", encoding="utf-8")
-            (root / "src" / "a.py").write_text("alpha beta\n", encoding="utf-8")
-            (root / "README.md").write_text("alpha", encoding="utf-8")
-            (root / ".git").mkdir()
-            (root / ".git" / "config").write_text("alpha", encoding="utf-8")
-
-            result = await GrepManyTool().execute(
-                {
-                    "queries": ["alpha", "beta", "["],
-                    "path": ".",
-                    "include_globs": ["*.py"],
-                    "exclude_globs": ["src/b.py"],
-                    "max_results_per_query": 5,
-                    "max_total_results": 10,
-                },
-                ToolContext(root),
-            )
-
-            self.assertFalse(result.is_error)
-            self.assertIn("=== query 1: 'alpha' ===", result.content)
-            self.assertIn("=== query 2: 'beta' ===", result.content)
-            self.assertIn("=== query 3: '[' ===\nstatus: error", result.content)
-            self.assertIn("src/a.py:1:alpha beta", result.content)
-            self.assertNotIn("src/b.py", result.content)
-            self.assertNotIn("README.md", result.content)
-            self.assertNotIn(".git", result.content)
-            self.assertEqual(result.metadata and result.metadata["match_count"], 2)
-            self.assertEqual(result.metadata and result.metadata["valid_queries"], 2)
-
-    async def test_grep_many_enforces_result_output_and_workspace_bounds(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            tempfile.TemporaryDirectory() as outside_directory,
-        ):
-            root = _canonical_path(directory)
-            outside = _canonical_path(outside_directory)
-            (root / "matches.txt").write_text("match\n" * 20, encoding="utf-8")
-            result = await GrepManyTool().execute(
-                {
-                    "queries": ["match", "mat"],
-                    "max_results_per_query": 20,
-                    "max_total_results": 3,
-                },
-                ToolContext(root, output_byte_limit=100),
-            )
-
-            self.assertTrue(result.metadata and result.metadata["result_limited"])
-            self.assertTrue(result.metadata and result.metadata["byte_limited"])
-            self.assertEqual(result.metadata and result.metadata["match_count"], 3)
-            self.assertLessEqual(len(result.content.encode("utf-8")), 100)
-            with self.assertRaisesRegex(ToolError, "between 1 and 16"):
-                await GrepManyTool().execute(
-                    {"queries": ["match"] * 17},
-                    ToolContext(root),
-                )
-            with self.assertRaisesRegex(ToolError, "escapes the workspace"):
-                await GrepManyTool().execute(
-                    {"queries": ["match"], "path": str(outside)},
-                    ToolContext(root),
-                )
 
     async def test_glob_is_nested_deterministic_bounded_and_gitignore_aware(self) -> None:
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as outside:
@@ -887,35 +665,14 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(tiny.content)
             self.assertIn("output truncated", tiny.content)
 
-            invalid_batches = (
-                {"files": [{"path": 1}]},
-                {"files": [{"path": "target.txt", "extra": True}]},
-                {"files": [{"path": "target.txt", "start_line": 0}]},
-                {"files": [{"path": "target.txt", "max_lines": 5001}]},
-            )
-            with self.assertRaisesRegex(ToolError, "files must be an array"):
-                await ReadFilesTool().execute({"files": "target.txt"}, context)
-            for batch_arguments in invalid_batches:
-                with self.subTest(arguments=batch_arguments):
-                    result = await ReadFilesTool().execute(batch_arguments, context)
-                    self.assertTrue(result.is_error)
-            missing = await ReadFilesTool().execute({"files": [{"path": "missing.txt"}]}, context)
-            self.assertTrue(missing.is_error)
-            self.assertIn("missing.txt", missing.content)
-
             for tool, tool_arguments in (
                 (ListDirTool(), {"path": 1}),
                 (ListDirTool(), {"path": "target.txt"}),
-                (ListTreeTool(), {"path": 1}),
-                (ListTreeTool(), {"path": "target.txt"}),
-                (ListTreeTool(), {"path": ".", "respect_git_ignore": "yes"}),
-                (ListTreeTool(), {"path": ".", "max_depth": 0}),
                 (GlobTool(), {"pattern": "*.txt", "path": 1}),
                 (GlobTool(), {"pattern": "*.txt", "case_sensitive": "yes"}),
                 (GlobTool(), {"pattern": "*.txt", "respect_git_ignore": "yes"}),
                 (GrepTool(), {"query": "needle", "path": 1}),
                 (GrepTool(), {"query": "needle", "fixed_strings": "yes"}),
-                (GrepManyTool(), {"queries": ["needle"], "path": 1}),
             ):
                 with (
                     self.subTest(tool=type(tool).__name__, arguments=tool_arguments),
@@ -931,16 +688,10 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
                 await GrepTool().execute({"query": "["}, context)
             with self.assertRaises(ToolError):
                 await GrepTool().execute({"query": "needle", "before": 21}, context)
-            with self.assertRaises(ToolError):
-                await GrepManyTool().execute(
-                    {"queries": ["needle"], "max_total_results": 0}, context
-                )
 
             client = ClientFileSystemFixture(supports_read=False)
             with self.assertRaisesRegex(ToolError, "directory discovery"):
                 await ListDirTool().execute({}, ToolContext(root, client_file_system=client))
-            with self.assertRaisesRegex(ToolError, "directory enumeration"):
-                await ListTreeTool().execute({}, ToolContext(root, client_file_system=client))
             with self.assertRaisesRegex(ToolError, "directory enumeration"):
                 await GlobTool().execute(
                     {"pattern": "*.txt"}, ToolContext(root, client_file_system=client)
@@ -962,12 +713,12 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
                 ToolContext(root),
             )
             self.assertIn("target.txt:1:Needle", grep_file.content)
-            many = await GrepManyTool().execute(
-                {"queries": ["needle", "missing"], "path": "."}, ToolContext(root)
+            grep_dir = await GrepTool().execute(
+                {"query": "needle", "path": ".", "case_sensitive": False}, ToolContext(root)
             )
-            self.assertIn("unreadable_files", str(many.metadata))
-            assert many.metadata is not None
-            self.assertGreaterEqual(many.metadata["unreadable_files"], 1)
+            self.assertIn("unreadable_files", str(grep_dir.metadata))
+            assert grep_dir.metadata is not None
+            self.assertGreaterEqual(grep_dir.metadata["unreadable_files"], 1)
 
             with patch(
                 "neuro_code.infrastructure.tools.filesystem_discovery.MAX_FILE_SCAN_ENTRIES", 1
@@ -1055,11 +806,6 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
             ignored = await GlobTool().execute({"pattern": "*.ignored"}, ToolContext(root))
             self.assertNotIn("drop.ignored", ignored.content)
             self.assertIn("keep.ignored", ignored.content)
-            with self.assertRaises(ToolError):
-                await ListTreeTool().execute(
-                    {"path": ".", "respect_git_ignore": True, "max_entries": 0},
-                    ToolContext(root),
-                )
             tiny = await GlobTool().execute(
                 {"pattern": "*.txt", "max_results": 1},
                 ToolContext(root, output_byte_limit=1),
@@ -1071,7 +817,7 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
                     ToolContext(root, output_byte_limit=0),
                 )
 
-    async def test_grep_limits_and_client_batch_failures_are_explicit(self) -> None:
+    async def test_grep_limits_and_client_failures_are_explicit(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = _canonical_path(directory)
             target = root / "target.txt"
@@ -1086,27 +832,18 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
                 {"query": "needle", "max_total_results": 1}, ToolContext(root)
             )
             self.assertTrue(limited.metadata and limited.metadata["result_limited"])
-            many_limited = await GrepManyTool().execute(
-                {"queries": ["needle"], "max_results_per_query": 1}, ToolContext(root)
-            )
-            self.assertEqual(many_limited.metadata and many_limited.metadata["match_count"], 1)
             with patch(
                 "neuro_code.infrastructure.tools.filesystem_discovery.MAX_FILE_SCAN_ENTRIES", 1
             ):
-                many_scan_limited = await GrepManyTool().execute(
-                    {"queries": ["needle"]}, ToolContext(root)
-                )
-            self.assertTrue(
-                many_scan_limited.metadata and many_scan_limited.metadata["scan_limited"]
-            )
+                scan_limited = await GrepTool().execute({"query": "needle"}, ToolContext(root))
+            self.assertTrue(scan_limited.metadata and scan_limited.metadata["scan_limited"])
 
             client = ClientFileSystemFixture(supports_read=False)
-            result = await ReadFilesTool().execute(
-                {"files": [{"path": "target.txt"}]},
-                ToolContext(root, client_file_system=client),
-            )
-            self.assertTrue(result.is_error)
-            self.assertIn("does not support text-file reads", result.content)
+            with self.assertRaisesRegex(ToolError, "does not support text-file reads"):
+                await ReadFileTool().execute(
+                    {"path": "target.txt"},
+                    ToolContext(root, client_file_system=client),
+                )
 
             class FailingClient(ClientFileSystemFixture):
                 fail_read = True
@@ -1256,30 +993,43 @@ class FilesystemToolTests(unittest.IsolatedAsyncioTestCase):
                 )
             self.assertEqual(list(root.glob("*.tmp")), [])
 
-    def test_default_registry_exposes_bounded_batch_read_only_tools(self) -> None:
+    def test_default_registry_exposes_orthogonal_read_only_tools(self) -> None:
         registry = default_tool_registry(SandboxProfile.READ_ONLY)
+        names = set(registry.names())
 
         self.assertTrue(
             {
                 "read_file",
-                "read_files",
                 "list_dir",
-                "list_tree",
                 "glob",
                 "grep",
-                "grep_many",
                 "workspace_diff",
-            }.issubset(registry.names())
+            }.issubset(names)
         )
-        for name in ("read_files", "list_tree", "grep_many"):
+        for name in ("read_file", "list_dir", "glob", "grep", "workspace_diff"):
             tool = registry.get(name)
             self.assertIsNotNone(tool)
             assert tool is not None
             self.assertFalse(tool.side_effecting)
+        for removed_name in (
+            "read_files",
+            "list_tree",
+            "grep_many",
+            "create_terminal",
+            "terminal_output",
+            "terminal_write",
+            "terminal_resize",
+            "terminal_wait",
+            "terminal_kill",
+        ):
+            self.assertNotIn(removed_name, names)
 
-    def test_default_registry_exposes_patch_only_when_workspace_is_writable(self) -> None:
-        self.assertIn("apply_patch", default_tool_registry(SandboxProfile.OFF).names())
-        self.assertNotIn("apply_patch", default_tool_registry(SandboxProfile.READ_ONLY).names())
+    def test_default_registry_exposes_edit_tools_only_when_workspace_is_writable(self) -> None:
+        writable_names = default_tool_registry(SandboxProfile.OFF).names()
+        readonly_names = default_tool_registry(SandboxProfile.READ_ONLY).names()
+        for tool_name in ("write_file", "search_replace", "apply_patch"):
+            self.assertIn(tool_name, writable_names)
+            self.assertNotIn(tool_name, readonly_names)
 
 
 class PlanToolTests(unittest.IsolatedAsyncioTestCase):
@@ -1726,20 +1476,21 @@ class ClientTerminalToolTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await ReadFileTool().execute({"path": "pkg/sub/moved.py"}, ToolContext(root))
 
-            # 6. GrepManyTool(names_only=True) deduplicates repeated matches per file and skips oversized files.
+            # 6. GrepTool(names_only=True) deduplicates repeated matches per file and skips oversized files.
             repeated = root / "repeated.txt"
             repeated.write_text("needle one\nneedle two\nneedle three\n", encoding="utf-8")
-            grep_many_result = await GrepManyTool().execute(
-                {"queries": ["needle"], "names_only": True},
+            grep_result = await GrepTool().execute(
+                {"query": "needle", "names_only": True},
                 ToolContext(root),
             )
-            self.assertEqual(grep_many_result.content.count("repeated.txt"), 1)
+            self.assertEqual(grep_result.content.count("repeated.txt"), 1)
             with patch("neuro_code.infrastructure.tools.filesystem_search.MAX_GREP_FILE_BYTES", 4):
-                oversized_grep = await GrepManyTool().execute(
-                    {"queries": ["needle"]},
+                oversized_grep = await GrepTool().execute(
+                    {"query": "needle"},
                     ToolContext(root),
                 )
-                self.assertEqual(oversized_grep.metadata["match_count"], 0)
+                assert oversized_grep.metadata is not None
+                self.assertEqual(oversized_grep.metadata["count"], 0)
 
             # 7. _glob_pattern_matches memoization prevents exponential backtracking on **.
             started = time.monotonic()

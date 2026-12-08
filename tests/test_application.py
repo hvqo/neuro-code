@@ -626,12 +626,9 @@ context_window_tokens = 65536
                     capabilities = SubagentCapabilitySet.from_runtime(
                         tool_names=(
                             "read_file",
-                            "read_files",
                             "list_dir",
-                            "list_tree",
                             "glob",
                             "grep",
-                            "grep_many",
                             "skill",
                         ),
                         cwd=root,

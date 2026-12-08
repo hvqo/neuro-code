@@ -1020,16 +1020,6 @@ class AgentLoopRunner:
             if observation is None:
                 state.execution_efficiency.reset_low_information_streak()
                 return []
-            arguments = call.arguments
-            composite_batch = (
-                call.name == "read_files"
-                and isinstance(arguments.get("files"), (list, tuple))
-                and len(arguments["files"]) > 1
-            ) or (
-                call.name == "grep_many"
-                and isinstance(arguments.get("queries"), (list, tuple))
-                and len(arguments["queries"]) > 1
-            )
             facts.append(
                 ToolEvidenceFact(
                     tool_name=observation.tool_name,
@@ -1040,7 +1030,6 @@ class AgentLoopRunner:
                     parallel_safe=(
                         resolved_execution_mode(self._tools, call) is ToolExecutionMode.PARALLEL
                     ),
-                    composite_batch=composite_batch,
                     workspace_changed=observation.workspace_changed,
                     verification_succeeded=(
                         observation.verification is not None

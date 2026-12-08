@@ -374,7 +374,9 @@ class BootstrapCliServices:
                         resume_id=resume_id,
                         reasoning_effort=reasoning_effort_,
                         user_interaction=user_interaction_,
-                        enable_local_attached_terminals=True,
+                        enable_local_attached_terminals=bool(
+                            getattr(args, "enable_interactive_terminals", False)
+                        ),
                     )
 
                 binding = await compose_scoped(config, resume_session_id)

@@ -196,18 +196,14 @@ def default_tool_registry(
     from neuro_code.infrastructure.tools.filesystem_discovery import (
         GlobTool,
         ListDirTool,
-        ListTreeTool,
     )
     from neuro_code.infrastructure.tools.filesystem_mutation import (
         ApplyPatchTool,
         SearchReplaceTool,
         WriteFileTool,
     )
-    from neuro_code.infrastructure.tools.filesystem_read import ReadFilesTool, ReadFileTool
-    from neuro_code.infrastructure.tools.filesystem_search import (
-        GrepManyTool,
-        GrepTool,
-    )
+    from neuro_code.infrastructure.tools.filesystem_read import ReadFileTool
+    from neuro_code.infrastructure.tools.filesystem_search import GrepTool
     from neuro_code.infrastructure.tools.git_inspection import GitInspectTool
     from neuro_code.infrastructure.tools.interaction import AskUserTool
     from neuro_code.infrastructure.tools.lsp import LspTool
@@ -222,7 +218,6 @@ def default_tool_registry(
 
     tools: list[Tool] = [
         ReadFileTool(),
-        ReadFilesTool(),
         SkillTool(),
         UpdatePlanTool(),
     ]
@@ -235,12 +230,10 @@ def default_tool_registry(
     if user_interaction is not None:
         tools.append(AskUserTool())
     if client_file_system is None:
-        tools[2:2] = [
+        tools[1:1] = [
             ListDirTool(),
-            ListTreeTool(),
             GlobTool(),
             GrepTool(),
-            GrepManyTool(),
             WorkspaceDiffTool(),
         ]
         if git_inspection is not None:
