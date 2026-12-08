@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(__dirname, '..');
 const DEV_URL = 'http://127.0.0.1:5173';
+const VITE_CLI = path.join(desktopDir, 'node_modules', 'vite', 'bin', 'vite.js');
+const ELECTRON_CLI = path.join(desktopDir, 'node_modules', 'electron', 'cli.js');
 
 function waitForServer(url, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
@@ -32,45 +34,51 @@ function waitForServer(url, timeoutMs = 30_000) {
   });
 }
 
-function runOnce(command, args) {
+function runNodeScript(scriptPath, args = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawn(process.execPath, [scriptPath, ...args], {
       cwd: desktopDir,
       stdio: 'inherit',
-      shell: process.platform === 'win32',
     });
+    child.on('error', reject);
     child.on('exit', (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`${command} ${args.join(' ')} exited with code ${code}`));
+      else reject(new Error(`${path.basename(scriptPath)} exited with code ${code}`));
     });
   });
 }
 
 async function main() {
-  await runOnce('node', ['scripts/build-electron.mjs']);
+  await runNodeScript(path.join(__dirname, 'ensure-electron.mjs'));
+  await runNodeScript(path.join(__dirname, 'build-electron.mjs'));
 
-  const vite = spawn('npx', ['vite'], {
+  const vite = spawn(process.execPath, [VITE_CLI], {
     cwd: desktopDir,
     stdio: 'inherit',
-    shell: process.platform === 'win32',
   });
 
   const cleanup = () => {
-    if (!vite.killed) vite.kill();
+    if (!vite.killed) {
+      vite.kill();
+    }
   };
   process.on('SIGINT', cleanup);
   process.on('SIGTERM', cleanup);
 
   try {
     await waitForServer(DEV_URL);
-    const electron = spawn('npx', ['electron', '.'], {
+    const electron = spawn(process.execPath, [ELECTRON_CLI, '.'], {
       cwd: desktopDir,
       stdio: 'inherit',
-      shell: process.platform === 'win32',
       env: {
         ...process.env,
         VITE_DEV_SERVER_URL: DEV_URL,
       },
+    });
+    electron.on('error', (error) => {
+      cleanup();
+      console.error(error);
+      process.exit(1);
     });
     electron.on('exit', (code) => {
       cleanup();

@@ -13,8 +13,9 @@
     "build:renderer": "vite build",
     "build:electron": "node scripts/build-electron.mjs",
     "build": "npm run check:types && npm run build:renderer && npm run build:electron",
+    "setup:electron": "node scripts/ensure-electron.mjs",
     "dev": "node scripts/dev.mjs",
-    "package": "npm run build && electron-builder"
+    "package": "npm run setup:electron && npm run build && electron-builder"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.14",
