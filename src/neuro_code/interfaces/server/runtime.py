@@ -441,7 +441,11 @@ class SessionController:
         if selected_option is not None:
             response = UserInputResponse(request_id=request_id, selected_option=selected_option)
         elif answer is not None and answer.strip():
-            response = UserInputResponse(request_id=request_id, text=answer)
+            option_ids = {option.id for option in pending.request.options}
+            if not pending.request.allow_free_text and answer in option_ids:
+                response = UserInputResponse(request_id=request_id, selected_option=answer)
+            else:
+                response = UserInputResponse(request_id=request_id, text=answer)
         else:
             pending.future.set_exception(
                 InteractionUnavailable("empty user input response rejected")
@@ -549,6 +553,7 @@ class SessionController:
                 turn_id=turn_id,
             )
             self.trace.end_turn("succeeded")
+            self._active_turn = None
             await self.broadcast(
                 ServerEventType.TURN_COMPLETED,
                 TurnCompletedPayload(
@@ -563,6 +568,7 @@ class SessionController:
             )
         except asyncio.CancelledError:
             self.trace.end_turn("cancelled")
+            self._active_turn = None
             await self._fail_closed_pending(reason="turn cancelled")
             await self.broadcast(
                 ServerEventType.TURN_CANCELLED,
@@ -571,6 +577,7 @@ class SessionController:
             raise
         except NeuroCodeError as error:
             self.trace.end_turn("failed")
+            self._active_turn = None
             await self._fail_closed_pending(reason="turn failed")
             await self.broadcast(
                 ServerEventType.TURN_FAILED,
@@ -581,6 +588,7 @@ class SessionController:
             )
         except Exception:
             self.trace.end_turn("failed")
+            self._active_turn = None
             await self._fail_closed_pending(reason="turn failed unexpectedly")
             await self.broadcast(
                 ServerEventType.TURN_FAILED,

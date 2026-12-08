@@ -25,6 +25,7 @@ from neuro_code.interfaces.server.routes.common import (
 )
 from neuro_code.interfaces.server.runtime import DesktopServerRuntime
 from neuro_code.interfaces.server.schemas import ServerReadyEvent
+from neuro_code.interfaces.server.ws import register_ws_routes
 
 
 def create_server_app(
@@ -44,6 +45,7 @@ def create_server_app(
     app[APP_REDACTION_KEY] = runtime.redaction_values
 
     register_rest_routes(app)
+    register_ws_routes(app)
 
     async def _on_shutdown(application: web.Application) -> None:
         await application[APP_RUNTIME_KEY].shutdown()
