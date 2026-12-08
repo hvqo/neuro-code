@@ -688,6 +688,58 @@ class ServerRestApiTests(unittest.IsolatedAsyncioTestCase):
                     )
                     self.assertEqual(bad_rule_idx.status, 400)
 
+    async def test_desktop_server_boots_cleanly_with_zero_configured_providers(self) -> None:
+        token = "fresh-install-token"
+
+        def _prepare_empty(directory: str) -> tuple[Path, dict[str, str]]:
+            root = Path(directory).resolve()
+            workspace = root / "workspace"
+            state_dir = root / "empty-state"
+            workspace.mkdir(parents=True, exist_ok=True)
+            state_dir.mkdir(parents=True, exist_ok=True)
+            return workspace, {
+                "HOME": str(root),
+                "USERPROFILE": str(root),
+                "NEURO_CODE_HOME": str(state_dir),
+            }
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace, env = _prepare_empty(directory)
+            with patch.dict("os.environ", env, clear=True):
+                composition = await ApplicationComposition.open(
+                    ApplicationSettings(cwd=workspace, sandbox="off"),
+                    require_provider=False,
+                )
+                runtime = DesktopServerRuntime(BootstrapServerBackend(composition))
+                app = create_server_app(runtime, token=token)
+                headers = {"Authorization": f"Bearer {token}"}
+
+                async with TestClient(TestServer(app)) as client:
+                    prov_resp = await client.get("/api/v1/providers", headers=headers)
+                    self.assertEqual(prov_resp.status, 200)
+                    prov_data = await prov_resp.json()
+                    self.assertEqual(prov_data["profiles"], [])
+                    self.assertIsNone(prov_data["selected_profile"])
+
+                    # User can configure their very first provider directly from Settings!
+                    create_resp = await client.post(
+                        "/api/v1/providers",
+                        headers=headers,
+                        json={
+                            "name": "first-openai",
+                            "service_id": "openai",
+                            "protocol": "openai-responses",
+                            "base_url": "https://api.openai.com/v1",
+                            "model": "gpt-5",
+                            "api_key": "sk-first-provider-test-key",
+                            "make_default": True,
+                        },
+                    )
+                    self.assertEqual(create_resp.status, 201)
+                    created = await create_resp.json()
+                    self.assertEqual(created["name"], "first-openai")
+                    self.assertTrue(created["selected"])
+
 
 if __name__ == "__main__":
     unittest.main()

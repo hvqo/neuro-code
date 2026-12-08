@@ -939,7 +939,7 @@ async def run_desktop_server(
     # Keep stdout clean for the single-line JSON ready handshake; route logs to stderr.
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, force=True)
 
-    application = await ApplicationComposition.open(settings)
+    application = await ApplicationComposition.open(settings, require_provider=False)
     backend = BootstrapServerBackend(application)
     runtime = DesktopServerRuntime(backend)
     return await serve_desktop_server(

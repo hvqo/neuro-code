@@ -57,6 +57,7 @@ class CompositionLifecycleMixin(CompositionRootMixin):
         workspace_change_observer_factory: WorkspaceChangeObserverFactory = (
             _default_workspace_change_observer_factory
         ),
+        require_provider: bool = True,
     ) -> Self:
         """Acquire the shared resources in their established order.
 
@@ -74,12 +75,19 @@ class CompositionLifecycleMixin(CompositionRootMixin):
             if settings.interactive_preferences is not None:
                 config = settings.interactive_preferences.apply_config(config)
             config = configuration_ports.override_sandbox(config, settings.sandbox)
-            config = configuration_ports.override_provider(
-                config,
-                provider=settings.provider,
-                model=settings.model,
-                base_url=settings.base_url,
-            )
+            if (
+                require_provider
+                or settings.provider is not None
+                or settings.model is not None
+                or settings.base_url is not None
+                or config.selected_provider is not None
+            ):
+                config = configuration_ports.override_provider(
+                    config,
+                    provider=settings.provider,
+                    model=settings.model,
+                    base_url=settings.base_url,
+                )
             store = store_factory(config.state_dir / "sessions.db")
             if settings.resume_id is not None:
                 saved_profile = await store.peek_session_sandbox_profile(settings.resume_id)
