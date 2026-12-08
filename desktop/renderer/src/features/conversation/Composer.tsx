@@ -70,6 +70,12 @@ const INTERACTION_MODES: SettingsResponse['interaction_mode'][] = [
   'auto',
 ];
 
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
+  return `${tokens}`;
+}
+
 export function Composer({
   workspace,
   settings,
@@ -146,8 +152,24 @@ export function Composer({
   const activeEffort = settings?.reasoning_effort ?? workspace?.reasoning_effort ?? 'high';
   const activeModel = workspace?.selected_model || workspace?.selected_provider || 'Model';
 
-  const ratio = contextUsage?.utilization_ratio ?? 0;
-  const percent = Math.min(100, Math.max(0, Math.round(ratio * 100)));
+  const estimatedTokens = contextUsage?.estimated_tokens ?? 0;
+  const windowTokens = contextUsage?.context_window_tokens ?? null;
+  const hasWindow = typeof windowTokens === 'number' && windowTokens > 0;
+  const computedRatio = hasWindow
+    ? (contextUsage?.utilization_ratio ?? estimatedTokens / windowTokens)
+    : 0;
+  const clampedRatio = Math.min(1, Math.max(0, computedRatio));
+  const percent = Math.round(clampedRatio * 100);
+  const meterLabel = hasWindow
+    ? estimatedTokens > 0 && clampedRatio > 0 && percent === 0
+      ? '<1%'
+      : `${percent}%`
+    : formatCompactTokens(estimatedTokens);
+  const meterBarWidth = hasWindow
+    ? estimatedTokens > 0 && clampedRatio > 0 && percent === 0
+      ? 2
+      : percent
+    : 0;
 
   return (
     <div className="mx-auto w-full max-w-[780px] px-4 pb-4 pt-2">
@@ -391,23 +413,25 @@ export function Composer({
               <PopoverTrigger asChild>
                 <button
                   type="button"
-                  aria-label={`Context usage ${percent}%`}
+                  aria-label={`Context usage ${meterLabel}`}
                   className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2 text-[12px] transition-colors hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <span
-                    className="h-1 w-9 overflow-hidden rounded-full"
-                    style={{ backgroundColor: 'var(--bg-surface-soft)' }}
-                  >
+                  {hasWindow ? (
                     <span
-                      className="block h-full rounded-full transition-all"
-                      style={{
-                        width: `${percent}%`,
-                        backgroundColor: 'var(--text-primary)',
-                      }}
-                    />
-                  </span>
-                  <span className="tabular-nums">{percent}%</span>
+                      className="h-1 w-9 overflow-hidden rounded-full"
+                      style={{ backgroundColor: 'var(--bg-surface-soft)' }}
+                    >
+                      <span
+                        className="block h-full rounded-full transition-all"
+                        style={{
+                          width: `${meterBarWidth}%`,
+                          backgroundColor: 'var(--text-primary)',
+                        }}
+                      />
+                    </span>
+                  ) : null}
+                  <span className="tabular-nums">{meterLabel}</span>
                 </button>
               </PopoverTrigger>
               <PopoverContent align="end" side="top" className="w-64">
@@ -416,11 +440,12 @@ export function Composer({
                     <span style={{ color: 'var(--text-secondary)' }}>
                       {t('composer.contextWindow')}
                     </span>
-                    <span className="tabular-nums font-medium">{percent}%</span>
+                    <span className="tabular-nums font-medium">{meterLabel}</span>
                   </div>
                   <div className="tabular-nums text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {(contextUsage?.estimated_tokens ?? 0).toLocaleString()} /{' '}
-                    {(contextUsage?.context_window_tokens ?? 0).toLocaleString()} tokens
+                    {hasWindow
+                      ? `${estimatedTokens.toLocaleString()} / ${windowTokens.toLocaleString()} tokens`
+                      : `${estimatedTokens.toLocaleString()} tokens`}
                   </div>
                   <Button
                     variant="secondary"

@@ -21,10 +21,19 @@ interface ToastStoreState {
 let counter = 0;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
-export const useToastStore = create<ToastStoreState>((set) => ({
+export const useToastStore = create<ToastStoreState>((set, get) => ({
   items: [],
 
   push: (toast, durationMs = 4500) => {
+    const existing = get().items.find(
+      (item) =>
+        item.kind === toast.kind &&
+        item.title === toast.title &&
+        item.description === toast.description,
+    );
+    if (existing) {
+      return existing.id;
+    }
     counter += 1;
     const id = `toast-${counter}`;
     set((state) => ({

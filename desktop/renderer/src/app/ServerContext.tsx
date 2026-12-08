@@ -19,7 +19,11 @@ import { queryKeys } from '../stores/queryClient';
 import { useStreamStore } from '../stores/streamStore';
 import { notifyError, notifyInfo } from '../stores/toastStore';
 import { resolveServerConnection } from '../transport/connection';
-import type { ApprovalResponseCommand, PromptAttachmentSchema } from '../transport/generated';
+import type {
+  ApprovalResponseCommand,
+  PromptAttachmentSchema,
+  SessionDetailResponse,
+} from '../transport/generated';
 import { DesktopHttpClient } from '../transport/http';
 import { SessionSocketClient } from '../transport/ws';
 
@@ -216,7 +220,11 @@ export function ServerProvider({
             envelope.type === 'turn_failed' ||
             envelope.type === 'turn_cancelled'
           ) {
-            void queryClient.invalidateQueries({ queryKey: queryKeys.sessionDetail(sessionId) });
+            void queryClient
+              .invalidateQueries({ queryKey: queryKeys.sessionDetail(sessionId) })
+              .finally(() => {
+                useStreamStore.getState().clearPendingUserMessage(sessionId);
+              });
             void queryClient.invalidateQueries({ queryKey: queryKeys.diff(sessionId) });
             void queryClient.invalidateQueries({ queryKey: queryKeys.undo(sessionId) });
             void queryClient.invalidateQueries({ queryKey: queryKeys.trace(sessionId) });
@@ -264,7 +272,15 @@ export function ServerProvider({
 
       const sent = socket.sendPrompt(text, attachments);
       if (sent) {
-        useStreamStore.getState().beginTurn(sessionId);
+        const cachedDetail = queryClient.getQueryData<SessionDetailResponse | null>(
+          queryKeys.sessionDetail(sessionId),
+        );
+        const baselineMessageCount = cachedDetail?.messages.length ?? 0;
+        useStreamStore.getState().beginTurn(sessionId, {
+          text,
+          attachments: attachments.map((a) => a.path),
+          baselineMessageCount,
+        });
       } else {
         notifyError(
           'WebSocket not connected',

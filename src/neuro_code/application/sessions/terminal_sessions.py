@@ -52,7 +52,7 @@ from neuro_code.domain.terminal.models import (
     TerminalSize,
 )
 from neuro_code.shared.async_utils import run_blocking
-from neuro_code.shared.errors import PermissionDenied, TerminalError, ToolError
+from neuro_code.shared.errors import PermissionDenied, SandboxError, TerminalError, ToolError
 
 _MAX_READ_WAIT_SECONDS = 60.0
 _POLL_SECONDS = 0.01
@@ -468,6 +468,11 @@ class LocalInteractiveTerminalManager:
             raise
         except (PermissionDenied, TerminalError, ToolError):
             raise
+        except SandboxError as error:
+            if platform_session is not None:
+                with contextlib.suppress(BaseException):
+                    await LocalInteractiveTerminalSession._run_platform(platform_session.close)
+            raise TerminalError(f"interactive terminal blocked by sandbox: {error}") from error
         except BaseException as error:
             if platform_session is not None:
                 with contextlib.suppress(BaseException):

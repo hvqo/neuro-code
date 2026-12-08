@@ -140,12 +140,21 @@ class CreateSessionResponse(_ResponseModel):
     session: SessionSummarySchema
 
 
+class SessionToolCallSchema(_ResponseModel):
+    call_id: str
+    tool_name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    output: str = ""
+    is_error: bool = False
+
+
 class SessionMessageSchema(_ResponseModel):
     role: str
     content: str
     name: str | None = None
     tool_call_id: str | None = None
     reasoning: str | None = None
+    tool_calls: list[SessionToolCallSchema] = Field(default_factory=list)
 
 
 class PlanStepSchema(_ResponseModel):
@@ -891,6 +900,7 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         SessionListResponse,
         CreateSessionRequest,
         CreateSessionResponse,
+        SessionToolCallSchema,
         SessionMessageSchema,
         PlanStepSchema,
         SessionPlanSchema,
@@ -1049,6 +1059,7 @@ __all__ = [
     "SessionMessageSchema",
     "SessionPlanSchema",
     "SessionSummarySchema",
+    "SessionToolCallSchema",
     "SessionTraceResponse",
     "SettingsResponse",
     "SkillExtensionSchema",

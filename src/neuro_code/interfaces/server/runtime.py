@@ -48,7 +48,7 @@ from neuro_code.domain.conversation.messages import Message, Role
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.workspace_undo import WorkspaceUndoAssociation, WorkspaceUndoState
-from neuro_code.interfaces.server.auth import sanitize_error_message
+from neuro_code.interfaces.server.auth import sanitize_error_message, sanitize_text
 from neuro_code.interfaces.server.schemas import (
     ApprovalDecisionKind,
     ApprovalRequestedPayload,
@@ -271,6 +271,7 @@ class SessionController:
         self._pending_approvals: dict[str, _PendingApproval] = {}
         self._pending_inputs: dict[str, _PendingUserInput] = {}
         self.trace = TraceCollector()
+        self.last_estimated_tokens: int | None = None
         self._approver = _SessionApprovalBridge(self)
         self._user_interaction = _SessionUserInteractionBridge(self)
 
@@ -581,6 +582,26 @@ class SessionController:
             await task
         return True
 
+    def _active_context_window_tokens(self) -> int | None:
+        try:
+            provider_list = self._runtime.backend.list_provider_profiles()
+        except Exception:
+            return None
+        selected = next(
+            (profile for profile in provider_list.profiles if profile.selected),
+            None,
+        )
+        if selected is None and provider_list.selected_profile is not None:
+            selected = next(
+                (
+                    profile
+                    for profile in provider_list.profiles
+                    if profile.name == provider_list.selected_profile
+                ),
+                None,
+            )
+        return selected.context_window_tokens if selected is not None else None
+
     async def _run_turn(
         self,
         prompt_text: str,
@@ -590,12 +611,21 @@ class SessionController:
         turn_id = f"turn-{uuid.uuid4().hex[:12]}"
         self.trace.begin_turn(turn_id=turn_id, source="user")
         redactions = self._runtime.redaction_values()
+        context_window_tokens = self._active_context_window_tokens()
 
         async def _sink(event: AgentEvent) -> None:
             self.trace.observe(event)
-            mapped = map_agent_event(event, redaction_values=redactions)
+            mapped = map_agent_event(
+                event,
+                redaction_values=redactions,
+                context_window_tokens=context_window_tokens,
+            )
             if mapped is not None:
                 event_type, payload = mapped
+                if event_type is ServerEventType.CONTEXT_USAGE_UPDATED:
+                    est = _opt_int(payload.get("estimated_tokens"))
+                    if est is not None:
+                        self.last_estimated_tokens = est
                 await self.broadcast(event_type, payload)
 
         try:
@@ -611,7 +641,7 @@ class SessionController:
             await self.broadcast(
                 ServerEventType.TURN_COMPLETED,
                 TurnCompletedPayload(
-                    response=sanitize_error_message(
+                    response=sanitize_text(
                         result.response,
                         redaction_values=redactions,
                         max_chars=200_000,
@@ -677,17 +707,36 @@ class SessionController:
         await self.reset_binding()
 
 
+def _event_call_id(data: Mapping[str, Any]) -> str:
+    raw = data.get("call_id") or data.get("id") or ""
+    return str(raw) if raw is not None else ""
+
+
+def _event_tool_name(data: Mapping[str, Any]) -> str:
+    raw = data.get("tool") or data.get("tool_name") or data.get("name") or ""
+    return str(raw) if raw is not None else ""
+
+
 def map_agent_event(
     event: AgentEvent,
     *,
     redaction_values: Sequence[str] = (),
+    context_window_tokens: int | None = None,
 ) -> tuple[ServerEventType, dict[str, Any]] | None:
     """Map an internal ``AgentEvent`` onto the desktop WebSocket protocol."""
 
     kind = event.kind
     data = event.data
 
-    def _safe_str(value: object, *, max_chars: int = 16_000) -> str:
+    def _safe_text(value: object, *, max_chars: int = 16_000, strip: bool = False) -> str:
+        return sanitize_text(
+            str(value),
+            redaction_values=redaction_values,
+            max_chars=max_chars,
+            strip=strip,
+        )
+
+    def _safe_error(value: object, *, max_chars: int = 2000) -> str:
         return sanitize_error_message(
             str(value),
             redaction_values=redaction_values,
@@ -699,9 +748,7 @@ def map_agent_event(
         return (
             ServerEventType.TEXT_DELTA,
             TextDeltaPayload(
-                text=sanitize_error_message(
-                    text, redaction_values=redaction_values, max_chars=65_536
-                )
+                text=sanitize_text(text, redaction_values=redaction_values, max_chars=65_536)
                 if redaction_values
                 else text
             ).model_dump(mode="json"),
@@ -711,84 +758,102 @@ def map_agent_event(
         return (
             ServerEventType.REASONING_DELTA,
             ReasoningDeltaPayload(
-                text=sanitize_error_message(
-                    text, redaction_values=redaction_values, max_chars=65_536
-                )
+                text=sanitize_text(text, redaction_values=redaction_values, max_chars=65_536)
                 if redaction_values
                 else text
             ).model_dump(mode="json"),
         )
     if kind is AgentEventKind.MODEL_THINKING_COMPLETED:
         elapsed = data.get("elapsed_ms")
+        elapsed_ms: float | None = None
+        if isinstance(elapsed, int | float) and not isinstance(elapsed, bool):
+            elapsed_ms = float(elapsed)
+        else:
+            duration_s = data.get("duration_seconds")
+            if isinstance(duration_s, int | float) and not isinstance(duration_s, bool):
+                elapsed_ms = round(float(duration_s) * 1000.0, 2)
         return (
             ServerEventType.THINKING_COMPLETED,
-            ThinkingCompletedPayload(
-                elapsed_ms=float(elapsed) if isinstance(elapsed, int | float) else None
-            ).model_dump(mode="json"),
+            ThinkingCompletedPayload(elapsed_ms=elapsed_ms).model_dump(mode="json"),
         )
     if kind is AgentEventKind.TOOL_REQUESTED:
         raw_args = data.get("arguments")
         args_dict = dict(raw_args) if isinstance(raw_args, Mapping) else {}
         intent = data.get("intent") or args_dict.get("intent")
+        safe_intent = (
+            _safe_text(intent, max_chars=500, strip=True) if isinstance(intent, str) else ""
+        )
         return (
             ServerEventType.TOOL_REQUESTED,
             ToolRequestedPayload(
-                call_id=str(data.get("call_id", "")),
-                tool_name=str(data.get("tool", data.get("tool_name", ""))),
+                call_id=_event_call_id(data),
+                tool_name=_event_tool_name(data),
                 arguments=_sanitize_mapping(args_dict, redaction_values=redaction_values),
-                intent=_safe_str(intent, max_chars=500) if isinstance(intent, str) else None,
+                intent=safe_intent or None,
             ).model_dump(mode="json"),
         )
     if kind is AgentEventKind.TOOL_STARTED:
         return (
             ServerEventType.TOOL_STARTED,
             ToolStartedPayload(
-                call_id=str(data.get("call_id", "")),
-                tool_name=str(data.get("tool", data.get("tool_name", ""))),
+                call_id=_event_call_id(data),
+                tool_name=_event_tool_name(data),
             ).model_dump(mode="json"),
         )
     if kind is AgentEventKind.TOOL_PROGRESS:
         message = data.get("message") or data.get("status")
         raw_meta = {
-            k: v for k, v in data.items() if k not in {"call_id", "tool", "tool_name", "message"}
+            k: v
+            for k, v in data.items()
+            if k not in {"id", "name", "call_id", "tool", "tool_name", "message"}
         }
+        safe_message = (
+            _safe_text(message, max_chars=1000, strip=True) if isinstance(message, str) else ""
+        )
         return (
             ServerEventType.TOOL_PROGRESS,
             ToolProgressPayload(
-                call_id=str(data.get("call_id", "")),
-                tool_name=str(data.get("tool", data.get("tool_name", ""))),
-                message=_safe_str(message, max_chars=1000) if isinstance(message, str) else None,
+                call_id=_event_call_id(data),
+                tool_name=_event_tool_name(data),
+                message=safe_message or None,
                 metadata=_sanitize_mapping(raw_meta, redaction_values=redaction_values),
             ).model_dump(mode="json"),
         )
     if kind is AgentEventKind.TOOL_COMPLETED:
         raw_meta_val = data.get("metadata")
         meta_dict = dict(raw_meta_val) if isinstance(raw_meta_val, Mapping) else {}
-        output = str(data.get("output", data.get("content", "")))
+        raw_output = data.get("output") if "output" in data else data.get("content", "")
+        output_text = str(raw_output) if raw_output is not None else ""
         return (
             ServerEventType.TOOL_COMPLETED,
             ToolCompletedPayload(
-                call_id=str(data.get("call_id", "")),
-                tool_name=str(data.get("tool", data.get("tool_name", ""))),
-                output=_safe_str(output, max_chars=65_536) if output else "",
+                call_id=_event_call_id(data),
+                tool_name=_event_tool_name(data),
+                output=_safe_text(output_text, max_chars=65_536) if output_text else "",
                 is_error=bool(data.get("is_error", False)),
                 metadata=_sanitize_mapping(meta_dict, redaction_values=redaction_values),
             ).model_dump(mode="json"),
         )
     if kind is AgentEventKind.TOOL_FAILED:
+        raw_error = data.get("error") or data.get("content") or "tool failed"
         return (
             ServerEventType.TOOL_FAILED,
             ToolFailedPayload(
-                call_id=str(data.get("call_id", "")),
-                tool_name=str(data.get("tool", data.get("tool_name", ""))),
-                error=_safe_str(data.get("error", "tool failed"), max_chars=2000),
+                call_id=_event_call_id(data),
+                tool_name=_event_tool_name(data),
+                error=_safe_error(raw_error, max_chars=2000),
             ).model_dump(mode="json"),
         )
     if kind is AgentEventKind.CONTEXT_USAGE_UPDATED:
         input_tokens = _opt_int(data.get("input_tokens"))
         output_tokens = _opt_int(data.get("output_tokens"))
-        estimated = _opt_int(data.get("estimated_tokens", input_tokens))
-        window = _opt_int(data.get("context_window_tokens"))
+        estimated = _first_opt_int(
+            data.get("estimated_tokens"),
+            data.get("used_tokens"),
+            data.get("processed_input_tokens"),
+            input_tokens,
+        )
+        window = _first_opt_int(data.get("context_window_tokens"), context_window_tokens)
         ratio = (
             round(estimated / window, 4)
             if estimated is not None and window is not None and window > 0
@@ -806,10 +871,17 @@ def map_agent_event(
         )
     if kind is AgentEventKind.PLAN_UPDATED:
         raw_plan = data.get("plan")
-        steps_raw: Any = raw_plan.get("plan", []) if isinstance(raw_plan, Mapping) else []
-        explanation = raw_plan.get("explanation") if isinstance(raw_plan, Mapping) else None
+        if isinstance(raw_plan, Mapping):
+            steps_raw: Any = raw_plan.get("plan", [])
+            explanation = raw_plan.get("explanation")
+        elif isinstance(raw_plan, Sequence) and not isinstance(raw_plan, str | bytes):
+            steps_raw = raw_plan
+            explanation = data.get("explanation")
+        else:
+            steps_raw = []
+            explanation = data.get("explanation")
         steps: list[PlanStepSchema] = []
-        if isinstance(steps_raw, Sequence):
+        if isinstance(steps_raw, Sequence) and not isinstance(steps_raw, str | bytes):
             for entry in steps_raw:
                 if isinstance(entry, Mapping) and isinstance(entry.get("step"), str):
                     status = str(entry.get("status", "pending"))
@@ -875,6 +947,14 @@ def _opt_int(value: object) -> int | None:
     return None
 
 
+def _first_opt_int(*values: object) -> int | None:
+    for value in values:
+        parsed = _opt_int(value)
+        if parsed is not None:
+            return parsed
+    return None
+
+
 def _sanitize_mapping(
     values: Mapping[str, Any],
     *,
@@ -883,7 +963,7 @@ def _sanitize_mapping(
     cleaned: dict[str, Any] = {}
     for key, value in values.items():
         if isinstance(value, str):
-            cleaned[key] = sanitize_error_message(
+            cleaned[key] = sanitize_text(
                 value,
                 redaction_values=redaction_values,
                 max_chars=4000,
@@ -892,7 +972,7 @@ def _sanitize_mapping(
             cleaned[key] = _sanitize_mapping(value, redaction_values=redaction_values)
         elif isinstance(value, list | tuple):
             cleaned[key] = [
-                sanitize_error_message(item, redaction_values=redaction_values, max_chars=1000)
+                sanitize_text(item, redaction_values=redaction_values, max_chars=1000)
                 if isinstance(item, str)
                 else item
                 for item in value
@@ -1193,19 +1273,28 @@ def project_visible_messages(
 ) -> list[dict[str, Any]]:
     """Project durable session items to redacted user-visible message dicts."""
 
+    tool_outputs: dict[str, str] = {}
+    for item in items:
+        if isinstance(item, Message) and item.role is Role.TOOL and item.tool_call_id:
+            tool_outputs[item.tool_call_id] = sanitize_text(
+                item.content,
+                redaction_values=redaction_values,
+                max_chars=65_536,
+            )
+
     projected: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, Message):
             continue
         if item.role is Role.SYSTEM or item.synthetic_reason is not None:
             continue
-        content = sanitize_error_message(
+        content = sanitize_text(
             item.content,
             redaction_values=redaction_values,
             max_chars=200_000,
         )
         reasoning = (
-            sanitize_error_message(
+            sanitize_text(
                 item.reasoning_content,
                 redaction_values=redaction_values,
                 max_chars=65_536,
@@ -1213,13 +1302,37 @@ def project_visible_messages(
             if item.reasoning_content
             else None
         )
+        tool_calls: list[dict[str, Any]] = []
+        if item.role is Role.ASSISTANT and item.tool_calls:
+            for call in item.tool_calls:
+                output = tool_outputs.get(call.id, "")
+                tool_calls.append(
+                    {
+                        "call_id": call.id,
+                        "tool_name": call.name,
+                        "arguments": _sanitize_mapping(
+                            call.arguments,
+                            redaction_values=redaction_values,
+                        ),
+                        "output": output,
+                        "is_error": output.startswith(
+                            (
+                                "permission denied:",
+                                "unknown tool:",
+                                "tool call cancelled",
+                                "tool call interrupted",
+                            )
+                        ),
+                    }
+                )
         projected.append(
             {
                 "role": item.role.value,
                 "content": content,
                 "name": item.name,
                 "tool_call_id": item.tool_call_id,
-                "reasoning": reasoning,
+                "reasoning": reasoning or None,
+                "tool_calls": tool_calls,
             }
         )
     return projected

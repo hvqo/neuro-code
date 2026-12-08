@@ -110,6 +110,7 @@ export interface NeuroCodeDesktopServerContracts {
   SessionMessageSchema?: SessionMessageSchema;
   SessionPlanSchema?: SessionPlanSchema;
   SessionSummarySchema?: SessionSummarySchema;
+  SessionToolCallSchema?: SessionToolCallSchema;
   SessionTraceResponse?: SessionTraceResponse;
   SettingsResponse?: SettingsResponse;
   SkillExtensionSchema?: SkillExtensionSchema;
@@ -734,6 +735,21 @@ export interface SessionMessageSchema {
   reasoning?: string | null;
   role: string;
   tool_call_id?: string | null;
+  tool_calls?: SessionToolCallSchema[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SessionToolCallSchema".
+ */
+export interface SessionToolCallSchema {
+  arguments?: {
+    [k: string]: unknown;
+  };
+  call_id: string;
+  is_error?: boolean;
+  output?: string;
+  tool_name: string;
   [k: string]: unknown;
 }
 /**

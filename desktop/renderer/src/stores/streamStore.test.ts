@@ -3,6 +3,7 @@ import type { ServerEventEnvelope } from '../transport/generated';
 import {
   createEmptySessionStream,
   groupToolActivities,
+  persistedToolCallsToActivities,
   reduceServerEvent,
   useStreamStore,
 } from './streamStore';
@@ -268,5 +269,56 @@ describe('streamStore reducer and grouping', () => {
     expect(afterTurn?.streamingText).toBe('');
     expect(afterTurn?.lastCompletedTurnId).toBe('t-42');
     expect(afterTurn?.liveContextUsage?.utilization_ratio).toBe(0.34);
+  });
+
+  it('tracks optimistic pendingUserMessage, preserves context window across partial updates, and projects persisted tool calls', () => {
+    const store = useStreamStore.getState();
+    store.beginTurn('sess-2', {
+      text: 'Second turn question',
+      attachments: [],
+      baselineMessageCount: 2,
+    });
+    expect(useStreamStore.getState().sessions['sess-2']?.pendingUserMessage).toEqual({
+      text: 'Second turn question',
+      attachments: [],
+      baselineMessageCount: 2,
+    });
+
+    // Context usage with window followed by a partial update with null window must preserve window.
+    store.applyServerEvent(
+      makeEnvelope(
+        1,
+        'context_usage_updated',
+        { estimated_tokens: 10000, context_window_tokens: 1000000, utilization_ratio: 0.01 },
+        'sess-2',
+      ),
+    );
+    store.applyServerEvent(
+      makeEnvelope(
+        2,
+        'context_usage_updated',
+        { estimated_tokens: 56873, context_window_tokens: null, utilization_ratio: null },
+        'sess-2',
+      ),
+    );
+    const usage = useStreamStore.getState().sessions['sess-2']?.liveContextUsage;
+    expect(usage?.context_window_tokens).toBe(1000000);
+    expect(usage?.estimated_tokens).toBe(56873);
+    expect(usage?.utilization_ratio).toBeCloseTo(0.0569, 4);
+
+    // Persisted tool calls convert into localized Chinese readonly batches.
+    const persisted = persistedToolCallsToActivities([
+      { call_id: 'p1', tool_name: 'list_dir', arguments: { path: '.' }, output: 'ok', is_error: false },
+      { call_id: 'p2', tool_name: 'read_file', arguments: { path: 'a.ts' }, output: 'ok', is_error: false },
+    ]);
+    const zhGroups = groupToolActivities(persisted, 'zh-CN');
+    expect(zhGroups).toHaveLength(1);
+    expect(zhGroups[0]?.kind).toBe('readonly_batch');
+    if (zhGroups[0]?.kind === 'readonly_batch') {
+      expect(zhGroups[0].summary).toBe('查看 1 个目录 · 读取 1 个文件');
+    }
+
+    store.clearPendingUserMessage('sess-2');
+    expect(useStreamStore.getState().sessions['sess-2']?.pendingUserMessage).toBeNull();
   });
 });

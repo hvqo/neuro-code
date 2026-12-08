@@ -47,16 +47,25 @@ export function TraceTab() {
       {/* Compact monochrome efficiency metrics */}
       <div className="grid grid-cols-2 gap-2">
         {[
-          { label: 'Total Duration', value: formatMs(summary.duration_ms) },
-          { label: 'TTFT', value: formatMs(summary.user_visible_ttft_ms ?? summary.average_ttft_ms) },
-          { label: 'Cache Reuse', value: formatPercent(summary.weighted_cache_reuse) },
+          { key: 'duration', label: t('trace.totalDuration'), value: formatMs(summary.duration_ms) },
           {
-            label: 'Tools (Parallel)',
+            key: 'ttft',
+            label: t('trace.ttft'),
+            value: formatMs(summary.user_visible_ttft_ms ?? summary.average_ttft_ms),
+          },
+          {
+            key: 'cache',
+            label: t('trace.cacheReuse'),
+            value: formatPercent(summary.weighted_cache_reuse),
+          },
+          {
+            key: 'tools',
+            label: t('trace.toolsParallel'),
             value: `${summary.tool_calls} (${formatPercent(summary.parallel_tool_ratio)})`,
           },
         ].map((metric) => (
           <div
-            key={metric.label}
+            key={metric.key}
             className="rounded-xl p-2.5"
             style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
           >
@@ -74,13 +83,13 @@ export function TraceTab() {
         style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
       >
         <div className="mb-1.5 text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-          Time Breakdown
+          {t('trace.timeBreakdown')}
         </div>
         {[
-          ['Model (main)', formatMs(summary.provider_time_main_ms)],
-          ['Tools', formatMs(summary.tool_time_ms)],
-          ['Approval wait', formatMs(summary.permission_wait_ms)],
-          ['Context build', formatMs(summary.context_time_ms)],
+          [t('trace.modelMain'), formatMs(summary.provider_time_main_ms)],
+          [t('trace.tools'), formatMs(summary.tool_time_ms)],
+          [t('trace.approvalWait'), formatMs(summary.permission_wait_ms)],
+          [t('trace.contextBuild'), formatMs(summary.context_time_ms)],
         ].map(([label, value]) => (
           <div key={label} className="flex items-center justify-between">
             <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
@@ -92,7 +101,7 @@ export function TraceTab() {
       {/* Monochrome span waterfall */}
       <div className="space-y-2">
         <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-          Waterfall ({latest.records.length} spans)
+          {t('trace.waterfall')} ({latest.records.length} {t('trace.spans')})
         </div>
         <div className="space-y-1.5">
           {latest.records.map((record) => {

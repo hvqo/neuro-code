@@ -209,6 +209,26 @@ def verify_websocket_auth(request: web.Request, expected_token: str) -> tuple[bo
     return True, 200, ""
 
 
+def sanitize_text(
+    text: str,
+    *,
+    redaction_values: Sequence[str] = (),
+    max_chars: int = 200_000,
+    strip: bool = False,
+) -> str:
+    """Redact credentials and bound arbitrary text while preserving empty strings."""
+
+    redacted = redact_sensitive_text(
+        text.replace("\x00", ""),
+        explicit_values=redaction_values,
+    )
+    if strip:
+        redacted = redacted.strip()
+    if len(redacted) > max_chars:
+        return f"{redacted[:max_chars]}..."
+    return redacted
+
+
 def sanitize_error_message(
     message: str,
     *,
@@ -217,14 +237,14 @@ def sanitize_error_message(
 ) -> str:
     """Redact credentials and bound error text before sending over HTTP/WS."""
 
-    redacted = redact_sensitive_text(
-        message.replace("\x00", ""),
-        explicit_values=redaction_values,
-    ).strip()
+    redacted = sanitize_text(
+        message,
+        redaction_values=redaction_values,
+        max_chars=max_chars,
+        strip=True,
+    )
     if not redacted:
         return "request failed"
-    if len(redacted) > max_chars:
-        return f"{redacted[:max_chars]}..."
     return redacted
 
 
@@ -444,6 +464,7 @@ __all__ = [
     "json_error_response",
     "resolve_server_token",
     "sanitize_error_message",
+    "sanitize_text",
     "validate_loopback_host",
     "verify_bearer_token",
     "verify_websocket_auth",

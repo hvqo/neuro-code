@@ -8,7 +8,11 @@ import { Button, Tooltip } from '../../design-system/primitives';
 import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
-import { EMPTY_SESSION_STREAM, useStreamStore } from '../../stores/streamStore';
+import {
+  EMPTY_SESSION_STREAM,
+  persistedToolCallsToActivities,
+  useStreamStore,
+} from '../../stores/streamStore';
 import { notifyError, notifyInfo, notifySuccess } from '../../stores/toastStore';
 import type { ContextUsageSchema, SettingsResponse } from '../../transport/generated';
 import { ApprovalCard } from './ApprovalCard';
@@ -214,21 +218,52 @@ export function ConversationPane() {
   };
 
   const messages = detailQuery.data?.messages ?? [];
+  const activeProvider = useMemo(
+    () =>
+      providers.find((p) => p.selected) ??
+      providers.find((p) => p.name === workspaceQuery.data?.selected_provider) ??
+      null,
+    [providers, workspaceQuery.data?.selected_provider],
+  );
   const contextUsage: ContextUsageSchema | null = useMemo(() => {
-    if (stream.liveContextUsage) {
-      return {
-        estimated_tokens: stream.liveContextUsage.estimated_tokens ?? null,
-        context_window_tokens: stream.liveContextUsage.context_window_tokens ?? null,
-        utilization_ratio: stream.liveContextUsage.utilization_ratio ?? null,
-      };
+    const live = stream.liveContextUsage;
+    const persisted = detailQuery.data?.context_usage ?? null;
+    const estimated = live?.estimated_tokens ?? persisted?.estimated_tokens ?? null;
+    const windowTokens =
+      live?.context_window_tokens ??
+      persisted?.context_window_tokens ??
+      activeProvider?.context_window_tokens ??
+      null;
+    if (estimated === null && windowTokens === null) {
+      return null;
     }
-    return detailQuery.data?.context_usage ?? null;
-  }, [detailQuery.data?.context_usage, stream.liveContextUsage]);
+    const ratio =
+      estimated !== null && windowTokens !== null && windowTokens > 0
+        ? Math.round((estimated / windowTokens) * 10000) / 10000
+        : (live?.utilization_ratio ?? persisted?.utilization_ratio ?? null);
+    return {
+      estimated_tokens: estimated,
+      context_window_tokens: windowTokens,
+      utilization_ratio: ratio,
+    };
+  }, [
+    activeProvider?.context_window_tokens,
+    detailQuery.data?.context_usage,
+    stream.liveContextUsage,
+  ]);
+
+  const shouldShowPendingUserMessage = Boolean(
+    stream.pendingUserMessage &&
+      !messages
+        .slice(stream.pendingUserMessage.baselineMessageCount)
+        .some((m) => m.role === 'user'),
+  );
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [
     messages.length,
+    shouldShowPendingUserMessage,
     stream.streamingText,
     stream.toolActivities.length,
     stream.pendingApprovals.length,
@@ -237,6 +272,7 @@ export function ConversationPane() {
 
   const showEmptyState =
     messages.length === 0 &&
+    !shouldShowPendingUserMessage &&
     !stream.isStreaming &&
     !stream.streamingText &&
     stream.toolActivities.length === 0;
@@ -373,17 +409,39 @@ export function ConversationPane() {
                 );
               }
               if (message.role === 'assistant') {
+                const persistedTools = persistedToolCallsToActivities(message.tool_calls);
+                if (!message.reasoning && !message.content && persistedTools.length === 0) {
+                  return null;
+                }
                 return (
                   <div key={`msg-${index}`} className="space-y-1">
                     {message.reasoning ? (
                       <ThinkingDisclosure reasoning={message.reasoning} elapsedMs={null} />
                     ) : null}
+                    {persistedTools.length > 0 ? <ToolActivityList items={persistedTools} /> : null}
                     {message.content ? <MarkdownContent content={message.content} /> : null}
                   </div>
                 );
               }
               return null;
             })}
+
+            {/* Optimistic user message bubble visible immediately while turn is running */}
+            {shouldShowPendingUserMessage && stream.pendingUserMessage ? (
+              <div className="flex justify-end" data-testid="pending-user-message">
+                <div
+                  className="max-w-[82%] whitespace-pre-wrap rounded-[18px] px-4 py-2.5"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-soft)',
+                    color: 'var(--text-primary)',
+                    fontSize: 'var(--font-body)',
+                    lineHeight: 1.65,
+                  }}
+                >
+                  {stream.pendingUserMessage.text}
+                </div>
+              </div>
+            ) : null}
 
             {/* Live streaming turn projection */}
             {stream.isStreaming ||
@@ -410,7 +468,7 @@ export function ConversationPane() {
                       style={{ backgroundColor: 'var(--text-muted)' }}
                     />
                     <span className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
-                      Working…
+                      {t('conversation.working')}
                     </span>
                   </div>
                 ) : null}

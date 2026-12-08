@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
+import { useT } from '../../i18n';
 
 export function ThinkingDisclosure({
   reasoning,
@@ -11,16 +12,17 @@ export function ThinkingDisclosure({
   streaming?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const t = useT();
 
   if (!reasoning.trim()) {
     return null;
   }
 
   const label = streaming
-    ? 'Thinking…'
+    ? t('thinking.streaming')
     : elapsedMs !== null
-      ? `Thought for ${(elapsedMs / 1000).toFixed(1)}s`
-      : 'Thinking';
+      ? `${t('thinking.thoughtFor')} ${(elapsedMs / 1000).toFixed(1)}s`
+      : t('thinking.label');
 
   return (
     <div className="my-2">

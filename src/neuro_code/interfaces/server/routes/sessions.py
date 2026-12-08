@@ -210,6 +210,8 @@ async def get_session_detail_handler(request: web.Request) -> web.Response:
     estimated_tokens: int | None
     if isinstance(raw_estimate, int) and not isinstance(raw_estimate, bool):
         estimated_tokens = raw_estimate
+    elif controller is not None and controller.last_estimated_tokens is not None:
+        estimated_tokens = controller.last_estimated_tokens
     elif messages:
         estimated_tokens = sum(max(1, len(msg.content) // 4) for msg in messages)
     else:
@@ -219,7 +221,15 @@ async def get_session_detail_handler(request: web.Request) -> web.Response:
         (profile for profile in provider_list.profiles if profile.name == summary.provider),
         None,
     )
-    window_tokens = matching_profile.context_window_tokens if matching_profile is not None else None
+    selected_profile = next(
+        (profile for profile in provider_list.profiles if profile.selected),
+        None,
+    )
+    window_tokens = (
+        matching_profile.context_window_tokens
+        if matching_profile is not None and matching_profile.context_window_tokens is not None
+        else (selected_profile.context_window_tokens if selected_profile is not None else None)
+    )
     ratio = (
         round(estimated_tokens / window_tokens, 4)
         if estimated_tokens is not None and window_tokens is not None and window_tokens > 0

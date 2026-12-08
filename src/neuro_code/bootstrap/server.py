@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
@@ -885,6 +886,8 @@ class BootstrapServerBackend:
         columns: int,
         rows: int,
     ) -> InteractiveTerminalSession:
+        if not self._interactive_terminal_enabled:
+            raise TerminalError("interactive terminal is disabled in settings")
         manager = await self._ensure_terminal_manager()
         if command is None:
             executable, default_args = _default_shell_argv()
@@ -893,7 +896,7 @@ class BootstrapServerBackend:
             executable = command
             argv_args = tuple(args)
         return await manager.create_exec(
-            call_id=f"desktop-terminal-{os.getpid()}",
+            call_id=f"desktop-terminal-{uuid.uuid4().hex[:12]}",
             executable=executable,
             arguments=argv_args,
             cwd=cwd,

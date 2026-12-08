@@ -1,11 +1,11 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
-import { RotateCw } from 'lucide-react';
+import { RotateCw, Settings } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useServer } from '../../app/ServerContext';
 import { Button } from '../../design-system/primitives';
-import { useT } from '../../i18n';
+import { translate, useT } from '../../i18n';
 import { type DesktopTheme, useLayoutStore } from '../../stores/layoutStore';
 import { notifyError } from '../../stores/toastStore';
 import { TerminalSocketClient } from '../../transport/ws';
@@ -38,6 +38,7 @@ function xtermThemeFor(theme: DesktopTheme) {
 export function TerminalTab() {
   const { client, connection } = useServer();
   const theme = useLayoutStore((s) => s.theme);
+  const openSettings = useLayoutStore((s) => s.openSettings);
   const t = useT();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -96,9 +97,6 @@ export function TerminalTab() {
     setExitCode(null);
     setErrorMsg(null);
 
-    const cols = Math.max(20, term.cols || 80);
-    const rows = Math.max(5, term.rows || 24);
-
     let dataDisposable: { dispose(): void } | null = null;
     let resizeFrame: number | null = null;
     const resizeObserver =
@@ -110,55 +108,77 @@ export function TerminalTab() {
         : null;
     resizeObserver?.observe(container);
 
-    client
-      .createTerminal({ columns: cols, rows })
-      .then((created) => {
-        if (disposed) return;
-        const sock = new TerminalSocketClient({
-          wsBaseUrl: connection.wsBaseUrl,
-          token: connection.token,
-          terminalId: created.terminal_id,
-          onOutput: (event) => {
-            term.write(event.data);
-          },
-          onExit: (event) => {
-            setStatus('exited');
-            setExitCode(event.exit_code ?? null);
-            term.writeln(`\r\n[process exited: ${event.exit_code ?? 'unknown'}]`);
-          },
-          onError: (event) => {
-            setErrorMsg(event.message);
-            notifyError('Terminal error', event.message);
-          },
-          onClose: () => {
-            if (!disposed) {
-              setStatus((prev) => (prev === 'connected' ? 'exited' : prev));
-            }
-          },
+    // Defer creation by one animation frame so React StrictMode's immediate
+    // dev unmount/remount cycle never spawns duplicate PTY processes or toasts.
+    const launchFrame = requestAnimationFrame(() => {
+      if (disposed) return;
+      safeFit();
+      const cols = Math.max(20, term.cols || 80);
+      const rows = Math.max(5, term.rows || 24);
+
+      client
+        .createTerminal({ columns: cols, rows })
+        .then((created) => {
+          if (disposed) return;
+          const sock = new TerminalSocketClient({
+            wsBaseUrl: connection.wsBaseUrl,
+            token: connection.token,
+            terminalId: created.terminal_id,
+            onOutput: (event) => {
+              term.write(event.data);
+            },
+            onExit: (event) => {
+              setStatus('exited');
+              setExitCode(event.exit_code ?? null);
+              term.writeln(`\r\n[process exited: ${event.exit_code ?? 'unknown'}]`);
+            },
+            onError: (event) => {
+              setErrorMsg(event.message);
+              const lang = useLayoutStore.getState().language;
+              notifyError(translate(lang, 'terminal.error'), event.message);
+            },
+            onClose: () => {
+              if (!disposed) {
+                setStatus((prev) => (prev === 'connected' ? 'exited' : prev));
+              }
+            },
+          });
+          socketRef.current = sock;
+          sock.connect();
+          setStatus('connected');
+          requestAnimationFrame(() => {
+            safeFit();
+            if (!disposed) term.focus();
+          });
+          dataDisposable = term.onData((data) => {
+            sock.sendInput(data);
+          });
+        })
+        .catch((error: unknown) => {
+          if (disposed) return;
+          setStatus('error');
+          const msg = error instanceof Error ? error.message : 'Unable to start terminal session';
+          setErrorMsg(msg);
+          term.writeln(`[terminal unavailable: ${msg}]`);
+          const lang = useLayoutStore.getState().language;
+          const isSandbox = /sandbox|provenance/i.test(msg);
+          notifyError(
+            translate(lang, 'terminal.failedTitle'),
+            msg,
+            isSandbox
+              ? {
+                  label: translate(lang, 'action.openSettings'),
+                  onClick: () => useLayoutStore.getState().openSettings('general'),
+                }
+              : undefined,
+          );
         });
-        socketRef.current = sock;
-        sock.connect();
-        setStatus('connected');
-        requestAnimationFrame(() => {
-          safeFit();
-          if (!disposed) term.focus();
-        });
-        dataDisposable = term.onData((data) => {
-          sock.sendInput(data);
-        });
-      })
-      .catch((error: unknown) => {
-        if (disposed) return;
-        setStatus('error');
-        const msg = error instanceof Error ? error.message : 'Unable to start terminal session';
-        setErrorMsg(msg);
-        term.writeln(`[terminal unavailable: ${msg}]`);
-        notifyError('Failed to start terminal', error);
-      });
+    });
 
     return () => {
       disposed = true;
       cancelAnimationFrame(initialFitFrame);
+      cancelAnimationFrame(launchFrame);
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
       resizeObserver?.disconnect();
       dataDisposable?.dispose();
@@ -170,26 +190,49 @@ export function TerminalTab() {
     };
   }, [client, connection, instanceKey]);
 
+  const isSandboxError = Boolean(errorMsg && /sandbox|provenance/i.test(errorMsg));
+
   return (
     <div className="flex h-full flex-col">
       <div
-        className="flex items-center justify-between border-b px-3.5 py-2"
+        className="flex items-center justify-between gap-2 border-b px-3.5 py-2"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <span className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
+        <span className="truncate text-[13px]" style={{ color: 'var(--text-secondary)' }}>
           {status === 'connected'
-            ? 'Interactive shell'
+            ? t('terminal.connected')
             : status === 'connecting'
-              ? 'Starting terminal…'
+              ? t('terminal.starting')
               : status === 'exited'
-                ? `Exited${exitCode !== null ? ` (${exitCode})` : ''}`
-                : errorMsg || 'Terminal error'}
+                ? `${t('terminal.exited')}${exitCode !== null ? ` (${exitCode})` : ''}`
+                : errorMsg || t('terminal.error')}
         </span>
         <Button variant="ghost" size="sm" onClick={restartTerminal}>
           <RotateCw className="h-3.5 w-3.5" />
           {t('workbench.newTerminal')}
         </Button>
       </div>
+      {status === 'error' && isSandboxError ? (
+        <div
+          className="mx-3 mt-3 space-y-2 rounded-xl border p-3 text-[12.5px]"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            backgroundColor: 'var(--bg-surface-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <p className="leading-relaxed">{t('terminal.sandboxHint')}</p>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" onClick={() => openSettings('general')}>
+              <Settings className="h-3.5 w-3.5" />
+              {t('action.openSettings')}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={restartTerminal}>
+              {t('action.retry')}
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <div
         ref={containerRef}
         onClick={() => termRef.current?.focus()}

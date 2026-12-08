@@ -2052,6 +2052,13 @@
           ],
           "default": null,
           "title": "Tool Call Id"
+        },
+        "tool_calls": {
+          "items": {
+            "$ref": "#/$defs/SessionToolCallSchema"
+          },
+          "title": "Tool Calls",
+          "type": "array"
         }
       },
       "required": [
@@ -2185,6 +2192,39 @@
         "updated_at"
       ],
       "title": "SessionSummarySchema",
+      "type": "object"
+    },
+    "SessionToolCallSchema": {
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "title": "Arguments",
+          "type": "object"
+        },
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "is_error": {
+          "default": false,
+          "title": "Is Error",
+          "type": "boolean"
+        },
+        "output": {
+          "default": "",
+          "title": "Output",
+          "type": "string"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "tool_name"
+      ],
+      "title": "SessionToolCallSchema",
       "type": "object"
     },
     "SessionTraceResponse": {
@@ -4384,6 +4424,7 @@
     "SessionMessageSchema",
     "SessionPlanSchema",
     "SessionSummarySchema",
+    "SessionToolCallSchema",
     "SessionTraceResponse",
     "SettingsResponse",
     "SkillExtensionSchema",
@@ -4590,6 +4631,9 @@
     },
     "SessionSummarySchema": {
       "$ref": "#/$defs/SessionSummarySchema"
+    },
+    "SessionToolCallSchema": {
+      "$ref": "#/$defs/SessionToolCallSchema"
     },
     "SessionTraceResponse": {
       "$ref": "#/$defs/SessionTraceResponse"

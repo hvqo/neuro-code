@@ -1,12 +1,17 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ServerProvider } from '../app/ServerContext';
 import { useLayoutStore } from '../stores/layoutStore';
 import type { ToolActivityItem } from '../stores/streamStore';
+import { notifyError, useToastStore } from '../stores/toastStore';
+import type { DesktopHttpClient } from '../transport/http';
 import { ApprovalCard } from './conversation/ApprovalCard';
 import { Composer } from './conversation/Composer';
 import { ToolActivityList } from './conversation/ToolActivityGroup';
 import { UserInputCard } from './conversation/UserInputCard';
+import { TraceTab } from './workbench/TraceTab';
 
 describe('Desktop monochrome theme store', () => {
   beforeEach(() => {
@@ -242,5 +247,113 @@ describe('Composer', () => {
     const stopButton = screen.getByRole('button', { name: 'Stop generation' });
     await user.click(stopButton);
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows compact token count instead of 0% when context window is unknown', () => {
+    render(
+      <Composer
+        {...baseProps}
+        contextUsage={{
+          estimated_tokens: 56873,
+          context_window_tokens: null,
+          utilization_ratio: null,
+        }}
+      />,
+    );
+
+    expect(screen.getByText('56.9k')).toBeInTheDocument();
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+  });
+});
+
+describe('TraceTab localization and toast deduplication', () => {
+  beforeEach(() => {
+    useToastStore.getState().clear();
+    useLayoutStore.getState().setLanguage('en');
+    useLayoutStore.getState().selectSession('sess-trace');
+  });
+
+  it('renders localized Simplified Chinese trace labels when language switches to zh-CN', async () => {
+    useLayoutStore.getState().setLanguage('zh-CN');
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const fakeClient = {
+      getSettings: vi.fn().mockResolvedValue({
+        interaction_mode: 'normal',
+        language: 'zh-CN',
+        reasoning_effort: 'high',
+        sandbox_profile: 'off',
+        syntax_theme: 'github-light',
+        theme: 'light',
+        font_scale: 'comfortable',
+      }),
+      getSessionTrace: vi.fn().mockResolvedValue({
+        session_id: 'sess-trace',
+        turns: [],
+        latest: {
+          turn_id: 'turn-1',
+          source: 'user',
+          status: 'succeeded',
+          duration_ms: 55320,
+          records: [
+            {
+              span_id: 'sp-1',
+              parent_span_id: null,
+              kind: 'tool',
+              name: 'list_dir',
+              status: 'succeeded',
+              start_offset_ms: 100,
+              duration_ms: 138,
+              attributes: {},
+            },
+          ],
+          summary: {
+            duration_ms: 55320,
+            user_visible_ttft_ms: 635,
+            average_ttft_ms: 635,
+            weighted_cache_reuse: 0.92,
+            tool_calls: 32,
+            parallel_tool_ratio: 1,
+            provider_time_main_ms: 47870,
+            tool_time_ms: 2670,
+            permission_wait_ms: 999,
+            context_time_ms: 1010,
+            phases: [],
+            top_slow_tools: [],
+            top_slow_steps: [],
+          },
+        },
+      }),
+    } as unknown as DesktopHttpClient;
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ServerProvider
+          initialConnection={{
+            baseUrl: 'http://127.0.0.1:43210',
+            wsBaseUrl: 'ws://127.0.0.1:43210',
+            token: 'tok',
+            workspace: '/tmp',
+            platform: 'win32',
+          }}
+          httpClientOverride={fakeClient}
+        >
+          <TraceTab />
+        </ServerProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('总耗时')).toBeInTheDocument();
+    expect(screen.getByText('首字延迟 (TTFT)')).toBeInTheDocument();
+    expect(screen.getByText('缓存复用率')).toBeInTheDocument();
+    expect(screen.getByText('工具调用 (并行)')).toBeInTheDocument();
+    expect(screen.getByText('耗时分布')).toBeInTheDocument();
+    expect(screen.getByText('模型主推理')).toBeInTheDocument();
+    expect(screen.getByText(/调用瀑布图 \(1 个 Span\)/)).toBeInTheDocument();
+  });
+
+  it('deduplicates identical active error toasts', () => {
+    notifyError('Failed to start terminal', 'blocked by sandbox');
+    notifyError('Failed to start terminal', 'blocked by sandbox');
+    expect(useToastStore.getState().items).toHaveLength(1);
   });
 });

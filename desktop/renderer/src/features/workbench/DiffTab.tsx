@@ -131,7 +131,7 @@ export function DiffTab() {
         style={{ borderColor: 'var(--border-hairline)' }}
       >
         <span className="tabular-nums text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-          {files.length} {files.length === 1 ? 'file' : 'files'}
+          {files.length} {files.length === 1 ? t('diff.fileSingular') : t('diff.filePlural')}
         </span>
         <div className="flex items-center gap-1.5">
           <Button

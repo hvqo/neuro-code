@@ -1,5 +1,7 @@
 import { Bot, Check, ChevronDown, ChevronRight, Loader2, Terminal, Wrench, X } from 'lucide-react';
 import { useState } from 'react';
+import { useT } from '../../i18n';
+import { useLayoutStore } from '../../stores/layoutStore';
 import {
   groupToolActivities,
   type ToolActivityGroup,
@@ -105,10 +107,11 @@ function ReadonlyBatchRow({ group }: { group: Extract<ToolActivityGroup, { kind:
 
 function SubagentCard({ item }: { item: ToolActivityItem }) {
   const [expanded, setExpanded] = useState(false);
+  const t = useT();
   const roleLabel =
     typeof item.arguments.role === 'string'
       ? item.arguments.role
-      : item.intent || 'Subagent research';
+      : item.intent || t('tools.subagentDefault');
   const duration = formatDuration(item);
 
   return (
@@ -223,8 +226,9 @@ function SingleToolRow({ item }: { item: ToolActivityItem }) {
 }
 
 export function ToolActivityList({ items }: { items: ToolActivityItem[] }) {
+  const language = useLayoutStore((s) => s.language);
   if (items.length === 0) return null;
-  const groups = groupToolActivities(items);
+  const groups = groupToolActivities(items, language);
   return (
     <div className="my-2">
       {groups.map((group) =>

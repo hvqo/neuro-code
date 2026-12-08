@@ -37,7 +37,11 @@ from neuro_code.domain.conversation.messages import Message, Role, ToolCall
 from neuro_code.domain.terminal.models import TerminalOutputChunk, TerminalSignal, TerminalSize
 from neuro_code.domain.tools import ToolDefinition
 from neuro_code.interfaces.server.app import create_server_app
-from neuro_code.interfaces.server.runtime import DesktopServerRuntime, map_agent_event
+from neuro_code.interfaces.server.runtime import (
+    DesktopServerRuntime,
+    map_agent_event,
+    project_visible_messages,
+)
 from neuro_code.interfaces.server.schemas import ServerEventType
 
 
@@ -667,6 +671,125 @@ class ServerWebSocketTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(event_type, expected_type)
             self.assertNotIn(secret, str(payload))
         self.assertIsNone(map_agent_event(AgentEvent.create(8, AgentEventKind.SESSION_STARTED, {})))
+
+    def test_event_mapper_handles_canonical_runtime_payload_keys(self) -> None:
+        secret = "sk-canonical-secret"
+        req = map_agent_event(
+            AgentEvent.create(
+                1,
+                AgentEventKind.TOOL_REQUESTED,
+                {"id": "call-1", "name": "list_dir", "arguments": {"path": ""}},
+            ),
+            redaction_values=(secret,),
+        )
+        assert req is not None
+        self.assertEqual(req[0], ServerEventType.TOOL_REQUESTED)
+        self.assertEqual(req[1]["call_id"], "call-1")
+        self.assertEqual(req[1]["tool_name"], "list_dir")
+        # Empty string arguments must stay empty (never coerced to "request failed").
+        self.assertEqual(req[1]["arguments"], {"path": ""})
+
+        started = map_agent_event(
+            AgentEvent.create(2, AgentEventKind.TOOL_STARTED, {"id": "call-2", "name": "grep"}),
+            redaction_values=(secret,),
+        )
+        assert started is not None
+        self.assertEqual(started[1]["call_id"], "call-2")
+        self.assertEqual(started[1]["tool_name"], "grep")
+
+        completed = map_agent_event(
+            AgentEvent.create(
+                3,
+                AgentEventKind.TOOL_COMPLETED,
+                {"id": "call-2", "name": "grep", "content": "", "is_error": False},
+            ),
+            redaction_values=(secret,),
+        )
+        assert completed is not None
+        self.assertEqual(completed[1]["call_id"], "call-2")
+        self.assertEqual(completed[1]["tool_name"], "grep")
+        self.assertEqual(completed[1]["output"], "")
+
+        failed = map_agent_event(
+            AgentEvent.create(
+                4,
+                AgentEventKind.TOOL_FAILED,
+                {"id": "call-3", "name": "bash", "content": f"denied {secret}"},
+            ),
+            redaction_values=(secret,),
+        )
+        assert failed is not None
+        self.assertEqual(failed[1]["call_id"], "call-3")
+        self.assertEqual(failed[1]["tool_name"], "bash")
+        self.assertIn("denied", failed[1]["error"])
+        self.assertNotIn(secret, failed[1]["error"])
+
+        delta = map_agent_event(
+            AgentEvent.create(5, AgentEventKind.TEXT_DELTA, {"text": "   "}),
+            redaction_values=(secret,),
+        )
+        assert delta is not None
+        self.assertEqual(delta[1]["text"], "   ")
+
+        thinking = map_agent_event(
+            AgentEvent.create(6, AgentEventKind.MODEL_THINKING_COMPLETED, {"duration_seconds": 2.5})
+        )
+        assert thinking is not None
+        self.assertEqual(thinking[1]["elapsed_ms"], 2500.0)
+
+        usage = map_agent_event(
+            AgentEvent.create(
+                7,
+                AgentEventKind.CONTEXT_USAGE_UPDATED,
+                {"used_tokens": 56_873, "input_tokens": 50_000, "output_tokens": 1_200},
+            ),
+            context_window_tokens=1_000_000,
+        )
+        assert usage is not None
+        self.assertEqual(usage[1]["estimated_tokens"], 56_873)
+        self.assertEqual(usage[1]["context_window_tokens"], 1_000_000)
+        self.assertAlmostEqual(usage[1]["utilization_ratio"], 0.0569)
+
+        plan = map_agent_event(
+            AgentEvent.create(
+                8,
+                AgentEventKind.PLAN_UPDATED,
+                {
+                    "explanation": "direct shape",
+                    "plan": [{"step": "Inspect files", "status": "completed"}],
+                },
+            )
+        )
+        assert plan is not None
+        self.assertEqual(plan[1]["explanation"], "direct shape")
+        self.assertEqual(plan[1]["steps"], [{"step": "Inspect files", "status": "completed"}])
+
+    def test_project_visible_messages_preserves_empty_tool_step_and_pairs_tool_calls(self) -> None:
+        items = [
+            Message(Role.USER, "Check the workspace"),
+            Message(
+                Role.ASSISTANT,
+                "",
+                reasoning_content="Let me inspect files first.",
+                tool_calls=(
+                    ToolCall(id="call-a", name="list_dir", arguments={"path": "."}),
+                    ToolCall(id="call-b", name="grep", arguments={"query": "Theme"}),
+                ),
+            ),
+            Message(Role.TOOL, "src/\ndesktop/", name="list_dir", tool_call_id="call-a"),
+            Message(Role.TOOL, "layoutStore.ts:10", name="grep", tool_call_id="call-b"),
+            Message(Role.ASSISTANT, "All good!"),
+        ]
+        projected = project_visible_messages(items, redaction_values=("sk-secret",))
+        assistant_step = projected[1]
+        self.assertEqual(assistant_step["role"], "assistant")
+        self.assertEqual(assistant_step["content"], "")
+        self.assertEqual(assistant_step["reasoning"], "Let me inspect files first.")
+        self.assertEqual(len(assistant_step["tool_calls"]), 2)
+        self.assertEqual(assistant_step["tool_calls"][0]["call_id"], "call-a")
+        self.assertEqual(assistant_step["tool_calls"][0]["output"], "src/\ndesktop/")
+        self.assertEqual(assistant_step["tool_calls"][1]["tool_name"], "grep")
+        self.assertEqual(assistant_step["tool_calls"][1]["output"], "layoutStore.ts:10")
 
 
 if __name__ == "__main__":
