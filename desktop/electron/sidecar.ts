@@ -8,6 +8,7 @@
 
 import { type ChildProcess, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { DesktopServerConnection } from './bridge';
@@ -185,7 +186,22 @@ export class PythonServerSidecar {
       };
     }
 
-    // Development & local checkout: launch via uv from the Python repository root.
+    // Prefer the local repository virtualenv Python directly when present so
+    // Windows sidecar launches never fail with os error 32 when `uv run` tries
+    // to re-sync/replace `neuro-code.exe` while another instance is running.
+    const venvPython =
+      process.platform === 'win32'
+        ? path.join(this.repoRoot, '.venv', 'Scripts', 'python.exe')
+        : path.join(this.repoRoot, '.venv', 'bin', 'python');
+    if (fs.existsSync(venvPython)) {
+      return {
+        command: venvPython,
+        args: ['-m', 'neuro_code', ...serverArgs],
+        cwd: this.repoRoot,
+      };
+    }
+
+    // Fallback when no local `.venv` exists yet: launch via uv from the Python repository root.
     return {
       command: 'uv',
       args: ['run', 'neuro-code', ...serverArgs],
