@@ -71,11 +71,5 @@ class CliServices(Protocol):
         settings: ApplicationSettings,
     ) -> int: ...
 
-    async def run_tui(
-        self,
-        args: argparse.Namespace,
-        settings: ApplicationSettings,
-    ) -> int: ...
-
 
 __all__ = ["CliServices"]

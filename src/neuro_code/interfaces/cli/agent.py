@@ -54,8 +54,8 @@ async def run_agent(args: argparse.Namespace, services: CliServices) -> int:
     """Run one bounded headless Agent turn and project its result."""
     if not args.prompt:
         raise ConfigurationError(
-            "the agent subcommand requires -p/--single; run neuro without a subcommand "
-            "for the interactive TUI"
+            "the agent subcommand requires -p/--single; use neuro-code server for the "
+            "desktop daemon or neuro-code acp for ACP"
         )
     application = await services.open_application(_application_settings(args))
     try:

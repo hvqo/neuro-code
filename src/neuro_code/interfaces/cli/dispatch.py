@@ -73,7 +73,8 @@ def run(argv: Sequence[str] | None, *, services: CliServices) -> int:
         if args.command == "subagents":
             return asyncio.run(run_subagent_lifecycle(args, services))
         if args.command in {None, "code"} and args.prompt is None:
-            return asyncio.run(services.run_tui(args, _application_settings(args)))
+            parser.print_help()
+            return 0
         return asyncio.run(run_agent(args, services))
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)

@@ -84,7 +84,7 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--effort",
         choices=tuple(effort.value for effort in ReasoningEffort),
-        help="reasoning effort level (default: high, or your saved TUI preference)",
+        help="reasoning effort level (default: high)",
     )
     parser.add_argument("--resume", metavar="SESSION_ID", help="resume a saved session")
     parser.add_argument(
@@ -230,7 +230,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the public CLI parser with the established command tree."""
     parser = argparse.ArgumentParser(
         prog="neuro",
-        description="Python terminal coding agent",
+        description="Neuro Code coding agent CLI (headless agent, local desktop server, and ACP)",
+        epilog="Common usage: neuro-code -p <PROMPT> | neuro-code agent -p <PROMPT> | neuro-code server | neuro-code acp",
     )
     parser.add_argument("--version", action="version", version=__version__)
     _add_run_arguments(parser)
@@ -263,10 +264,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     completions_parser.add_argument("shell", choices=("bash", "zsh", "fish", "powershell"))
 
-    agent_parser = subparsers.add_parser("agent", help="run the agent without the full-screen TUI")
+    agent_parser = subparsers.add_parser(
+        "agent", help="run a single headless agent turn with -p/--single"
+    )
     _add_run_arguments(agent_parser)
 
-    code_parser = subparsers.add_parser("code", help="launch Neuro Code in this directory")
+    code_parser = subparsers.add_parser(
+        "code", help="run a single headless coding turn with -p/--single"
+    )
     _add_run_arguments(code_parser)
 
     acp_parser = subparsers.add_parser("acp", help="run the ACP v1 server (stdio or WebSocket)")
