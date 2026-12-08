@@ -51,7 +51,6 @@ from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.sessions import SessionSummary
 from neuro_code.domain.sessions.search import SessionSearchHit
 from neuro_code.infrastructure.persistence.output_artifacts import FileToolOutputArtifactStore
-from neuro_code.infrastructure.persistence.rust_session import load_rust_session
 from neuro_code.infrastructure.persistence.sqlite_session import SqliteSessionStore
 from neuro_code.infrastructure.persistence.ui_preferences import JsonUiPreferencesStore
 from neuro_code.infrastructure.providers.binding import (
@@ -62,13 +61,11 @@ from neuro_code.infrastructure.providers.catalog_cache import PersistentProvider
 from neuro_code.infrastructure.providers.provider_catalog import HttpProviderCatalog
 from neuro_code.infrastructure.providers.provider_settings import JsonProviderSettingsStore
 from neuro_code.infrastructure.workspace.paths import workspaces_match
-from neuro_code.shared.async_utils import run_blocking
 from neuro_code.shared.errors import ConfigurationError
 
 if TYPE_CHECKING:
     from neuro_code.domain.workspace.instructions import InstructionDiscoveryResult
     from neuro_code.domain.workspace.skills import SkillDiscoveryResult
-    from neuro_code.infrastructure.persistence.rust_session import RustSessionImport
 
 
 class BootstrapCliServices:
@@ -138,9 +135,6 @@ class BootstrapCliServices:
             reader,
             garbage_collector=reader,
         )
-
-    async def load_rust_session(self, source: Path) -> RustSessionImport:
-        return await run_blocking(load_rust_session, source)
 
     def workspaces_match(self, left: str | Path, right: str | Path) -> bool:
         return workspaces_match(left, right)

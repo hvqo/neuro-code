@@ -843,7 +843,7 @@ them, or set `NEURO_CODE_LIVE_PROXY_MODE=explicit` together with the ephemeral
 is useful when a local `ALL_PROXY` uses a URL scheme rejected by HTTPX; never
 place proxy credentials in project configuration.
 
-Resume, list, rename, export, and import sessions:
+Resume, list, rename, and export sessions:
 
 ```bash
 neuro-code -p "Continue the work" --resume SESSION_ID
@@ -852,7 +852,6 @@ neuro-code sessions search "sqlite migration"
 neuro-code sessions search "sqlite migration" --json --include-content --limit 20
 neuro-code sessions rename SESSION_ID "Manual session title" --json
 neuro-code export SESSION_ID --format markdown --output transcript.md
-neuro-code import-session /path/to/upstream/session --json
 ```
 
 The JSON forms of `sessions` and `sessions search` add a bounded
@@ -860,33 +859,11 @@ The JSON forms of `sessions` and `sessions search` add a bounded
 only the status, reason, finalized/recoverable flags, and completion timestamp;
 plain-text session listings remain unchanged.
 
-`import-session` accepts either a supported upstream Rust session directory or
-its `summary.json`. It reads the JSONL files without modifying them and
-atomically creates a new SQLite session while preserving the source session
-ID, workspace, model, and timestamps. A duplicate session ID is rejected
-rather than overwritten. The JSON report identifies skipped corrupt or
-unsupported records. Ordered reasoning/backend-tool records and image URLs are
-preserved structurally. JSON export schema version 4 exposes the complete
-`conversation_items` sequence alongside its ordinary `messages` projection.
-It also reports the canonical saved sandbox profile and optional title, or
-`null` for a legacy sandbox profile. A recognized built-in profile and
-`generated_title` from an upstream summary are preserved;
-an unsupported custom profile is rejected instead of silently downgraded.
-Legacy assistant `raw_output`, singular reasoning, and v0
-`reasoning_content` are upgraded in memory; backend-tool IDs prevent an
-embedded copy from duplicating an earlier standalone record. The import report
-counts recovered, deduplicated, malformed, and unsupported embedded records.
-Supported image references are replayed through native provider blocks:
-OpenAI-compatible and Gemini user messages, plus Anthropic user and tool-result
-messages. Invalid references and unsupported roles receive an explicit image
-placeholder. Resuming an imported upstream session against the official xAI
-HTTPS endpoint replays visible reasoning and ordered backend-tool summaries
-only when the stored source marker is trusted. Opaque encrypted Responses state
-is never copied into Chat Completions, and non-affine providers receive only
-the ordinary-message projection. Selecting an `openai-responses` profile with
-the xAI dialect instead replays validated reasoning and supported backend-tool
-items natively, strips output-only
-reasoning status on input, and continues to reject non-affine opaque state.
+JSON export schema version 4 exposes the complete `conversation_items` sequence
+alongside its ordinary `messages` projection, plus the canonical saved sandbox
+profile and optional title. Supported image references are replayed through
+native provider blocks for OpenAI-compatible, Gemini, and Anthropic adapters;
+invalid references and unsupported roles receive an explicit image placeholder.
 
 Headless Bash permissions accept the compatible `Bash(...)` spelling. Every
 command in a simple chain is evaluated independently, so allowing `git status`

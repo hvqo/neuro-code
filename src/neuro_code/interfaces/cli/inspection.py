@@ -260,7 +260,10 @@ def run_inspect_command(args: argparse.Namespace, services: CliServices) -> int:
 
 
 def _completion_script(shell: str) -> str:
-    commands = "code version inspect completions agent acp subagent subagents providers sandbox sessions export import-session"
+    commands = (
+        "code version inspect completions agent acp subagent subagents "
+        "providers sandbox sessions export"
+    )
     if shell == "bash":
         return (
             "_neuro_code() { COMPREPLY=( $(compgen -W '"

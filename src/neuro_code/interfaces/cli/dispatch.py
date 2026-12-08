@@ -23,7 +23,7 @@ from neuro_code.interfaces.cli.inspection import (
 )
 from neuro_code.interfaces.cli.parser import build_parser
 from neuro_code.interfaces.cli.sandbox import run_sandbox_command
-from neuro_code.interfaces.cli.session_io import export_session, import_session
+from neuro_code.interfaces.cli.session_io import export_session
 from neuro_code.interfaces.cli.sessions import run_sessions_command
 from neuro_code.interfaces.cli.settings import (
     _application_settings,
@@ -60,8 +60,6 @@ def run(argv: Sequence[str] | None, *, services: CliServices) -> int:
             return asyncio.run(run_sessions_command(args, services))
         if args.command == "export":
             return asyncio.run(export_session(args, services))
-        if args.command == "import-session":
-            return asyncio.run(import_session(args, services))
         if args.command == "acp":
             return asyncio.run(_run_acp(args, services))
         if args.command == "subagent":

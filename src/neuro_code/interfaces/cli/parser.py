@@ -328,14 +328,6 @@ def build_parser() -> argparse.ArgumentParser:
     export_parser.add_argument("--output", type=Path)
     export_parser.add_argument("--cwd", type=Path, help="working directory")
 
-    import_parser = subparsers.add_parser(
-        "import-session",
-        help="import a JSONL session archive",
-    )
-    import_parser.add_argument("source", type=Path, help="session directory or summary.json")
-    import_parser.add_argument("--json", action="store_true")
-    import_parser.add_argument("--cwd", type=Path, help="working directory")
-
     providers_parser = subparsers.add_parser(
         "providers", help="list or inspect model provider profiles"
     )
