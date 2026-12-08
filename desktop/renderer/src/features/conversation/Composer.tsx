@@ -2,11 +2,13 @@ import {
   ArrowUp,
   Check,
   ChevronDown,
+  FolderOpen,
   GitBranch,
   Lock,
   Monitor,
   Paperclip,
   Plus,
+  Settings,
   Square,
   X,
 } from 'lucide-react';
@@ -23,6 +25,8 @@ import {
   PopoverRoot,
   PopoverTrigger,
 } from '../../design-system/primitives';
+import { useT } from '../../i18n';
+import { notifyError } from '../../stores/toastStore';
 import type {
   ContextUsageSchema,
   ProviderProfileSchema,
@@ -38,6 +42,7 @@ export interface ComposerProps {
   contextUsage: ContextUsageSchema | null;
   isStreaming: boolean;
   isCompacting: boolean;
+  draftSeed?: { id: number; text: string } | null;
   onSend: (text: string, attachmentPaths: string[]) => void;
   onCancel: () => void;
   onSelectWorkspace: () => void;
@@ -47,14 +52,8 @@ export interface ComposerProps {
     reasoning_effort?: SettingsResponse['reasoning_effort'];
   }) => void;
   onCompact: () => void;
+  onOpenProviderSettings?: () => void;
 }
-
-const MODE_LABELS: Record<SettingsResponse['interaction_mode'], string> = {
-  normal: 'Normal',
-  'accept-edits': 'Accept Edits',
-  plan: 'Plan',
-  auto: 'Auto',
-};
 
 const EFFORT_LEVELS: SettingsResponse['reasoning_effort'][] = [
   'low',
@@ -64,6 +63,13 @@ const EFFORT_LEVELS: SettingsResponse['reasoning_effort'][] = [
   'max',
 ];
 
+const INTERACTION_MODES: SettingsResponse['interaction_mode'][] = [
+  'normal',
+  'accept-edits',
+  'plan',
+  'auto',
+];
+
 export function Composer({
   workspace,
   settings,
@@ -71,13 +77,16 @@ export function Composer({
   contextUsage,
   isStreaming,
   isCompacting,
+  draftSeed,
   onSend,
   onCancel,
   onSelectWorkspace,
   onSwitchProvider,
   onUpdateSettings,
   onCompact,
+  onOpenProviderSettings,
 }: ComposerProps) {
+  const t = useT();
   const [text, setText] = useState('');
   const [attachments, setAttachments] = useState<string[]>([]);
   const [attachOpen, setAttachOpen] = useState(false);
@@ -85,10 +94,17 @@ export function Composer({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
+    if (draftSeed?.text) {
+      setText(draftSeed.text);
+      textareaRef.current?.focus();
+    }
+  }, [draftSeed]);
+
+  useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [text]);
 
   const handleSubmit = () => {
@@ -107,6 +123,19 @@ export function Composer({
     }
     setAttachPath('');
     setAttachOpen(false);
+  };
+
+  const pickFilesFromDisk = async () => {
+    if (!window.neuroDesktop?.selectAttachmentFiles) return;
+    try {
+      const picked = await window.neuroDesktop.selectAttachmentFiles();
+      if (!picked.cancelled && picked.paths.length > 0) {
+        setAttachments((prev) => Array.from(new Set([...prev, ...picked.paths])));
+        setAttachOpen(false);
+      }
+    } catch (error) {
+      notifyError('Failed to select files', error);
+    }
   };
 
   const workspaceLabel = workspace ? workspaceBasename(workspace.workspace) : 'workspace';
@@ -128,14 +157,15 @@ export function Composer({
           type="button"
           onClick={onSelectWorkspace}
           title={workspace?.workspace || 'Switch workspace directory'}
-          className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+          className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 transition-colors hover:bg-[var(--bg-hover)]"
           style={{
+            fontSize: 'var(--font-composer-control)',
             backgroundColor: 'var(--bg-surface-subtle)',
             color: 'var(--text-secondary)',
           }}
         >
-          <Monitor className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-          <span>Local</span>
+          <Monitor className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+          <span>{t('composer.local')}</span>
           <span style={{ color: 'var(--text-muted)' }}>·</span>
           <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
             {workspaceLabel}
@@ -143,7 +173,7 @@ export function Composer({
           {branchLabel ? (
             <>
               <span style={{ color: 'var(--text-muted)' }}>·</span>
-              <span className="inline-flex items-center gap-1 truncate font-mono text-[11px]">
+              <span className="inline-flex items-center gap-1 truncate font-mono text-[12px]">
                 <GitBranch className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
                 {branchLabel}
               </span>
@@ -154,18 +184,18 @@ export function Composer({
 
       {/* Lower main iOS rounded floating card (22px radius) */}
       <div
-        className="rounded-[22px] px-3.5 pb-2.5 pt-3"
+        className="rounded-[22px] px-4 pb-3 pt-3.5"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           boxShadow: 'var(--shadow-composer)',
         }}
       >
         {attachments.length > 0 ? (
-          <div className="mb-2 flex flex-wrap gap-1.5">
+          <div className="mb-2.5 flex flex-wrap gap-1.5">
             {attachments.map((filePath) => (
               <span
                 key={filePath}
-                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[11px]"
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[12px]"
                 style={{
                   backgroundColor: 'var(--bg-surface-soft)',
                   color: 'var(--text-secondary)',
@@ -197,9 +227,10 @@ export function Composer({
               handleSubmit();
             }
           }}
-          placeholder="Ask anything, @ to mention, / for actions"
+          placeholder={t('composer.placeholder')}
           aria-label="Prompt input"
-          className="max-h-[200px] min-h-[28px] w-full resize-none bg-transparent px-1 text-[14.5px] leading-relaxed outline-none placeholder:text-[var(--text-muted)]"
+          className="max-h-[220px] min-h-[30px] w-full resize-none bg-transparent px-1 leading-relaxed outline-none placeholder:text-[var(--text-muted)]"
+          style={{ fontSize: 'var(--font-composer)' }}
         />
 
         {/* Single-row bottom control bar */}
@@ -208,12 +239,23 @@ export function Composer({
           <div className="flex min-w-0 items-center gap-1.5">
             <PopoverRoot open={attachOpen} onOpenChange={setAttachOpen}>
               <PopoverTrigger asChild>
-                <Button variant="icon" size="sm" aria-label="Attach file">
+                <Button variant="icon" size="sm" aria-label={t('composer.attachFile')}>
                   <Plus className="h-4 w-4" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="start" side="top" className="w-72">
-                <div className="mb-2 text-xs font-medium">Attach workspace file</div>
+              <PopoverContent align="start" side="top" className="w-80">
+                <div className="mb-2 text-[13px] font-medium">{t('composer.attachFile')}</div>
+                {window.neuroDesktop?.selectAttachmentFiles ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="mb-2.5 w-full"
+                    onClick={() => void pickFilesFromDisk()}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    {t('composer.chooseFromDisk')}
+                  </Button>
+                ) : null}
                 <div className="flex gap-1.5">
                   <input
                     autoFocus
@@ -225,12 +267,12 @@ export function Composer({
                         addAttachment();
                       }
                     }}
-                    placeholder="Relative or absolute file path…"
-                    className="flex-1 rounded-lg px-2.5 py-1.5 font-mono text-xs outline-none"
+                    placeholder={t('composer.attachPathPlaceholder')}
+                    className="flex-1 rounded-lg px-2.5 py-1.5 font-mono text-[12.5px] outline-none"
                     style={{ backgroundColor: 'var(--bg-surface-soft)' }}
                   />
                   <Button variant="primary" size="sm" onClick={addAttachment}>
-                    Add
+                    {t('action.add')}
                   </Button>
                 </div>
               </PopoverContent>
@@ -241,8 +283,9 @@ export function Composer({
                 <button
                   type="button"
                   aria-label="Select model and reasoning effort"
-                  className="inline-flex h-7 max-w-[240px] cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
+                  className="inline-flex h-7 max-w-[260px] cursor-pointer items-center gap-1.5 rounded-full px-3 transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
+                    fontSize: 'var(--font-composer-control)',
                     backgroundColor: 'var(--bg-surface-soft)',
                     color: 'var(--text-primary)',
                   }}
@@ -252,31 +295,51 @@ export function Composer({
                   <span className="uppercase" style={{ color: 'var(--text-secondary)' }}>
                     {activeEffort}
                   </span>
-                  <ChevronDown className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
                 </button>
               </DropdownTrigger>
-              <DropdownContent align="start" side="top" className="w-60">
-                <DropdownLabel>Model</DropdownLabel>
-                {providers.map((profile) => {
-                  const selectable = profile.available && profile.credential_configured;
-                  return (
-                    <DropdownItem
-                      key={profile.name}
-                      disabled={!selectable}
-                      onSelect={() => onSwitchProvider(profile.name)}
-                    >
-                      <span className="truncate">
-                        {profile.model}{' '}
-                        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          ({profile.name})
+              <DropdownContent align="start" side="top" className="w-64">
+                <DropdownLabel>{t('composer.modelAndEffort')}</DropdownLabel>
+                {providers.length === 0 ? (
+                  <DropdownItem onSelect={() => onOpenProviderSettings?.()}>
+                    <span className="flex items-center gap-2 text-[13px]">
+                      <Settings className="h-3.5 w-3.5" />
+                      {t('composer.noProvidersConfigured')}
+                    </span>
+                  </DropdownItem>
+                ) : (
+                  providers.map((profile) => {
+                    const selectable = profile.available && profile.credential_configured;
+                    return (
+                      <DropdownItem
+                        key={profile.name}
+                        disabled={!selectable}
+                        onSelect={() => onSwitchProvider(profile.name)}
+                      >
+                        <span className="truncate">
+                          {profile.model}{' '}
+                          <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                            ({profile.name})
+                          </span>
                         </span>
+                        {profile.selected ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
+                      </DropdownItem>
+                    );
+                  })
+                )}
+                {onOpenProviderSettings ? (
+                  <>
+                    <DropdownSeparator />
+                    <DropdownItem onSelect={onOpenProviderSettings}>
+                      <span className="flex items-center gap-2">
+                        <Settings className="h-3.5 w-3.5" />
+                        {t('settings.nav.providers')}…
                       </span>
-                      {profile.selected ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
                     </DropdownItem>
-                  );
-                })}
+                  </>
+                ) : null}
                 <DropdownSeparator />
-                <DropdownLabel>Reasoning Effort</DropdownLabel>
+                <DropdownLabel>{t('composer.reasoningEffort')}</DropdownLabel>
                 {EFFORT_LEVELS.map((level) => (
                   <DropdownItem
                     key={level}
@@ -296,23 +359,26 @@ export function Composer({
               <DropdownTrigger asChild>
                 <button
                   type="button"
-                  aria-label="Permission mode"
-                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs transition-colors hover:bg-[var(--bg-hover)]"
-                  style={{ color: 'var(--text-secondary)' }}
+                  aria-label={t('composer.permissionMode')}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    fontSize: 'var(--font-composer-control)',
+                    color: 'var(--text-secondary)',
+                  }}
                 >
-                  <Lock className="h-3 w-3" />
-                  <span>{MODE_LABELS[activeMode]}</span>
+                  <Lock className="h-3.5 w-3.5" />
+                  <span>{t(`mode.${activeMode}`)}</span>
                   <ChevronDown className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
                 </button>
               </DropdownTrigger>
               <DropdownContent align="end" side="top">
-                <DropdownLabel>Permission Mode</DropdownLabel>
-                {(Object.keys(MODE_LABELS) as SettingsResponse['interaction_mode'][]).map((mode) => (
+                <DropdownLabel>{t('composer.permissionMode')}</DropdownLabel>
+                {INTERACTION_MODES.map((mode) => (
                   <DropdownItem
                     key={mode}
                     onSelect={() => onUpdateSettings({ interaction_mode: mode })}
                   >
-                    <span>{MODE_LABELS[mode]}</span>
+                    <span>{t(`mode.${mode}`)}</span>
                     {activeMode === mode ? <Check className="h-3.5 w-3.5" /> : null}
                   </DropdownItem>
                 ))}
@@ -324,7 +390,7 @@ export function Composer({
                 <button
                   type="button"
                   aria-label={`Context usage ${percent}%`}
-                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
+                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full px-2 text-[12px] transition-colors hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   <span
@@ -342,13 +408,15 @@ export function Composer({
                   <span className="tabular-nums">{percent}%</span>
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="end" side="top" className="w-60">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span style={{ color: 'var(--text-secondary)' }}>Context Window</span>
+              <PopoverContent align="end" side="top" className="w-64">
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      {t('composer.contextWindow')}
+                    </span>
                     <span className="tabular-nums font-medium">{percent}%</span>
                   </div>
-                  <div className="tabular-nums text-xs" style={{ color: 'var(--text-muted)' }}>
+                  <div className="tabular-nums text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
                     {(contextUsage?.estimated_tokens ?? 0).toLocaleString()} /{' '}
                     {(contextUsage?.context_window_tokens ?? 0).toLocaleString()} tokens
                   </div>
@@ -359,7 +427,7 @@ export function Composer({
                     disabled={isStreaming || isCompacting}
                     onClick={onCompact}
                   >
-                    {isCompacting ? 'Compacting…' : 'Compact context (/compact)'}
+                    {isCompacting ? t('composer.compacting') : t('composer.compactNow')}
                   </Button>
                 </div>
               </PopoverContent>
@@ -369,7 +437,7 @@ export function Composer({
               <Button
                 variant="circle"
                 size="md"
-                aria-label="Stop generation"
+                aria-label={t('composer.stop')}
                 onClick={onCancel}
               >
                 <Square className="h-3 w-3 fill-current" />
@@ -378,7 +446,7 @@ export function Composer({
               <Button
                 variant="circle"
                 size="md"
-                aria-label="Send message"
+                aria-label={t('composer.send')}
                 disabled={!text.trim()}
                 onClick={handleSubmit}
               >

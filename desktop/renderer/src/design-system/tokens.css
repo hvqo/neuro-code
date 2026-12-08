@@ -24,6 +24,7 @@
   --text-muted: #8e929b;
 
   --accent-solid-bg: #111111;
+  --accent-solid: #111111;
   --accent-solid-hover: #262626;
   --accent-solid-fg: #ffffff;
 
@@ -55,6 +56,7 @@
   --text-muted: #6f7078;
 
   --accent-solid-bg: #ffffff;
+  --accent-solid: #ffffff;
   --accent-solid-hover: #e4e4e7;
   --accent-solid-fg: #0e0e10;
 

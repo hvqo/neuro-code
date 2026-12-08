@@ -5,7 +5,9 @@ import { RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useServer } from '../../app/ServerContext';
 import { Button } from '../../design-system/primitives';
+import { useT } from '../../i18n';
 import { type DesktopTheme, useLayoutStore } from '../../stores/layoutStore';
+import { notifyError } from '../../stores/toastStore';
 import { TerminalSocketClient } from '../../transport/ws';
 
 function xtermThemeFor(theme: DesktopTheme) {
@@ -36,6 +38,7 @@ function xtermThemeFor(theme: DesktopTheme) {
 export function TerminalTab() {
   const { client, connection } = useServer();
   const theme = useLayoutStore((s) => s.theme);
+  const t = useT();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -62,8 +65,8 @@ export function TerminalTab() {
 
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 12.5,
-      lineHeight: 1.35,
+      fontSize: 13.5,
+      lineHeight: 1.4,
       fontFamily:
         "'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
       theme: xtermThemeFor(useLayoutStore.getState().theme),
@@ -120,6 +123,7 @@ export function TerminalTab() {
           },
           onError: (event) => {
             setErrorMsg(event.message);
+            notifyError('Terminal error', event.message);
           },
           onClose: () => {
             if (!disposed) {
@@ -130,6 +134,7 @@ export function TerminalTab() {
         socketRef.current = sock;
         sock.connect();
         setStatus('connected');
+        term.focus();
         dataDisposable = term.onData((data) => {
           sock.sendInput(data);
         });
@@ -140,6 +145,7 @@ export function TerminalTab() {
         const msg = error instanceof Error ? error.message : 'Unable to start terminal session';
         setErrorMsg(msg);
         term.writeln(`[terminal unavailable: ${msg}]`);
+        notifyError('Failed to start terminal', error);
       });
 
     return () => {
@@ -160,7 +166,7 @@ export function TerminalTab() {
         className="flex items-center justify-between border-b px-3.5 py-2"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+        <span className="text-[13px]" style={{ color: 'var(--text-secondary)' }}>
           {status === 'connected'
             ? 'Interactive shell'
             : status === 'connecting'
@@ -171,10 +177,14 @@ export function TerminalTab() {
         </span>
         <Button variant="ghost" size="sm" onClick={restartTerminal}>
           <RotateCw className="h-3.5 w-3.5" />
-          Restart
+          {t('workbench.newTerminal')}
         </Button>
       </div>
-      <div ref={containerRef} className="min-h-0 flex-1 overflow-hidden p-2" />
+      <div
+        ref={containerRef}
+        onClick={() => termRef.current?.focus()}
+        className="min-h-0 flex-1 overflow-hidden p-2"
+      />
     </div>
   );
 }

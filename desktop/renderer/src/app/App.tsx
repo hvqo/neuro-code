@@ -1,68 +1,92 @@
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
+import { ToastViewport } from '../design-system/ToastViewport';
 import { TooltipProvider } from '../design-system/primitives';
 import { ConversationPane } from '../features/conversation/ConversationPane';
+import { SettingsView } from '../features/settings/SettingsView';
 import { ExtensionsDialog } from '../features/sidebar/ExtensionsDialog';
 import { SearchDialog } from '../features/sidebar/SearchDialog';
-import { SettingsDialog } from '../features/sidebar/SettingsDialog';
 import { Sidebar } from '../features/sidebar/Sidebar';
 import { WorkbenchDrawer } from '../features/workbench/WorkbenchDrawer';
 import { useLayoutStore } from '../stores/layoutStore';
 import { queryClient } from '../stores/queryClient';
+import { notifyError } from '../stores/toastStore';
 import { ServerProvider, useServer } from './ServerContext';
 
 function DesktopShell() {
-  const { bootError } = useServer();
+  const { client } = useServer();
+  const qc = useQueryClient();
+  const activeView = useLayoutStore((s) => s.activeView);
   const setSearchOpen = useLayoutStore((s) => s.setSearchOpen);
+  const openSettings = useLayoutStore((s) => s.openSettings);
+  const closeSettings = useLayoutStore((s) => s.closeSettings);
+  const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
+  const toggleWorkbench = useLayoutStore((s) => s.toggleWorkbench);
+  const selectSession = useLayoutStore((s) => s.selectSession);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      const mod = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+
+      if (mod && key === 'k') {
         event.preventDefault();
         setSearchOpen(true);
+      } else if (mod && key === ',') {
+        event.preventDefault();
+        if (useLayoutStore.getState().activeView === 'settings') {
+          closeSettings();
+        } else {
+          openSettings();
+        }
+      } else if (mod && key === 'b') {
+        event.preventDefault();
+        toggleSidebar();
+      } else if (mod && key === 'j') {
+        event.preventDefault();
+        toggleWorkbench();
+      } else if (mod && key === 'n') {
+        event.preventDefault();
+        if (!client) {
+          notifyError('Cannot create conversation', 'Backend is not connected.');
+          return;
+        }
+        void client
+          .createSession({})
+          .then((created) => {
+            void qc.invalidateQueries({ queryKey: ['sessions'] });
+            selectSession(created.session.id);
+          })
+          .catch((error) => notifyError('Failed to create conversation', error));
+      } else if (key === 'escape' && useLayoutStore.getState().activeView === 'settings') {
+        closeSettings();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setSearchOpen]);
-
-  if (bootError) {
-    return (
-      <main
-        className="flex h-full w-full items-center justify-center p-6"
-        style={{ backgroundColor: 'var(--bg-chrome)', color: 'var(--text-primary)' }}
-      >
-        <div
-          className="max-w-md rounded-[20px] p-6 text-center"
-          style={{
-            backgroundColor: 'var(--bg-canvas)',
-            boxShadow: 'var(--shadow-canvas)',
-          }}
-        >
-          <h1 className="text-base font-semibold">Unable to connect to Neuro Code</h1>
-          <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            {bootError}
-          </p>
-        </div>
-      </main>
-    );
-  }
+  }, [client, closeSettings, openSettings, qc, selectSession, setSearchOpen, toggleSidebar, toggleWorkbench]);
 
   return (
-    <div
-      className="flex h-full w-full overflow-hidden"
-      style={{ backgroundColor: 'var(--bg-chrome)' }}
-    >
-      <Sidebar />
-      <main className="flex min-w-0 flex-1 gap-2 p-2">
-        <ConversationPane />
-        <WorkbenchDrawer />
-      </main>
+    <>
+      {activeView === 'settings' ? (
+        <SettingsView />
+      ) : (
+        <div
+          className="flex h-full w-full overflow-hidden"
+          style={{ backgroundColor: 'var(--bg-chrome)' }}
+        >
+          <Sidebar />
+          <main className="flex min-w-0 flex-1 gap-2 p-2">
+            <ConversationPane />
+            <WorkbenchDrawer />
+          </main>
+        </div>
+      )}
 
       <SearchDialog />
-      <SettingsDialog />
       <ExtensionsDialog />
-    </div>
+      <ToastViewport />
+    </>
   );
 }
 

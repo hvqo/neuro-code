@@ -1,12 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Minus, PanelLeft, PanelRight, Square, X } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ConnectionBanner } from '../../app/ConnectionBanner';
 import { useServer } from '../../app/ServerContext';
 import { NeuroLogo } from '../../design-system/NeuroLogo';
 import { Button, Tooltip } from '../../design-system/primitives';
+import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
 import { EMPTY_SESSION_STREAM, useStreamStore } from '../../stores/streamStore';
+import { notifyError, notifyInfo, notifySuccess } from '../../stores/toastStore';
 import type { ContextUsageSchema, SettingsResponse } from '../../transport/generated';
 import { ApprovalCard } from './ApprovalCard';
 import { Composer } from './Composer';
@@ -14,12 +17,6 @@ import { MarkdownContent } from './MarkdownContent';
 import { ThinkingDisclosure } from './ThinkingDisclosure';
 import { ToolActivityList } from './ToolActivityGroup';
 import { UserInputCard } from './UserInputCard';
-
-const STARTER_SUGGESTIONS = [
-  'Summarize this repository’s architecture and key entrypoints',
-  'Inspect recent Git changes and flag any potential regressions',
-  'Run the test suite and explain any failures or coverage gaps',
-];
 
 export function ConversationPane() {
   const {
@@ -33,6 +30,7 @@ export function ConversationPane() {
     ensureSessionSocket,
   } = useServer();
   const queryClient = useQueryClient();
+  const t = useT();
 
   const sidebarOpen = useLayoutStore((s) => s.sidebarOpen);
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
@@ -40,6 +38,10 @@ export function ConversationPane() {
   const toggleWorkbench = useLayoutStore((s) => s.toggleWorkbench);
   const activeSessionId = useLayoutStore((s) => s.activeSessionId);
   const selectSession = useLayoutStore((s) => s.selectSession);
+  const openSettings = useLayoutStore((s) => s.openSettings);
+  const language = useLayoutStore((s) => s.language);
+
+  const [draftSeed, setDraftSeed] = useState<{ id: number; text: string } | null>(null);
 
   const stream = useStreamStore((s) =>
     activeSessionId ? (s.sessions[activeSessionId] ?? EMPTY_SESSION_STREAM) : EMPTY_SESSION_STREAM,
@@ -95,57 +97,119 @@ export function ConversationPane() {
       interaction_mode?: SettingsResponse['interaction_mode'];
       reasoning_effort?: SettingsResponse['reasoning_effort'];
     }) => {
-      if (!client) throw new Error('Server unavailable');
+      if (!client) throw new Error('Backend server is not connected');
       return client.updateSettings(patch);
     },
     onSuccess: (updated) => {
       queryClient.setQueryData(queryKeys.settings, updated);
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
     },
+    onError: (error) => notifyError('Failed to update settings', error),
   });
 
   const switchProvider = useMutation({
     mutationFn: async (profile: string) => {
-      if (!client) throw new Error('Server unavailable');
+      if (!client) throw new Error('Backend server is not connected');
       return client.switchActiveProvider({ profile });
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.providers });
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
+      notifySuccess(`Switched to ${res.selected_profile}`, res.model);
     },
+    onError: (error) => notifyError('Failed to switch provider', error),
   });
 
   const compactMutation = useMutation({
     mutationFn: async () => {
-      if (!client || !activeSessionId) return null;
+      if (!client) throw new Error('Backend server is not connected');
+      if (!activeSessionId) throw new Error('Open or start a conversation before compacting');
       return client.compactSession(activeSessionId);
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       if (activeSessionId) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.sessionDetail(activeSessionId) });
       }
+      notifySuccess(
+        res.compacted ? 'Context compacted' : 'Compaction skipped',
+        res.reason ?? undefined,
+      );
     },
+    onError: (error) => notifyError('Failed to compact context', error),
   });
 
+  const providers = providersQuery.data?.profiles ?? [];
+  const hasReadyProvider = providers.some((p) => p.available && p.credential_configured);
+
   const handleSend = async (promptText: string, attachmentPaths: string[]) => {
-    if (!client) return;
-    let targetSessionId = activeSessionId;
-    if (!targetSessionId) {
-      const created = await client.createSession({});
-      targetSessionId = created.session.id;
-      selectSession(targetSessionId);
-      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+    if (!client) {
+      notifyError('Cannot send message', 'Local Neuro Code backend is not connected.');
+      return;
     }
-    const attachments = attachmentPaths.map((filePath) => ({ path: filePath }));
-    await sendPrompt(targetSessionId, promptText, attachments);
+    if (providersQuery.isSuccess && !hasReadyProvider) {
+      notifyError(
+        language === 'zh-CN' ? '尚未配置可用模型供应商' : 'No model provider configured',
+        language === 'zh-CN'
+          ? '请先在“设置 → 模型与供应商”中添加 API Key 后再发送消息。'
+          : 'Configure a provider profile and API key in Settings before starting a turn.',
+        {
+          label: t('banner.configureProvider'),
+          onClick: () => openSettings('providers'),
+        },
+      );
+      return;
+    }
+
+    try {
+      let targetSessionId = activeSessionId;
+      if (!targetSessionId) {
+        const created = await client.createSession({});
+        targetSessionId = created.session.id;
+        selectSession(targetSessionId);
+        void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      }
+      const attachments = attachmentPaths.map((filePath) => ({ path: filePath }));
+      await sendPrompt(targetSessionId, promptText, attachments);
+    } catch (error) {
+      notifyError('Failed to start conversation turn', error);
+    }
+  };
+
+  const handleStarterClick = (promptText: string) => {
+    if (!hasReadyProvider) {
+      // Fill the composer so the user sees the prompt immediately and guide them to configure a provider.
+      setDraftSeed({ id: Date.now(), text: promptText });
+      notifyInfo(
+        language === 'zh-CN' ? '已填入提示词' : 'Prompt filled in composer',
+        language === 'zh-CN'
+          ? '请先配置模型供应商后即可发送。'
+          : 'Configure a model provider in Settings to run this prompt.',
+      );
+      return;
+    }
+    void handleSend(promptText, []);
   };
 
   const handleSelectWorkspace = async () => {
-    if (!window.neuroDesktop) return;
-    const picked = await window.neuroDesktop.selectWorkspaceDirectory();
-    if (!picked.cancelled && picked.connection) {
-      selectSession(null);
-      setConnection(picked.connection);
+    if (!window.neuroDesktop) {
+      notifyInfo(
+        language === 'zh-CN' ? '请在桌面端窗口中切换工作区' : 'Available in Electron window',
+        workspaceQuery.data?.workspace || connection?.workspace || '.',
+      );
+      return;
+    }
+    try {
+      const picked = await window.neuroDesktop.selectWorkspaceDirectory();
+      if (!picked.cancelled && picked.connection) {
+        selectSession(null);
+        setConnection(picked.connection);
+        notifySuccess(
+          language === 'zh-CN' ? '已切换工作区' : 'Workspace switched',
+          picked.workspace,
+        );
+      }
+    } catch (error) {
+      notifyError('Failed to switch workspace', error);
     }
   };
 
@@ -172,9 +236,14 @@ export function ConversationPane() {
   ]);
 
   const showEmptyState =
-    messages.length === 0 && !stream.isStreaming && !stream.streamingText && stream.toolActivities.length === 0;
+    messages.length === 0 &&
+    !stream.isStreaming &&
+    !stream.streamingText &&
+    stream.toolActivities.length === 0;
   const isElectronNonMac =
     Boolean(window.neuroDesktop) && connection?.platform !== 'darwin';
+
+  const starterSuggestions = [t('empty.prompt1'), t('empty.prompt2'), t('empty.prompt3')];
 
   return (
     <section
@@ -190,11 +259,11 @@ export function ConversationPane() {
       <header className="drag-region flex h-11 shrink-0 items-center justify-between px-3">
         <div className="no-drag flex items-center gap-1.5">
           {!sidebarOpen ? (
-            <Tooltip content="Expand sidebar">
+            <Tooltip content={t('nav.expandSidebar')}>
               <Button
                 variant="icon"
                 size="sm"
-                aria-label="Expand sidebar"
+                aria-label={t('nav.expandSidebar')}
                 onClick={toggleSidebar}
               >
                 <PanelLeft className="h-4 w-4" />
@@ -204,11 +273,11 @@ export function ConversationPane() {
         </div>
 
         <div className="no-drag flex items-center gap-1">
-          <Tooltip content={workbenchOpen ? 'Hide workbench' : 'Open workbench'}>
+          <Tooltip content={t('nav.toggleWorkbench')}>
             <Button
               variant="icon"
               size="sm"
-              aria-label="Toggle workbench drawer"
+              aria-label={t('nav.toggleWorkbench')}
               aria-pressed={workbenchOpen}
               onClick={toggleWorkbench}
             >
@@ -247,30 +316,31 @@ export function ConversationPane() {
         </div>
       </header>
 
+      <ConnectionBanner />
+
       {/* Main conversation stream or clean empty state */}
       <div className="min-h-0 flex-1 overflow-y-auto px-4">
         {showEmptyState ? (
-          <div className="mx-auto flex h-full max-w-[640px] flex-col items-center justify-center pb-12 text-center">
-            <div
-              className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl"
+          <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center pb-12 text-center">
+            <div className="mb-3">
+              <NeuroLogo size="lg" />
+            </div>
+            <p
+              className="mt-1"
               style={{
-                backgroundColor: 'var(--bg-surface-soft)',
-                color: 'var(--text-primary)',
+                fontSize: 'var(--font-body)',
+                color: 'var(--text-secondary)',
               }}
             >
-              <NeuroLogo className="h-6 w-6" />
-            </div>
-            <h1 className="text-xl font-semibold tracking-tight">What would you like to build?</h1>
-            <p className="mt-1.5 text-sm" style={{ color: 'var(--text-muted)' }}>
-              Ask about this repository, edit code safely, or run checks.
+              {t('empty.subtitle')}
             </p>
-            <div className="mt-6 flex w-full flex-col gap-2 sm:flex-row">
-              {STARTER_SUGGESTIONS.map((suggestion) => (
+            <div className="mt-7 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {starterSuggestions.map((suggestion) => (
                 <button
                   key={suggestion}
                   type="button"
-                  onClick={() => void handleSend(suggestion, [])}
-                  className="flex-1 cursor-pointer rounded-2xl px-3.5 py-3 text-left text-xs leading-relaxed transition-colors hover:bg-[var(--bg-hover)]"
+                  onClick={() => handleStarterClick(suggestion)}
+                  className="cursor-pointer rounded-2xl px-4 py-3.5 text-left text-[13.5px] leading-relaxed transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     backgroundColor: 'var(--bg-surface-subtle)',
                     color: 'var(--text-secondary)',
@@ -283,16 +353,18 @@ export function ConversationPane() {
             </div>
           </div>
         ) : (
-          <div className="mx-auto max-w-[780px] space-y-5 pb-6 pt-2">
+          <div className="mx-auto max-w-[780px] space-y-5 pb-6 pt-3">
             {messages.map((message, index) => {
               if (message.role === 'user') {
                 return (
                   <div key={`msg-${index}`} className="flex justify-end">
                     <div
-                      className="max-w-[82%] whitespace-pre-wrap rounded-[18px] px-4 py-2.5 text-[14.5px] leading-relaxed"
+                      className="max-w-[82%] whitespace-pre-wrap rounded-[18px] px-4 py-2.5"
                       style={{
                         backgroundColor: 'var(--bg-surface-soft)',
                         color: 'var(--text-primary)',
+                        fontSize: 'var(--font-body)',
+                        lineHeight: 1.65,
                       }}
                     >
                       {message.content}
@@ -337,7 +409,7 @@ export function ConversationPane() {
                       className="h-1.5 w-1.5 animate-pulse rounded-full"
                       style={{ backgroundColor: 'var(--text-muted)' }}
                     />
-                    <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    <span className="text-[13px]" style={{ color: 'var(--text-muted)' }}>
                       Working…
                     </span>
                   </div>
@@ -348,7 +420,7 @@ export function ConversationPane() {
             {/* Inline error banner if a turn failed */}
             {stream.lastError ? (
               <div
-                className="flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs"
+                className="flex items-center justify-between gap-3 rounded-2xl px-4 py-3 text-[13.5px]"
                 style={{
                   backgroundColor: 'var(--bg-surface-subtle)',
                   color: 'var(--text-secondary)',
@@ -362,7 +434,7 @@ export function ConversationPane() {
                     onClick={() => clearError(activeSessionId)}
                     className="cursor-pointer font-medium hover:underline"
                   >
-                    Dismiss
+                    {t('action.close')}
                   </button>
                 ) : null}
               </div>
@@ -406,10 +478,11 @@ export function ConversationPane() {
       <Composer
         workspace={workspaceQuery.data ?? null}
         settings={settingsQuery.data ?? null}
-        providers={providersQuery.data?.profiles ?? []}
+        providers={providers}
         contextUsage={contextUsage}
         isStreaming={stream.isStreaming}
         isCompacting={stream.isCompacting || compactMutation.isPending}
+        draftSeed={draftSeed}
         onSend={(promptText, paths) => void handleSend(promptText, paths)}
         onCancel={() => {
           if (activeSessionId) cancelTurn(activeSessionId);
@@ -418,6 +491,7 @@ export function ConversationPane() {
         onSwitchProvider={(profile) => switchProvider.mutate(profile)}
         onUpdateSettings={(patch) => updateSettings.mutate(patch)}
         onCompact={() => compactMutation.mutate()}
+        onOpenProviderSettings={() => openSettings('providers')}
       />
     </section>
   );

@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { Button, TabsContent, TabsList, TabsRoot, TabsTrigger } from '../../design-system/primitives';
+import { useT } from '../../i18n';
 import { type WorkbenchTab, useLayoutStore } from '../../stores/layoutStore';
 import { DiffTab } from './DiffTab';
 import { PlanTab } from './PlanTab';
@@ -11,6 +12,7 @@ export function WorkbenchDrawer() {
   const setOpen = useLayoutStore((s) => s.setWorkbenchOpen);
   const tab = useLayoutStore((s) => s.workbenchTab);
   const setTab = useLayoutStore((s) => s.setWorkbenchTab);
+  const t = useT();
 
   if (!open) {
     return null;
@@ -19,7 +21,7 @@ export function WorkbenchDrawer() {
   return (
     <aside
       aria-label="Engineering workbench"
-      className="flex h-full w-[420px] shrink-0 flex-col overflow-hidden"
+      className="flex h-full w-[440px] shrink-0 flex-col overflow-hidden"
       style={{
         backgroundColor: 'var(--bg-canvas)',
         borderRadius: 'var(--radius-canvas)',
@@ -36,16 +38,16 @@ export function WorkbenchDrawer() {
           style={{ borderColor: 'var(--border-hairline)' }}
         >
           <TabsList>
-            <TabsTrigger value="diff">Diff</TabsTrigger>
-            <TabsTrigger value="terminal">Terminal</TabsTrigger>
-            <TabsTrigger value="plan">Plan</TabsTrigger>
-            <TabsTrigger value="trace">Trace</TabsTrigger>
+            <TabsTrigger value="diff">{t('workbench.diff')}</TabsTrigger>
+            <TabsTrigger value="terminal">{t('workbench.terminal')}</TabsTrigger>
+            <TabsTrigger value="plan">{t('workbench.plan')}</TabsTrigger>
+            <TabsTrigger value="trace">{t('workbench.trace')}</TabsTrigger>
           </TabsList>
 
           <Button
             variant="icon"
             size="sm"
-            aria-label="Close workbench"
+            aria-label={t('action.close')}
             onClick={() => setOpen(false)}
           >
             <X className="h-4 w-4" />

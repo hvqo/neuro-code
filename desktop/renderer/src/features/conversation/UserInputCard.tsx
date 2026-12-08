@@ -1,6 +1,7 @@
 import { HelpCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../../design-system/primitives';
+import { useT } from '../../i18n';
 import type { UserInputRequestedPayload } from '../../transport/generated';
 
 export interface UserInputCardProps {
@@ -12,6 +13,7 @@ export interface UserInputCardProps {
 }
 
 export function UserInputCard({ request, onRespond }: UserInputCardProps) {
+  const t = useT();
   const [freeText, setFreeText] = useState('');
   const options = request.options ?? [];
 
@@ -43,7 +45,7 @@ export function UserInputCard({ request, onRespond }: UserInputCardProps) {
           <HelpCircle className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium">{request.question}</p>
+          <p className="text-[14.5px] font-medium">{request.question}</p>
 
           {options.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-2">
@@ -75,15 +77,20 @@ export function UserInputCard({ request, onRespond }: UserInputCardProps) {
                     submitFreeText();
                   }
                 }}
-                placeholder="Type your response…"
-                className="flex-1 rounded-full px-3.5 py-1.5 text-xs outline-none"
+                placeholder={t('input.placeholder')}
+                className="flex-1 rounded-full px-3.5 py-1.5 text-[13.5px] outline-none"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   boxShadow: '0 0 0 1px var(--border-subtle)',
                 }}
               />
-              <Button variant="primary" size="sm" disabled={!freeText.trim()} onClick={submitFreeText}>
-                Reply
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!freeText.trim()}
+                onClick={submitFreeText}
+              >
+                {t('input.reply')}
               </Button>
             </div>
           ) : null}

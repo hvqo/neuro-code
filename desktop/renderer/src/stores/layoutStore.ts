@@ -124,8 +124,6 @@ interface LayoutStoreState {
   goBack: () => void;
   goForward: () => void;
   toggleProjectCollapsed: (projectId: string) => void;
-  settingsOpen: boolean;
-  setSettingsOpen: (open: boolean) => void;
   setSearchOpen: (open: boolean) => void;
   setSkillsOpen: (open: boolean) => void;
   setMcpOpen: (open: boolean) => void;
@@ -278,8 +276,6 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
       },
     })),
 
-  settingsOpen: false,
-  setSettingsOpen: (open) => set({ activeView: open ? 'settings' : 'workspace', settingsOpen: open }),
   setSearchOpen: (open) => set({ searchOpen: open }),
   setSkillsOpen: (open) => set({ skillsOpen: open }),
   setMcpOpen: (open) => set({ mcpOpen: open }),

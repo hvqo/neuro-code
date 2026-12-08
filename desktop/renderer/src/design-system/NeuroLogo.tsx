@@ -1,21 +1,26 @@
-import type { SVGProps } from 'react';
+import type { HTMLAttributes } from 'react';
 
-/** Minimal monochrome geometric brand mark for Neuro Code. */
-export function NeuroLogo({ className = 'w-5 h-5', ...props }: SVGProps<SVGSVGElement>) {
+export interface NeuroLogoProps extends HTMLAttributes<HTMLSpanElement> {
+  size?: 'sm' | 'lg';
+}
+
+/**
+ * Pure typographic English wordmark for Neuro Code (no decorative box or icon).
+ */
+export function NeuroLogo({ size = 'sm', className = '', style, ...props }: NeuroLogoProps) {
+  const fontSize = size === 'lg' ? '28px' : '15px';
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
+    <span
+      className={`inline-block select-none font-semibold tracking-[-0.02em] ${className}`}
+      style={{
+        fontSize,
+        lineHeight: 1.2,
+        color: 'var(--text-primary)',
+        ...style,
+      }}
       {...props}
     >
-      <rect x="3.5" y="3.5" width="17" height="17" rx="5" />
-      <path d="M8.5 15.5V8.5L15.5 15.5V8.5" />
-    </svg>
+      Neuro Code
+    </span>
   );
 }
