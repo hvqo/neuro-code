@@ -42,6 +42,7 @@ _TOOL_CAPABILITIES: dict[str, AgentCapability] = {
         AgentCapability.WORKSPACE_READ,
     ),
     "lsp": AgentCapability.LSP,
+    "write_file": AgentCapability.WORKSPACE_WRITE,
     "search_replace": AgentCapability.WORKSPACE_WRITE,
     "apply_patch": AgentCapability.WORKSPACE_WRITE,
     "bash": AgentCapability.SHELL_EXECUTE,
@@ -88,7 +89,7 @@ _READ_TOOL_NAMES = frozenset(
         "session_history",
     }
 )
-_WRITE_TOOL_NAMES = frozenset({"search_replace", "apply_patch"})
+_WRITE_TOOL_NAMES = frozenset({"write_file", "search_replace", "apply_patch"})
 _SEARCH_TOOL_NAMES = frozenset({"web_search", "google_search"})
 _FETCH_TOOL_NAMES = frozenset({"web_fetch", "url_context"})
 

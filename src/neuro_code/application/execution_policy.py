@@ -78,6 +78,7 @@ def _budget_for_model_calls(max_model_calls: int) -> ExecutionBudget:
             ToolCallBudget("terminal_kill", state_transition_limit),
             ToolCallBudget("terminal_start", side_effect_limit),
             ToolCallBudget("update_plan", state_transition_limit),
+            ToolCallBudget("write_file", side_effect_limit),
         ),
     )
 

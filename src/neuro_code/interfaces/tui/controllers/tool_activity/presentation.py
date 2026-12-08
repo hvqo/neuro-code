@@ -382,6 +382,38 @@ class ToolActivityPresentationMixin(TuiAppControllerMixin):
                 return state.workspace_changes
         if state.phase != "completed":
             return None
+        if state.name == "write_file":
+            path = state.arguments.get("path")
+            content = state.arguments.get("content")
+            if isinstance(path, str) and isinstance(content, str):
+                created = bool(state.metadata and state.metadata.get("created") is True)
+                diff_lines = list(
+                    difflib.unified_diff(
+                        [],
+                        content.splitlines(),
+                        fromfile="/dev/null" if created else f"a/{path}",
+                        tofile=f"b/{path}",
+                        lineterm="",
+                        n=3,
+                    )
+                )
+                return {
+                    "files": [
+                        {
+                            "path": path,
+                            "status": "created" if created else "modified",
+                            "additions": sum(
+                                line.startswith("+") and not line.startswith("+++")
+                                for line in diff_lines
+                            ),
+                            "deletions": 0,
+                            "diff": "\n".join(diff_lines),
+                            "diff_truncated": False,
+                        }
+                    ],
+                    "omitted_files": 0,
+                    "scan_limited": False,
+                }
         if state.name == "search_replace":
             path = state.arguments.get("path")
             old = state.arguments.get("old")

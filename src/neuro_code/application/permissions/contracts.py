@@ -220,6 +220,9 @@ def build_permission_request(
         command = _bounded_argv(arguments.get("command"), arguments.get("args", ()), limit=2_000)
         cwd = _bounded_text(arguments.get("cwd"), limit=500)
         summary = f"Create interactive terminal:\n{command}\nWorking directory: {cwd}"
+    elif tool_name == "write_file":
+        path = _bounded_text(arguments.get("path"), limit=500)
+        summary = f"Write workspace file: {path}\nFile content is hidden from the approval UI."
     elif tool_name == "search_replace":
         path = _bounded_text(arguments.get("path"), limit=500)
         qualifier = (

@@ -33,6 +33,7 @@ from neuro_code.infrastructure.tools.filesystem_security import (
     _ensure_no_link_components,
     _is_primary_workspace_path,
     _prepare_local_targets,
+    _require_bool,
     _require_string,
     _resolve_path,
 )
@@ -739,7 +740,194 @@ class SearchReplaceTool:
         )
 
 
+class WriteFileTool:
+    """Create a new workspace file or overwrite an existing file atomically."""
+
+    definition = ToolDefinition(
+        name="write_file",
+        description=(
+            "Create a new UTF-8 workspace file or completely overwrite an existing file "
+            "atomically. Missing parent directories are created automatically when "
+            "create_parents is true. Use search_replace for targeted local edits and "
+            "apply_patch for structural, multi-hunk, multi-file, delete, or move edits."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string"},
+                "create_parents": {"type": "boolean", "default": True},
+            },
+            "required": ["path", "content"],
+            "additionalProperties": False,
+        },
+    )
+    side_effecting = True
+
+    def prepare_filesystem_targets(
+        self,
+        arguments: Mapping[str, Any],
+        context: ToolContext,
+        /,
+    ) -> FilesystemAccessPlan | None:
+        requested = _require_string(arguments, "path")
+        plan = _prepare_local_targets(
+            "write_file",
+            context,
+            (
+                FilesystemTargetRequest(
+                    requested,
+                    FilesystemAccessOperation.CREATE,
+                    must_exist=False,
+                ),
+            ),
+        )
+        if plan is None:
+            return None
+        if plan.target_at(0).exists:
+            return _prepare_local_targets(
+                "write_file",
+                context,
+                (
+                    FilesystemTargetRequest(
+                        requested,
+                        FilesystemAccessOperation.UPDATE,
+                        must_exist=True,
+                    ),
+                ),
+            )
+        return plan
+
+    def workspace_target_paths(self, arguments: Mapping[str, Any]) -> tuple[str, ...]:
+        path = arguments.get("path")
+        return (path,) if isinstance(path, str) and path else ()
+
+    async def execute(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
+        if not context.sandbox_profile.workspace_writable:
+            raise ToolError(
+                f"sandbox profile {context.sandbox_profile.value!r} prohibits workspace edits"
+            )
+        requested_path = _require_string(arguments, "path")
+        content = arguments.get("content")
+        if not isinstance(content, str):
+            raise ToolError("content must be a string")
+        create_parents = _require_bool(arguments, "create_parents", default=True)
+        encoded = content.encode("utf-8")
+        if len(encoded) > MAX_APPLY_PATCH_FILE_BYTES:
+            raise ToolError(f"content exceeds {MAX_APPLY_PATCH_FILE_BYTES} bytes")
+
+        client_file_system = context.client_file_system
+        _ensure_no_link_components(
+            context,
+            requested_path,
+            traversal_error_message="write paths must not traverse symlinks or junctions",
+            target_error_message="write paths must not target symlinks or junctions",
+        )
+        planned_operation: FilesystemAccessOperation | None = None
+        if client_file_system is None and context.filesystem_access_plan is not None:
+            candidate_operation = context.filesystem_access_plan.target_at(0).operation
+            if candidate_operation not in {
+                FilesystemAccessOperation.CREATE,
+                FilesystemAccessOperation.UPDATE,
+            }:
+                raise ToolError("filesystem execution target plan does not match write_file")
+            planned_operation = candidate_operation
+        path = _resolve_path(
+            context,
+            requested_path,
+            must_exist=False,
+            operation=planned_operation,
+        )
+        if (
+            not _is_primary_workspace_path(context, path)
+            and context.sandbox_profile is not SandboxProfile.OFF
+        ):
+            raise ToolError(
+                "sandboxed sessions permit only read access to additional workspace directories"
+            )
+        if context.instruction_tracker is not None and _is_primary_workspace_path(context, path):
+            new_instructions = context.instruction_tracker.check_path_for_write(path)
+            if new_instructions is not None:
+                instructions_text = new_instructions.model_context_text()
+                rel = _display_path(context, path)
+                return ToolResult(
+                    "I discovered project instructions in the target directory "
+                    f"that you haven't seen yet ({rel}). "
+                    "Please review them before proceeding with the write. "
+                    "Re-issue the command if you wish to proceed.\n\n" + instructions_text,
+                    is_error=True,
+                    metadata={"path": str(path), "preflight": "new_instructions"},
+                )
+
+        display = _display_path(context, path)
+        if client_file_system is not None:
+            if not client_file_system.supports_write:
+                raise ToolError("ACP client does not support text-file writes")
+            await client_file_system.write_text_file(path, content)
+            return ToolResult(
+                f"wrote {display} ({len(encoded)} bytes)",
+                metadata={
+                    "path": str(path),
+                    "changed_files": [display],
+                    "bytes_written": len(encoded),
+                    "client_delegated": True,
+                },
+            )
+
+        def write_local() -> bool:
+            if path.exists() and path.is_dir():
+                raise ToolError(f"target is a directory: {path}")
+            if path.parent.exists():
+                if not path.parent.is_dir():
+                    raise ToolError(f"parent path is not a directory: {path.parent}")
+            else:
+                if not create_parents:
+                    raise ToolError(f"parent directory does not exist: {path.parent}")
+                ancestor = path.parent
+                while not ancestor.exists() and ancestor != ancestor.parent:
+                    ancestor = ancestor.parent
+                if ancestor.exists() and not ancestor.is_dir():
+                    raise ToolError(f"parent path is not a directory: {ancestor}")
+                path.parent.mkdir(parents=True, exist_ok=True)
+            existed = path.exists()
+            mode = path.stat().st_mode if existed else 0o100644
+            temporary_name: str | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb",
+                    dir=path.parent,
+                    prefix=f".{path.name}.",
+                    suffix=".tmp",
+                    delete=False,
+                ) as temporary:
+                    temporary.write(encoded)
+                    temporary.flush()
+                    os.fsync(temporary.fileno())
+                    temporary_name = temporary.name
+                os.chmod(temporary_name, mode)
+                os.replace(temporary_name, path)
+            finally:
+                if temporary_name is not None and os.path.exists(temporary_name):
+                    with suppress(OSError):
+                        os.unlink(temporary_name)
+            return not existed
+
+        created = await run_blocking(write_local)
+        action = "created" if created else "wrote"
+        return ToolResult(
+            f"{action} {display} ({len(encoded)} bytes)",
+            metadata={
+                "path": str(path),
+                "changed_files": [display],
+                "created": created,
+                "bytes_written": len(encoded),
+                "client_delegated": False,
+            },
+        )
+
+
 __all__ = [
     "ApplyPatchTool",
     "SearchReplaceTool",
+    "WriteFileTool",
 ]

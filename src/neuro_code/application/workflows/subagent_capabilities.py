@@ -41,7 +41,7 @@ _READ_TOOL_NAMES = frozenset(
         "lsp",
     }
 )
-_WRITE_TOOL_NAMES = frozenset({"search_replace", "apply_patch"})
+_WRITE_TOOL_NAMES = frozenset({"write_file", "search_replace", "apply_patch"})
 _BASH_TOOL_NAMES = frozenset({"bash"})
 _TERMINAL_TOOL_NAMES = frozenset(
     {
@@ -80,7 +80,7 @@ WRITABLE_SUBAGENT_READ_TOOL_NAMES = frozenset(
         "lsp",
     }
 )
-WRITABLE_SUBAGENT_WRITE_TOOL_NAMES = frozenset({"search_replace", "apply_patch"})
+WRITABLE_SUBAGENT_WRITE_TOOL_NAMES = frozenset({"write_file", "search_replace", "apply_patch"})
 WRITABLE_SUBAGENT_FORBIDDEN_TOOL_NAMES = frozenset(
     {
         "bash",
