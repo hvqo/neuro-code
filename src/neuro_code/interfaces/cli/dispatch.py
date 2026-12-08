@@ -37,6 +37,10 @@ async def _run_acp(args: argparse.Namespace, services: CliServices) -> int:
     return await services.run_acp(args, _application_settings(args))
 
 
+async def _run_server(args: argparse.Namespace, services: CliServices) -> int:
+    return await services.run_server(args, _application_settings(args))
+
+
 def run(argv: Sequence[str] | None, *, services: CliServices) -> int:
     """Parse, dispatch, and render CLI responses with injected services.
 
@@ -62,6 +66,8 @@ def run(argv: Sequence[str] | None, *, services: CliServices) -> int:
             return asyncio.run(export_session(args, services))
         if args.command == "acp":
             return asyncio.run(_run_acp(args, services))
+        if args.command == "server":
+            return asyncio.run(_run_server(args, services))
         if args.command == "subagent":
             return asyncio.run(run_subagent(args, services))
         if args.command == "subagents":

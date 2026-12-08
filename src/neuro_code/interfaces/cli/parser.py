@@ -156,6 +156,64 @@ def _add_acp_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_server_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="loopback bind host (default: 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="loopback bind port (default: 0 for ephemeral free port)",
+    )
+    parser.add_argument(
+        "--workspace",
+        "--cwd",
+        dest="cwd",
+        type=Path,
+        help="workspace directory",
+    )
+    parser.add_argument(
+        "--sandbox",
+        choices=tuple(profile.value for profile in SandboxProfile),
+        help="OS sandbox profile for commands (off disables OS isolation)",
+    )
+    parser.add_argument(
+        "--token-stdin",
+        action="store_true",
+        default=False,
+        help="read the required authentication token from one line on stdin",
+    )
+    parser.add_argument(
+        "--dev-generate-token",
+        action="store_true",
+        default=False,
+        help="generate an ephemeral development token and include it in the ready handshake JSON",
+    )
+    parser.add_argument("-m", "--model", help="model name")
+    parser.add_argument("--provider", help="provider profile name")
+    parser.add_argument("--base-url", help="provider API base URL")
+    parser.add_argument(
+        "--no-failover",
+        action="store_true",
+        help="disable automatic provider failover for this process",
+    )
+    parser.add_argument("--allow", action="append", default=[], metavar="PATTERN")
+    parser.add_argument("--deny", action="append", default=[], metavar="PATTERN")
+    parser.add_argument(
+        "--permissions-file",
+        type=Path,
+        help="load permission rules from a JSON file",
+    )
+    parser.add_argument(
+        "--effort",
+        choices=tuple(effort.value for effort in ReasoningEffort),
+        help="reasoning effort level (default: high)",
+    )
+
+
 def _subagent_steps(value: str) -> int:
     try:
         steps = int(value)
@@ -213,6 +271,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     acp_parser = subparsers.add_parser("acp", help="run the ACP v1 server (stdio or WebSocket)")
     _add_acp_arguments(acp_parser)
+
+    server_parser = subparsers.add_parser(
+        "server",
+        help="run the local desktop HTTP + WebSocket daemon",
+    )
+    _add_server_arguments(server_parser)
 
     subagent_parser = subparsers.add_parser(
         "subagent",

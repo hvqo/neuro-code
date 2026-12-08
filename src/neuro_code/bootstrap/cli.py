@@ -204,6 +204,17 @@ class BootstrapCliServices:
         finally:
             await asyncio.shield(application.close())
 
+    async def run_server(
+        self,
+        args: argparse.Namespace,
+        settings: ApplicationSettings,
+    ) -> int:
+        """Open the process composition and serve the local desktop HTTP+WS daemon."""
+
+        from neuro_code.bootstrap.server import run_desktop_server
+
+        return await run_desktop_server(args, settings)
+
     async def run_tui(
         self,
         args: argparse.Namespace,
