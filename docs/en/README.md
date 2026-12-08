@@ -8,8 +8,8 @@ boundaries while using a Python-native internal architecture.
 
 The implementation is pre-alpha. The headless agent runtime, an initial
 minimal Textual TUI, and a partial ACP v1 stdio core are supported vertical
-slices; remaining interface and protocol work is tracked in the
-[compatibility matrix](compatibility-matrix.md).
+slices; see the [architecture overview](architecture.md) for current system
+boundaries and extension mechanisms.
 
 ## Install and launch
 
@@ -172,7 +172,7 @@ interactive terminal input/resize/PTY methods, and arbitrary custom
 extensions remain unsupported. The bounded private artifact, subagent,
 lifecycle, MCP, and compaction extensions are intentionally outside the
 standard ACP capability advertisement. See the
-[compatibility matrix](compatibility-matrix.md) and
+[architecture overview](architecture.md) and
 [ADR 0035](adr/0035-partial-acp-v1-stdio.md) plus
 [ADR 0036](adr/0036-durable-acp-session-load.md) and
 [ADR 0037](adr/0037-workspace-scoped-acp-session-list.md), plus

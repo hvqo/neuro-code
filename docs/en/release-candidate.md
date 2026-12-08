@@ -1,7 +1,5 @@
 # Preview release candidate
 
-[简体中文](../zh-CN/release-candidate.md) · **English**
-
 R1 defines a reproducible local preview candidate for version `0.1.0a1`. The
 release line uses the frozen build backend `hatchling==1.32.3`. It does not
 publish a package, create a Git tag, or create a GitHub Release.

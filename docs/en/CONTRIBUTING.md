@@ -1,10 +1,7 @@
 # Contributing to Neuro Code
 
-[简体中文](../zh-CN/CONTRIBUTING.md) · **English**
-
-Neuro Code is a behavioral reimplementation, not a mechanical translation.
-Before changing a compatibility-sensitive path, identify its source evidence
-in the pinned Rust tree and update the compatibility matrix.
+Neuro Code is a Python-native modular monolith. Follow the layer boundaries,
+security invariants, and verification workflow below when making changes.
 
 ## Required checks
 

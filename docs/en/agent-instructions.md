@@ -1,7 +1,5 @@
 # Neuro Code agent instructions
 
-[简体中文](../zh-CN/agent-instructions.md) · **English**
-
 ## Source of truth
 
 - Neuro Code source code, tests, and executable behavior are the source of truth.
