@@ -9,7 +9,6 @@ from time import monotonic
 from neuro_code.application.runtime.model_step import ModelStepProcessor
 from neuro_code.application.trace.collector import (
     MAX_TRACE_RECORDS,
-    TRACE_LEDGER_PAGE_SIZE,
     TraceCollector,
     TraceKind,
     TraceStatus,
@@ -24,8 +23,6 @@ from neuro_code.domain.conversation.events import (
     ModelUsage,
 )
 from neuro_code.domain.conversation.messages import Message, Role
-from neuro_code.interfaces.tui.screens.trace import TraceScreen
-from neuro_code.shared.ui_language import UiLanguage
 
 
 class _Clock:
@@ -696,76 +693,7 @@ class RuntimeTraceModelStepTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(attempts[0]["failover"], True)  # type: ignore[index]
 
 
-class RuntimeTraceScreenTests(unittest.IsolatedAsyncioTestCase):
-    async def test_virtualized_ledger_filters_and_follows_large_trace(self) -> None:
-        from textual.app import App, ComposeResult
-        from textual.widgets import Label, Static
-
-        from neuro_code.interfaces.tui.theme import TEXTUAL_THEME
-
-        collector = TraceCollector()
-        collector.begin_turn(turn_id="large-turn")
-        for index in range(1_100):
-            collector.observe(
-                AgentEvent.create(
-                    index + 1,
-                    AgentEventKind.RUNTIME_TRACE_CONTEXT_BUILD,
-                    {"duration_ms": 1, "item_count": index, "estimated_tokens": index},
-                )
-            )
-
-        class Host(App[None]):
-            def compose(self) -> ComposeResult:
-                yield Static()
-
-            def on_mount(self) -> None:
-                self.push_screen(TraceScreen(collector, language=UiLanguage.ENGLISH))
-
-        app = Host()
-        app.register_theme(TEXTUAL_THEME)
-        app.theme = TEXTUAL_THEME.name
-        async with app.run_test(size=(120, 42)) as pilot:
-            await pilot.pause()
-            screen = app.screen
-            self.assertIsInstance(screen, TraceScreen)
-            self.assertEqual(len(screen._filtered), 1_101)
-            screen._refresh_view()
-            summary_text = str(screen.query_one("#trace-summary", Label).renderable)
-            for category in (
-                "Weighted cache reuse",
-                "Permission wait",
-                "Tool execution",
-                "Context",
-                "Runtime/Other",
-            ):
-                self.assertIn(category, summary_text)
-            self.assertLessEqual(
-                len(str(screen.query_one("#trace-ledger").renderable).splitlines()),
-                TRACE_LEDGER_PAGE_SIZE + 2,
-            )
-            search = screen.query_one("#trace-filter")
-            search.value = "1099"
-            await pilot.pause()
-            self.assertEqual(len(screen._filtered), 1)
-            search.value = ""
-            await pilot.pause()
-            await pilot.press("pagedown")
-            self.assertEqual(screen.selected_record, screen._filtered[TRACE_LEDGER_PAGE_SIZE])
-            await pilot.press("ctrl+f")
-            self.assertFalse(screen._follow)
-            await pilot.press("ctrl+f")
-            self.assertTrue(screen._follow)
-            collector.observe(
-                AgentEvent.create(
-                    1_101,
-                    AgentEventKind.RUNTIME_TRACE_CONTEXT_BUILD,
-                    {"duration_ms": 1, "item_count": 1_101, "estimated_tokens": 1_101},
-                )
-            )
-            screen.refresh_trace()
-            self.assertEqual(screen.selected_record, screen._filtered[-1])
-            await pilot.press("escape")
-
+class RuntimeTraceCollectorEdgeCaseTests(unittest.TestCase):
     def test_agent_binding_metadata_fields_survive_safe_metadata(self) -> None:
         clock = _Clock()
         collector = TraceCollector(clock=clock)

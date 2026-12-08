@@ -14,8 +14,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
-from unittest.mock import AsyncMock, patch
+from typing import cast
+from unittest.mock import patch
 
 from neuro_code.application.execution_policy import ExecutionBudgetSource, ExecutionProfile
 from neuro_code.application.memory.compaction_runtime import (
@@ -24,14 +24,11 @@ from neuro_code.application.memory.compaction_runtime import (
 )
 from neuro_code.application.ports.configuration import AppConfig
 from neuro_code.application.ports.model import ModelToolPolicy
-from neuro_code.application.ports.provider_settings import ManagedProviderProfile
 from neuro_code.application.ports.storage import SessionStore
-from neuro_code.application.providers import ChangeProviderRequest, ProviderChangeService
 from neuro_code.application.runtime.agent import AgentRunResult
 from neuro_code.application.runtime.supervision import ExecutionControlMode
 from neuro_code.application.sessions import (
     ResumeSessionRequest,
-    SessionSelectionService,
     SessionTurnService,
 )
 from neuro_code.application.sessions.subagent_lifecycle import (
@@ -39,13 +36,9 @@ from neuro_code.application.sessions.subagent_lifecycle import (
     SubagentRelationshipActionRequest,
     SubagentRelationshipActionResult,
 )
-from neuro_code.application.sessions.turns import RunTurnRequest
 from neuro_code.application.settings import ApplicationSettings
 from neuro_code.application.tools import SessionToolOutputArtifactApplicationService
 from neuro_code.application.workflows import (
-    PlanExecutionService,
-    PlanSchedulingService,
-    QueuedPlanExecutionService,
     ReadOnlySubagentApplicationService,
     RunSubagentRequest,
     SubagentResultProjection,
@@ -88,8 +81,6 @@ from neuro_code.domain.workspace_undo import (
 )
 from neuro_code.infrastructure.persistence.output_artifacts import FileToolOutputArtifactStore
 from neuro_code.infrastructure.persistence.sqlite_session import SqliteSessionStore
-from neuro_code.infrastructure.providers.catalog_cache import PersistentProviderCatalog
-from neuro_code.infrastructure.providers.provider_settings import JsonProviderSettingsStore
 from neuro_code.interfaces.cli.agent import _is_cli_json_event
 from neuro_code.interfaces.cli.agent import run_agent as _run_agent
 from neuro_code.interfaces.cli.app import (
@@ -115,11 +106,7 @@ from neuro_code.interfaces.cli.subagents import (
 from neuro_code.interfaces.cli.subagents import (
     run_subagent_lifecycle as _run_subagent_lifecycle,
 )
-from neuro_code.interfaces.tui.state import TUI_RELOAD_RUNTIME_CONFIGURATION
 from neuro_code.shared.errors import ConfigurationError, ProviderError
-from neuro_code.shared.syntax_theme import SyntaxTheme
-from neuro_code.shared.ui_language import UiLanguage
-from neuro_code.shared.ui_theme import UiTheme
 
 
 class CliProvider:
@@ -611,7 +598,7 @@ api_key_env = "FIXTURE_KEY"
         self.assertIs(settings.execution_budget_source, ExecutionBudgetSource.EXPLICIT_PROFILE)
         self.assertEqual(settings.execution_budget.max_model_calls, 48)
 
-    def test_cli_execution_profile_is_shared_by_agent_tui_and_acp(self) -> None:
+    def test_cli_execution_profile_is_shared_by_agent_code_and_acp(self) -> None:
         parser = build_parser()
         settings = tuple(
             _application_settings(parser.parse_args(arguments))
@@ -633,7 +620,7 @@ api_key_env = "FIXTURE_KEY"
         self.assertTrue(all(item.execution_budget.max_tool_rounds == 96 for item in settings))
         self.assertTrue(all(item.execution_budget.max_tool_calls == 384 for item in settings))
 
-    def test_cli_verification_command_is_available_for_root_agent_and_tui(self) -> None:
+    def test_cli_verification_command_is_available_for_root_agent_and_code(self) -> None:
         parser = build_parser()
         settings = tuple(
             _application_settings(parser.parse_args(arguments))
@@ -1197,7 +1184,7 @@ api_key_env = "FIXTURE_KEY"
         self.assertNotIn("source_fingerprint", serialized)
         self.assertNotIn("prompt", serialized)
 
-    def test_cli_accepts_observe_only_execution_control_for_agent_acp_and_tui(self) -> None:
+    def test_cli_accepts_observe_only_execution_control_for_agent_acp_and_code(self) -> None:
         parser = build_parser()
         agent_settings = _application_settings(
             parser.parse_args(("agent", "-p", "answer", "--execution-control", "observe-only"))
@@ -1205,13 +1192,13 @@ api_key_env = "FIXTURE_KEY"
         acp_settings = _application_settings(
             parser.parse_args(("acp", "--execution-control", "observe-only"))
         )
-        tui_settings = _application_settings(
+        code_settings = _application_settings(
             parser.parse_args(("code", "--execution-control", "observe-only"))
         )
 
         self.assertIs(agent_settings.execution_control_mode, ExecutionControlMode.OBSERVE_ONLY)
         self.assertIs(acp_settings.execution_control_mode, ExecutionControlMode.OBSERVE_ONLY)
-        self.assertIs(tui_settings.execution_control_mode, ExecutionControlMode.OBSERVE_ONLY)
+        self.assertIs(code_settings.execution_control_mode, ExecutionControlMode.OBSERVE_ONLY)
 
     def test_cli_rejects_unknown_execution_control(self) -> None:
         with self.assertRaises(SystemExit) as error:
@@ -1271,15 +1258,6 @@ api_key_env = "FIXTURE_KEY"
                 ),
             ):
                 _execution_control_mode(value)
-
-    def test_tui_launch_receives_execution_control_setting(self) -> None:
-        launch = AsyncMock(return_value=0)
-        with patch("neuro_code.bootstrap.cli.BootstrapCliServices.run_tui", launch):
-            exit_code = main(("code", "--execution-control", "observe-only"))
-
-        self.assertEqual(exit_code, 0)
-        settings = launch.await_args.args[1]
-        self.assertIs(settings.execution_control_mode, ExecutionControlMode.OBSERVE_ONLY)
 
     def test_plain_output_prints_a_finalized_response_once(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1890,836 +1868,22 @@ api_key_env = "FIXTURE_KEY"
         self.assertEqual(exit_code, 2)
         self.assertIn("agent subcommand requires", errors.getvalue())
 
-    def test_no_subcommand_launches_the_tui(self) -> None:
-        launch = AsyncMock(return_value=0)
-        with patch("neuro_code.bootstrap.cli.BootstrapCliServices.run_tui", launch):
+    def test_bare_cli_prints_help_and_exits_zero(self) -> None:
+        output = io.StringIO()
+        with redirect_stdout(output):
             exit_code = main(())
         self.assertEqual(exit_code, 0)
-        launch.assert_awaited_once()
+        help_text = output.getvalue()
+        self.assertIn("usage:", help_text)
+        self.assertIn("server", help_text)
+        self.assertIn("acp", help_text)
 
-    def test_code_alias_launches_the_tui(self) -> None:
-        launch = AsyncMock(return_value=0)
-        with patch("neuro_code.bootstrap.cli.BootstrapCliServices.run_tui", launch):
+    def test_code_without_prompt_prints_help_and_exits_zero(self) -> None:
+        output = io.StringIO()
+        with redirect_stdout(output):
             exit_code = main(("code",))
         self.assertEqual(exit_code, 0)
-        launch.assert_awaited_once()
-
-    def test_unconfigured_tui_launches_first_run_provider_setup(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            state = root / "state"
-            captured: dict[str, object] = {}
-
-            class SetupFixture:
-                def __init__(self, **kwargs: object) -> None:
-                    captured.update(kwargs)
-
-                async def run_async(self) -> bool:
-                    captured["ran"] = True
-                    return False
-
-            with (
-                patch.dict(
-                    "os.environ",
-                    {"HOME": str(root), "NEURO_CODE_HOME": str(state)},
-                    clear=True,
-                ),
-                patch(
-                    "neuro_code.interfaces.tui.screens.provider.ProviderSetupApp",
-                    SetupFixture,
-                ),
-            ):
-                exit_code = main(("--cwd", str(root)))
-
-            self.assertEqual(exit_code, 0)
-            self.assertTrue(captured["ran"])
-            self.assertIn("provider_settings_store", captured)
-
-    def test_tui_recovers_invalid_managed_proxy_inside_provider_settings(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            state = root / "state"
-            store = JsonProviderSettingsStore(state)
-            asyncio.run(
-                store.save_profile(
-                    ManagedProviderProfile(
-                        name="deepseek",
-                        protocol="openai-chat",
-                        model="deepseek-v4-flash",
-                        base_url="https://api.deepseek.com",
-                        api_key="stored-secret",
-                    )
-                )
-            )
-            captured: dict[str, object] = {}
-
-            class SetupFixture:
-                def __init__(self, **kwargs: object) -> None:
-                    captured.update(kwargs)
-
-                async def run_async(self) -> bool:
-                    captured["ran"] = True
-                    return False
-
-            with (
-                patch.dict(
-                    "os.environ",
-                    {
-                        "HOME": str(root),
-                        "NEURO_CODE_HOME": str(state),
-                        "ALL_PROXY": "socks://127.0.0.1:7890",
-                    },
-                    clear=True,
-                ),
-                patch(
-                    "neuro_code.interfaces.tui.screens.provider.ProviderSetupApp",
-                    SetupFixture,
-                ),
-            ):
-                exit_code = main(("--cwd", str(root)))
-
-            self.assertEqual(exit_code, 0)
-            self.assertTrue(captured["ran"])
-            self.assertFalse(captured["first_run"])
-            self.assertEqual(captured["initial_profile"], "deepseek")
-            self.assertIn("ALL_PROXY", str(captured["initial_error"]))
-
-    def test_tui_composition_uses_the_selected_provider_and_workspace(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            self._write_provider_config(root / "state")
-            (root / "state" / "ui-preferences.json").write_text(
-                json.dumps(
-                    {
-                        "version": 1,
-                        "language": "zh-CN",
-                        "theme": "graphite",
-                        "syntax_theme": "dracula",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            captured: dict[str, object] = {}
-            launch_count = 0
-            opened_resume_ids: list[str | None] = []
-            launch_session_ids: list[str | None] = []
-            launch_item_counts: list[int] = []
-
-            class TuiFixture:
-                def __init__(
-                    self,
-                    runner: object,
-                    *,
-                    turn_service: object,
-                    approval_controller: object,
-                    provider_controller: object,
-                    reasoning_controller: object,
-                    interaction_mode_controller: object,
-                    session_controller: object,
-                    session_selection_service: object,
-                    session_library_service: object,
-                    task_controller: object,
-                    session_task_controller: object,
-                    plan_controller: object,
-                    plan_execution_service: object,
-                    plan_scheduling_service: object,
-                    queued_plan_execution_service: object,
-                    ui_preferences: object,
-                    agent_preferences: object,
-                    preference_resolution: object,
-                    provider_settings_store: object,
-                    provider_catalog: object,
-                    managed_provider_settings: object,
-                    tool_output_artifact_service: object,
-                    read_only_subagent_service: object,
-                    subagent_parent_capability_provider: object,
-                    subagent_relationship_query: object,
-                    subagent_relationship_lifecycle: object,
-                    language: UiLanguage,
-                    ui_theme: UiTheme,
-                    syntax_theme: SyntaxTheme,
-                    terminal_palette: object,
-                    initial_items: object,
-                    provider_name: str,
-                    model_name: str,
-                    cwd: Path,
-                    user_interaction: object,
-                    socks_supported: bool,
-                ) -> None:
-                    nonlocal launch_count
-                    self.launch_index = launch_count
-                    launch_count += 1
-                    self.return_code: int | None = 0
-                    self.runtime_reload_session_id: str | None = None
-                    captured.update(
-                        runner=runner,
-                        turn_service=turn_service,
-                        approval_controller=approval_controller,
-                        provider_controller=provider_controller,
-                        reasoning_controller=reasoning_controller,
-                        interaction_mode_controller=interaction_mode_controller,
-                        session_controller=session_controller,
-                        session_selection_service=session_selection_service,
-                        session_library_service=session_library_service,
-                        task_controller=task_controller,
-                        session_task_controller=session_task_controller,
-                        plan_controller=plan_controller,
-                        plan_execution_service=plan_execution_service,
-                        plan_scheduling_service=plan_scheduling_service,
-                        queued_plan_execution_service=queued_plan_execution_service,
-                        ui_preferences=ui_preferences,
-                        agent_preferences=agent_preferences,
-                        preference_resolution=preference_resolution,
-                        provider_settings_store=provider_settings_store,
-                        provider_catalog=provider_catalog,
-                        managed_provider_settings=managed_provider_settings,
-                        tool_output_artifact_service=tool_output_artifact_service,
-                        read_only_subagent_service=read_only_subagent_service,
-                        subagent_parent_capability_provider=subagent_parent_capability_provider,
-                        subagent_relationship_query=subagent_relationship_query,
-                        subagent_relationship_lifecycle=subagent_relationship_lifecycle,
-                        language=language,
-                        ui_theme=ui_theme,
-                        syntax_theme=syntax_theme,
-                        terminal_palette=terminal_palette,
-                        initial_items=initial_items,
-                        provider_name=provider_name,
-                        model_name=model_name,
-                        cwd=cwd,
-                        socks_supported=socks_supported,
-                    )
-                    launch_item_counts.append(len(initial_items))
-
-                async def run_async(self) -> None:
-                    session_id = cast(Any, captured["runner"]).session_id
-                    if self.launch_index == 0:
-                        await cast(SessionTurnService, captured["turn_service"]).run_turn(
-                            RunTurnRequest("Persist this session before reloading settings.")
-                        )
-                        session_id = cast(Any, captured["runner"]).session_id
-                        self.runtime_reload_session_id = session_id
-                        self.return_code = TUI_RELOAD_RUNTIME_CONFIGURATION
-                    launch_session_ids.append(session_id)
-                    captured["ran"] = True
-
-            original_open_application = BootstrapCliServices.open_application
-
-            async def capture_open_application(
-                services: BootstrapCliServices,
-                settings: ApplicationSettings,
-            ) -> object:
-                opened_resume_ids.append(settings.resume_id)
-                return await original_open_application(services, settings)
-
-            with (
-                patch.dict(
-                    "os.environ",
-                    {
-                        "HOME": str(root),
-                        "NEURO_CODE_HOME": str(root / "state"),
-                        "FIXTURE_KEY": "fixture-key",
-                    },
-                    clear=True,
-                ),
-                patch(
-                    "neuro_code.bootstrap.factories.create_routed_provider",
-                    return_value=CliProvider(),
-                ),
-                patch.object(BootstrapCliServices, "open_application", capture_open_application),
-                patch("neuro_code.interfaces.tui.app.NeuroCodeApp", TuiFixture),
-            ):
-                exit_code = main(("--cwd", str(root)))
-
-            self.assertEqual(exit_code, 0)
-            self.assertEqual(captured["provider_name"], "cli-fixture")
-            self.assertEqual(captured["model_name"], "fixture-model")
-            self.assertEqual(captured["cwd"], root.resolve())
-            self.assertIsInstance(captured["provider_controller"], ProviderChangeService)
-            self.assertIsInstance(captured["session_selection_service"], SessionSelectionService)
-            self.assertIsInstance(captured["plan_execution_service"], PlanExecutionService)
-            self.assertIsInstance(captured["plan_scheduling_service"], PlanSchedulingService)
-            self.assertIsInstance(
-                captured["queued_plan_execution_service"], QueuedPlanExecutionService
-            )
-            self.assertIs(captured["runner"], captured["session_controller"])
-            self.assertIs(captured["runner"], captured["task_controller"])
-            self.assertIs(captured["runner"], captured["session_task_controller"])
-            self.assertIs(captured["runner"], captured["plan_controller"])
-            self.assertIs(captured["runner"], captured["reasoning_controller"])
-            self.assertIs(captured["runner"], captured["interaction_mode_controller"])
-            self.assertIsInstance(captured["turn_service"], SessionTurnService)
-            self.assertEqual(opened_resume_ids, [None, launch_session_ids[0]])
-            self.assertIsNotNone(launch_session_ids[0])
-            self.assertEqual(launch_session_ids[1], launch_session_ids[0])
-            self.assertEqual(launch_item_counts[0], 0)
-            self.assertGreaterEqual(launch_item_counts[1], 2)
-            self.assertEqual(captured["language"], UiLanguage.SIMPLIFIED_CHINESE)
-            self.assertEqual(captured["ui_theme"], UiTheme.GRAPHITE)
-            self.assertEqual(captured["syntax_theme"], SyntaxTheme.DRACULA)
-            self.assertIsNotNone(captured["terminal_palette"])
-            self.assertIsNotNone(captured["preference_resolution"])
-            self.assertIsInstance(captured["provider_catalog"], PersistentProviderCatalog)
-            self.assertIsInstance(
-                captured["tool_output_artifact_service"],
-                SessionToolOutputArtifactApplicationService,
-            )
-            self.assertTrue(captured["ran"])
-
-    def test_tui_propagates_textual_return_code_and_shuts_down_tasks(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            state = root / "state"
-            self._write_provider_config(state)
-            supervisor = BackgroundTaskSupervisorFixture()
-
-            class TuiFixture:
-                return_code: int | None = 7
-
-                def __init__(self, *_args: object, **_kwargs: object) -> None:
-                    pass
-
-                async def run_async(self) -> None:
-                    pass
-
-            with (
-                patch.dict(
-                    "os.environ",
-                    {
-                        "HOME": str(root),
-                        "NEURO_CODE_HOME": str(state),
-                        "FIXTURE_KEY": "fixture-key",
-                    },
-                    clear=True,
-                ),
-                patch(
-                    "neuro_code.bootstrap.factories.LocalBackgroundTaskManager",
-                    return_value=supervisor,
-                ),
-                patch(
-                    "neuro_code.bootstrap.factories.create_routed_provider",
-                    return_value=CliProvider(),
-                ),
-                patch("neuro_code.interfaces.tui.app.NeuroCodeApp", TuiFixture),
-            ):
-                exit_code = main(("--cwd", str(root)))
-
-            self.assertEqual(exit_code, 7)
-            self.assertEqual(supervisor.shutdown_calls, 1)
-
-    def test_tui_launch_exception_still_shuts_down_tasks(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            state = root / "state"
-            self._write_provider_config(state)
-            supervisor = BackgroundTaskSupervisorFixture()
-
-            class TuiFixture:
-                return_code: int | None = None
-
-                def __init__(self, *_args: object, **_kwargs: object) -> None:
-                    pass
-
-                async def run_async(self) -> None:
-                    raise RuntimeError("fixture TUI failure")
-
-            with (
-                patch.dict(
-                    "os.environ",
-                    {
-                        "HOME": str(root),
-                        "NEURO_CODE_HOME": str(state),
-                        "FIXTURE_KEY": "fixture-key",
-                    },
-                    clear=True,
-                ),
-                patch(
-                    "neuro_code.bootstrap.factories.LocalBackgroundTaskManager",
-                    return_value=supervisor,
-                ),
-                patch(
-                    "neuro_code.bootstrap.factories.create_routed_provider",
-                    return_value=CliProvider(),
-                ),
-                patch("neuro_code.interfaces.tui.app.NeuroCodeApp", TuiFixture),
-                self.assertRaisesRegex(RuntimeError, "fixture TUI failure"),
-            ):
-                main(("--cwd", str(root)))
-
-            self.assertEqual(supervisor.shutdown_calls, 1)
-
-    def test_tui_session_search_is_scoped_to_the_workspace_alias(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            state = root / "state"
-            workspace = root / "workspace"
-            workspace.mkdir()
-            other_workspace = root / "other"
-            other_workspace.mkdir()
-            workspace_alias = workspace / ".." / "workspace"
-            self._write_provider_config(state)
-
-            async def seed_sessions() -> tuple[str, str]:
-                store = SqliteSessionStore(state / "sessions.db")
-                await store.initialize()
-                local_id = await store.create_session(
-                    str(workspace_alias),
-                    "cli-fixture",
-                    "fixture-model",
-                )
-                await store.save_messages(
-                    local_id,
-                    [Message(Role.USER, "workspace scope marker")],
-                )
-                other_id = await store.create_session(
-                    str(other_workspace),
-                    "cli-fixture",
-                    "fixture-model",
-                )
-                await store.save_messages(
-                    other_id,
-                    [Message(Role.USER, "workspace scope marker")],
-                )
-                return local_id, other_id
-
-            local_id, other_id = asyncio.run(seed_sessions())
-            captured: dict[str, object] = {}
-
-            class TuiFixture:
-                return_code: int | None = None
-
-                def __init__(
-                    self,
-                    runner: object,
-                    *,
-                    turn_service: object,
-                    approval_controller: object,
-                    provider_controller: object,
-                    reasoning_controller: object,
-                    interaction_mode_controller: object,
-                    session_controller: object,
-                    session_selection_service: object,
-                    session_library_service: object,
-                    task_controller: object,
-                    session_task_controller: object,
-                    plan_controller: object,
-                    plan_execution_service: object,
-                    plan_scheduling_service: object,
-                    queued_plan_execution_service: object,
-                    ui_preferences: object,
-                    agent_preferences: object,
-                    preference_resolution: object,
-                    provider_settings_store: object,
-                    provider_catalog: object,
-                    managed_provider_settings: object,
-                    tool_output_artifact_service: object,
-                    read_only_subagent_service: object,
-                    subagent_parent_capability_provider: object,
-                    subagent_relationship_query: object,
-                    subagent_relationship_lifecycle: object,
-                    language: UiLanguage,
-                    ui_theme: UiTheme,
-                    syntax_theme: SyntaxTheme,
-                    terminal_palette: object,
-                    initial_items: object,
-                    provider_name: str,
-                    model_name: str,
-                    cwd: Path,
-                    user_interaction: object,
-                    socks_supported: bool,
-                ) -> None:
-                    assert syntax_theme is SyntaxTheme.AUTO
-                    del (
-                        runner,
-                        turn_service,
-                        approval_controller,
-                        provider_controller,
-                        reasoning_controller,
-                        interaction_mode_controller,
-                        session_selection_service,
-                        session_library_service,
-                        task_controller,
-                        session_task_controller,
-                        plan_controller,
-                        plan_execution_service,
-                        plan_scheduling_service,
-                        queued_plan_execution_service,
-                        ui_preferences,
-                        preference_resolution,
-                        provider_settings_store,
-                        provider_catalog,
-                        managed_provider_settings,
-                        tool_output_artifact_service,
-                        read_only_subagent_service,
-                        subagent_parent_capability_provider,
-                        subagent_relationship_query,
-                        subagent_relationship_lifecycle,
-                        language,
-                        terminal_palette,
-                        initial_items,
-                        provider_name,
-                        model_name,
-                        cwd,
-                        socks_supported,
-                    )
-                    self.session_controller = session_controller
-
-                async def run_async(self) -> None:
-                    options = await self.session_controller.list_sessions("scope marker")
-                    captured["session_ids"] = [option.session_id for option in options]
-
-            with (
-                patch.dict(
-                    "os.environ",
-                    {
-                        "NEURO_CODE_HOME": str(state),
-                        "FIXTURE_KEY": "fixture-key",
-                    },
-                    clear=True,
-                ),
-                patch(
-                    "neuro_code.bootstrap.factories.create_routed_provider",
-                    return_value=CliProvider(),
-                ),
-                patch("neuro_code.interfaces.tui.app.NeuroCodeApp", TuiFixture),
-            ):
-                exit_code = main(("--cwd", str(workspace)))
-
-            self.assertEqual(exit_code, 0)
-            self.assertEqual(captured["session_ids"], [local_id])
-            self.assertNotIn(other_id, captured["session_ids"])
-
-    def test_tui_profile_controller_recomposes_a_fresh_selected_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            state = root / "state"
-            state.mkdir()
-            (state / "config.toml").write_text(
-                """
-[routing]
-default = "first"
-
-[providers.first]
-protocol = "openai-chat"
-model = "first-model"
-base_url = "https://first.invalid/v1"
-api_key_env = "FIRST_KEY"
-
-[providers.second]
-protocol = "openai-chat"
-model = "second-model"
-base_url = "https://second.invalid/v1"
-api_key_env = "SECOND_KEY"
-""",
-                encoding="utf-8",
-            )
-            selected: list[str] = []
-            captured: dict[str, object] = {}
-
-            def create(config: AppConfig, *, failover: bool) -> CliProvider:
-                del failover
-                selected.append(config.provider.name)
-                provider = CliProvider()
-                provider.provider_name = config.provider.name
-                provider.model_name = config.provider.model
-                return provider
-
-            class TuiFixture:
-                return_code: int | None = None
-
-                def __init__(
-                    self,
-                    runner: object,
-                    *,
-                    turn_service: object,
-                    approval_controller: object,
-                    provider_controller: object,
-                    reasoning_controller: object,
-                    interaction_mode_controller: object,
-                    session_controller: object,
-                    session_selection_service: object,
-                    session_library_service: object,
-                    task_controller: object,
-                    session_task_controller: object,
-                    plan_controller: object,
-                    plan_execution_service: object,
-                    plan_scheduling_service: object,
-                    queued_plan_execution_service: object,
-                    ui_preferences: object,
-                    agent_preferences: object,
-                    preference_resolution: object,
-                    provider_settings_store: object,
-                    provider_catalog: object,
-                    managed_provider_settings: object,
-                    tool_output_artifact_service: object,
-                    read_only_subagent_service: object,
-                    subagent_parent_capability_provider: object,
-                    subagent_relationship_query: object,
-                    subagent_relationship_lifecycle: object,
-                    language: UiLanguage,
-                    ui_theme: UiTheme,
-                    syntax_theme: SyntaxTheme,
-                    terminal_palette: object,
-                    initial_items: object,
-                    provider_name: str,
-                    model_name: str,
-                    cwd: Path,
-                    user_interaction: object,
-                    socks_supported: bool,
-                ) -> None:
-                    assert syntax_theme is SyntaxTheme.AUTO
-                    del (
-                        approval_controller,
-                        turn_service,
-                        reasoning_controller,
-                        interaction_mode_controller,
-                        session_selection_service,
-                        session_library_service,
-                        plan_controller,
-                        plan_execution_service,
-                        plan_scheduling_service,
-                        queued_plan_execution_service,
-                        ui_preferences,
-                        preference_resolution,
-                        provider_settings_store,
-                        provider_catalog,
-                        managed_provider_settings,
-                        tool_output_artifact_service,
-                        read_only_subagent_service,
-                        subagent_parent_capability_provider,
-                        subagent_relationship_query,
-                        subagent_relationship_lifecycle,
-                        language,
-                        terminal_palette,
-                        initial_items,
-                        provider_name,
-                        model_name,
-                        cwd,
-                        socks_supported,
-                    )
-                    self.runner = runner
-                    self.provider_controller = provider_controller
-                    self.session_controller = session_controller
-                    self.task_controller = task_controller
-                    self.session_task_controller = session_task_controller
-
-                async def run_async(self) -> None:
-                    selection = await self.provider_controller.change_provider(
-                        ChangeProviderRequest("second")
-                    )
-                    captured["selection"] = selection
-                    captured["same_controller"] = self.runner is self.provider_controller
-                    captured["same_session_controller"] = self.runner is self.session_controller
-                    captured["same_task_controller"] = self.runner is self.task_controller
-                    captured["same_session_task_controller"] = (
-                        self.runner is self.session_task_controller
-                    )
-
-            with (
-                patch.dict(
-                    "os.environ",
-                    {
-                        "HOME": str(root),
-                        "NEURO_CODE_HOME": str(state),
-                        "FIRST_KEY": "first-secret",
-                        "SECOND_KEY": "second-secret",
-                    },
-                    clear=True,
-                ),
-                patch("neuro_code.bootstrap.factories.create_routed_provider", side_effect=create),
-                patch("neuro_code.interfaces.tui.app.NeuroCodeApp", TuiFixture),
-            ):
-                exit_code = main(("--cwd", str(root)))
-
-            self.assertEqual(exit_code, 0)
-            self.assertEqual(selected, ["first", "second"])
-            self.assertFalse(captured["same_controller"])
-            self.assertTrue(captured["same_session_controller"])
-            self.assertTrue(captured["same_task_controller"])
-            self.assertTrue(captured["same_session_task_controller"])
-            selection = captured["selection"]
-            self.assertTrue(selection.changed)
-            self.assertIsNone(selection.previous_session_id)
-
-    def test_tui_session_controller_filters_workspace_and_resumes_saved_profile(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "workspace"
-            other = Path(directory) / "other-workspace"
-            state = Path(directory) / "state"
-            root.mkdir()
-            other.mkdir()
-            state.mkdir()
-            (state / "config.toml").write_text(
-                """
-[routing]
-default = "first"
-
-[providers.first]
-protocol = "openai-chat"
-model = "first-model"
-base_url = "https://first.invalid/v1"
-api_key_env = "FIRST_KEY"
-
-[providers.second]
-protocol = "openai-chat"
-model = "second-model"
-base_url = "https://second.invalid/v1"
-api_key_env = "SECOND_KEY"
-""",
-                encoding="utf-8",
-            )
-            environment = {
-                "HOME": str(Path(directory)),
-                "NEURO_CODE_HOME": str(state),
-                "FIRST_KEY": "first-secret",
-                "SECOND_KEY": "second-secret",
-            }
-            created_profiles: list[str] = []
-
-            def create(config: AppConfig, *, failover: bool) -> CliProvider:
-                del failover
-                created_profiles.append(config.provider.name)
-                provider = CliProvider()
-                provider.provider_name = config.provider.name
-                provider.model_name = config.provider.model
-                return provider
-
-            def create_session(cwd: Path, profile: str) -> str:
-                output = io.StringIO()
-                with redirect_stdout(output):
-                    exit_code = main(
-                        (
-                            "-p",
-                            f"prompt for {cwd.name}",
-                            "--provider",
-                            profile,
-                            "--cwd",
-                            str(cwd),
-                            "--output-format",
-                            "json",
-                        )
-                    )
-                self.assertEqual(exit_code, 0)
-                return str(json.loads(output.getvalue())["session_id"])
-
-            captured: dict[str, object] = {}
-
-            class TuiFixture:
-                return_code: int | None = None
-
-                def __init__(
-                    self,
-                    runner: object,
-                    *,
-                    turn_service: object,
-                    approval_controller: object,
-                    provider_controller: object,
-                    reasoning_controller: object,
-                    interaction_mode_controller: object,
-                    session_controller: object,
-                    session_selection_service: object,
-                    session_library_service: object,
-                    task_controller: object,
-                    session_task_controller: object,
-                    plan_controller: object,
-                    plan_execution_service: object,
-                    plan_scheduling_service: object,
-                    queued_plan_execution_service: object,
-                    ui_preferences: object,
-                    agent_preferences: object,
-                    preference_resolution: object,
-                    provider_settings_store: object,
-                    provider_catalog: object,
-                    managed_provider_settings: object,
-                    tool_output_artifact_service: object,
-                    read_only_subagent_service: object,
-                    subagent_parent_capability_provider: object,
-                    subagent_relationship_query: object,
-                    subagent_relationship_lifecycle: object,
-                    language: UiLanguage,
-                    ui_theme: UiTheme,
-                    syntax_theme: SyntaxTheme,
-                    terminal_palette: object,
-                    initial_items: object,
-                    provider_name: str,
-                    model_name: str,
-                    cwd: Path,
-                    user_interaction: object,
-                    socks_supported: bool,
-                ) -> None:
-                    assert syntax_theme is SyntaxTheme.AUTO
-                    del (
-                        approval_controller,
-                        turn_service,
-                        reasoning_controller,
-                        interaction_mode_controller,
-                        session_selection_service,
-                        session_library_service,
-                        ui_preferences,
-                        provider_settings_store,
-                        provider_catalog,
-                        managed_provider_settings,
-                        tool_output_artifact_service,
-                        read_only_subagent_service,
-                        subagent_parent_capability_provider,
-                        subagent_relationship_query,
-                        subagent_relationship_lifecycle,
-                        plan_controller,
-                        plan_execution_service,
-                        plan_scheduling_service,
-                        queued_plan_execution_service,
-                        session_task_controller,
-                        preference_resolution,
-                        language,
-                        provider_name,
-                        model_name,
-                        cwd,
-                        socks_supported,
-                    )
-                    self.runner = runner
-                    self.provider_controller = provider_controller
-                    self.session_controller = session_controller
-                    self.task_controller = task_controller
-                    captured["initial_items"] = initial_items
-
-                async def run_async(self) -> None:
-                    options = await self.session_controller.list_sessions()
-                    captured["session_ids"] = [option.session_id for option in options]
-                    captured["selection"] = await self.session_controller.select_session(
-                        captured["root_session"]
-                    )
-                    captured["renamed"] = await self.session_controller.rename_session(
-                        "Renamed from TUI"
-                    )
-                    captured["same_controller"] = (
-                        self.runner is self.session_controller is self.task_controller
-                    )
-                    captured["provider_service_is_distinct"] = (
-                        self.runner is not self.provider_controller
-                    )
-
-            with (
-                patch.dict("os.environ", environment, clear=True),
-                patch("neuro_code.bootstrap.factories.create_routed_provider", side_effect=create),
-            ):
-                root_session = create_session(root, "second")
-                other_session = create_session(other, "first")
-                captured["root_session"] = root_session
-                with patch("neuro_code.interfaces.tui.app.NeuroCodeApp", TuiFixture):
-                    exit_code = main(("--cwd", str(root)))
-
-            self.assertEqual(exit_code, 0)
-            self.assertEqual(captured["session_ids"], [root_session])
-            self.assertNotIn(other_session, captured["session_ids"])
-            self.assertTrue(captured["same_controller"])
-            self.assertTrue(captured["provider_service_is_distinct"])
-            self.assertEqual(captured["initial_items"], ())
-            selection = captured["selection"]
-            self.assertEqual(selection.session_id, root_session)
-            self.assertEqual(selection.profile_name, "second")
-            self.assertTrue(selection.source_profile_match)
-            self.assertEqual(captured["renamed"].title, "Renamed from TUI")
-            self.assertGreaterEqual(len(selection.items), 2)
-            self.assertEqual(created_profiles[-2:], ["first", "second"])
+        self.assertIn("usage:", output.getvalue())
 
     def test_resume_list_and_export_session(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -72,7 +72,7 @@ def test_ports_and_interfaces_do_not_eagerly_load_bootstrap_or_infrastructure() 
                 ["neuro_code.bootstrap", "neuro_code.infrastructure"],
             ),
             (
-                "neuro_code.interfaces.tui.app",
+                "neuro_code.interfaces.server.app",
                 ["neuro_code.bootstrap", "neuro_code.infrastructure"],
             ),
             (

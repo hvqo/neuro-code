@@ -60,10 +60,6 @@ from neuro_code.infrastructure.tools.workspace_diff import (
 )
 from neuro_code.infrastructure.workspace.instructions import FilesystemInstructionDiscovery
 from neuro_code.interfaces.acp.updates import _TOOL_KINDS
-from neuro_code.interfaces.tui.controllers.tool_activity.presentation import (
-    ToolActivityPresentationMixin,
-)
-from neuro_code.interfaces.tui.state import ToolFeedbackState
 from neuro_code.shared.errors import ConfigurationError, ToolError
 
 
@@ -117,10 +113,6 @@ class _AllowApprover:
     async def request(self, request: PermissionRequest) -> PermissionApproval:
         self.requests.append(request)
         return PermissionApproval.allow_once()
-
-
-class _PresentationHarness(ToolActivityPresentationMixin):
-    pass
 
 
 def _canonical_path(directory: str) -> Path:
@@ -342,7 +334,7 @@ class WriteFileToolTests(unittest.IsolatedAsyncioTestCase):
                     ToolContext(root, client_file_system=readonly),
                 )
 
-    def test_permissions_scopes_capabilities_budget_acp_and_tui_wiring(self) -> None:
+    def test_permissions_scopes_capabilities_budget_and_acp_wiring(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = _canonical_path(directory)
             tool = WriteFileTool()
@@ -436,24 +428,9 @@ class WriteFileToolTests(unittest.IsolatedAsyncioTestCase):
                     max_steps=4,
                 )
 
-            # ACP kind and TUI fallback change report.
+            # ACP kind classification.
             self.assertEqual(_TOOL_KINDS["write_file"], "edit")
             self.assertEqual(_TOOL_KINDS["apply_patch"], "edit")
-            harness = _PresentationHarness()
-            report = harness._tool_change_report(
-                ToolFeedbackState(
-                    call_id="c1",
-                    name="write_file",
-                    entry_index=0,
-                    phase="completed",
-                    arguments={"path": "new.py", "content": "a = 1\nb = 2\n"},
-                    metadata={"created": True},
-                )
-            )
-            self.assertIsNotNone(report)
-            assert report is not None
-            self.assertEqual(report["files"][0]["status"], "created")
-            self.assertEqual(report["files"][0]["additions"], 2)
 
     async def test_write_file_tracks_workspace_diff_and_triggers_turn_undo_rollback(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
