@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from neuro_code.application.ports.http import HttpClientPolicy
 from neuro_code.application.ports.model import (
+    CapabilityStatus,
     ModelCapability,
     ModelCapabilitySet,
     ModelToolPolicy,
@@ -36,6 +37,7 @@ from neuro_code.domain.conversation.messages import (
     Role,
     ToolCall,
 )
+from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.tools import ToolDefinition
 from neuro_code.infrastructure.providers.failure_conformance import (
     ProviderFailureProtocol,
@@ -81,6 +83,30 @@ _BACKEND_EVENT_PREFIXES = {
 }
 _BACKEND_START_PHASES = frozenset({"in_progress", "searching", "interpreting"})
 _MAX_VISIBLE_SOURCE_LINES = 32
+_REASONING_MODEL_PREFIXES = ("o1", "o3", "o4", "gpt-5", "codex", "gpt-oss")
+_XHIGH_REASONING_PREFIXES = ("gpt-5", "codex")
+
+
+def _normalized_model_leaf(model: str) -> str:
+    return model.strip().casefold().rsplit("/", 1)[-1]
+
+
+def _is_known_responses_reasoning_model(model: str) -> bool:
+    leaf = _normalized_model_leaf(model)
+    if not leaf or "non-reasoning" in leaf or leaf.endswith("-chat-latest"):
+        return False
+    return any(
+        leaf == prefix or leaf.startswith((f"{prefix}-", f"{prefix}."))
+        for prefix in _REASONING_MODEL_PREFIXES
+    )
+
+
+def _supports_xhigh_effort(model: str) -> bool:
+    leaf = _normalized_model_leaf(model)
+    return any(
+        leaf == prefix or leaf.startswith((f"{prefix}-", f"{prefix}."))
+        for prefix in _XHIGH_REASONING_PREFIXES
+    )
 
 
 def _citation_payload(raw: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -200,6 +226,7 @@ class OpenAIResponsesProvider:
         }
         return ModelCapabilitySet.from_supported(
             ModelCapability.FUNCTION_TOOLS,
+            ModelCapability.REASONING,
             ModelCapability.VISION,
             *(hosted[name] for name in normalized),
         )
@@ -327,21 +354,42 @@ class OpenAIResponsesProvider:
             and not endpoint.fragment
         )
 
+    def _supports_reasoning(self) -> bool:
+        status = self._capabilities.status(ModelCapability.REASONING)
+        if status is CapabilityStatus.SUPPORTED:
+            return True
+        if status is CapabilityStatus.UNSUPPORTED:
+            return False
+        leaf = _normalized_model_leaf(self._model)
+        if self._dialect == "xai":
+            return "non-reasoning" not in leaf
+        return _is_known_responses_reasoning_model(self._model)
+
+    def _reasoning_effort_value(self, effort: ReasoningEffort) -> str:
+        raw = effort.provider_effort.value
+        if raw in {"xhigh", "max"}:
+            return "xhigh" if _supports_xhigh_effort(self._model) else "high"
+        return raw
+
     def _has_native_affinity(self, context: ModelContext) -> bool:
         if (
             self._context_affinity is not None
             and context.source_context_affinity == self._context_affinity
+            and context.source_model == self._model
         ):
             return True
+        if context.source_context_affinity is None and self._is_official_target():
+            if (
+                context.source_provider == UPSTREAM_IMPORT_PROVIDER
+                and context.source_model is not None
+            ):
+                return True
+            if (
+                context.source_provider in (_NATIVE_SOURCE_PROVIDERS | {"openai-responses"})
+                and context.source_model == self._model
+            ):
+                return True
         return bool(
-            context.source_context_affinity is None
-            and self._is_official_target()
-            and (
-                context.source_provider in _NATIVE_SOURCE_PROVIDERS
-                or context.source_provider == "openai-responses"
-            )
-            and context.source_model is not None
-        ) or bool(
             self._builtin_tools
             and context.source_provider == self._provider_name
             and context.source_model == self._model
@@ -502,8 +550,13 @@ class OpenAIResponsesProvider:
         *,
         tool_policy: ModelToolPolicy = ModelToolPolicy.ALLOWED,
     ) -> dict[str, Any]:
+        supports_reasoning = self._supports_reasoning()
         includes: list[str] = []
-        if self._dialect == "xai" or self._context_affinity is not None:
+        if supports_reasoning and (
+            self._dialect == "xai"
+            or self._context_affinity is not None
+            or self._is_official_target()
+        ):
             includes.append("reasoning.encrypted_content")
         if tool_policy is ModelToolPolicy.ALLOWED:
             includes.extend(
@@ -518,8 +571,11 @@ class OpenAIResponsesProvider:
             "store": False,
             "stream": True,
         }
-        if self._dialect == "xai" or self._context_affinity is not None:
-            body["reasoning"] = {"summary": "concise"}
+        if supports_reasoning:
+            reasoning_payload: dict[str, Any] = {"summary": "concise"}
+            if self._dialect != "xai":
+                reasoning_payload["effort"] = self._reasoning_effort_value(context.reasoning_effort)
+            body["reasoning"] = reasoning_payload
         if includes:
             body["include"] = includes
         if tool_policy is ModelToolPolicy.ALLOWED:
@@ -679,16 +735,27 @@ class OpenAIResponsesProvider:
         return tuple(preserved)
 
     @classmethod
-    def _response_tool_calls(cls, response: Mapping[str, Any]) -> tuple[ToolCall, ...]:
+    def _response_tool_calls(
+        cls,
+        response: Mapping[str, Any],
+        *,
+        allow_incomplete: bool = False,
+    ) -> tuple[ToolCall, ...]:
         calls: list[ToolCall] = []
         identifiers: set[str] = set()
         for item in cls._response_output(response):
             if item.get("type") != "function_call":
                 continue
+            item_incomplete = allow_incomplete or item.get("status") in {
+                "incomplete",
+                "in_progress",
+            }
             call_id = item.get("call_id")
             name = item.get("name")
             raw_arguments = item.get("arguments", "{}")
             if not isinstance(call_id, str) or not call_id or not isinstance(name, str) or not name:
+                if item_incomplete:
+                    continue
                 raise ProviderError.protocol("Responses API emitted an incomplete function call")
             if call_id in identifiers:
                 raise ProviderError.protocol(
@@ -699,10 +766,14 @@ class OpenAIResponsesProvider:
                     json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
                 )
             except json.JSONDecodeError as error:
+                if item_incomplete:
+                    continue
                 raise ProviderError.protocol(
                     f"Responses API function call {name!r} contained invalid JSON arguments"
                 ) from error
             if not isinstance(arguments, Mapping):
+                if item_incomplete:
+                    continue
                 raise ProviderError.protocol(
                     f"Responses API function call {name!r} arguments must be a JSON object"
                 )
@@ -870,6 +941,7 @@ class OpenAIResponsesProvider:
             yield request_trajectory
         headers = {"Authorization": f"Bearer {self._api_key}"}
         terminal: Mapping[str, Any] | None = None
+        terminal_event_type: str | None = None
         streamed_text = False
         streamed_text_parts: list[str] = []
         streamed_reasoning = False
@@ -956,6 +1028,7 @@ class OpenAIResponsesProvider:
                                 model=self._model,
                             )
                         terminal = raw_response
+                        terminal_event_type = event_type
                     elif event_type in {"response.failed", "error", "response.error"}:
                         detail = self._safe_detail(self._failure_detail(event))
                         envelope = json.dumps(event, ensure_ascii=False)
@@ -988,12 +1061,17 @@ class OpenAIResponsesProvider:
                 provider=self._provider_name,
                 model=self._model,
             )
+        is_incomplete = (
+            terminal_event_type == "response.incomplete" or terminal.get("status") == "incomplete"
+        )
         if not isinstance(terminal.get("output"), list):
-            raise ProviderError.protocol(
-                "Responses API terminal response omitted its output items",
-                provider=self._provider_name,
-                model=self._model,
-            )
+            if not is_incomplete:
+                raise ProviderError.protocol(
+                    "Responses API terminal response omitted its output items",
+                    provider=self._provider_name,
+                    model=self._model,
+                )
+            terminal = {**terminal, "output": []}
         if self._response_observer is not None:
             try:
                 self._response_observer(terminal)
@@ -1028,7 +1106,7 @@ class OpenAIResponsesProvider:
             final_response_text += source_footer
         elif not streamed_text and final_response_text:
             yield ModelTextDelta(final_response_text)
-        tool_calls = self._response_tool_calls(terminal)
+        tool_calls = self._response_tool_calls(terminal, allow_incomplete=is_incomplete)
         for call in tool_calls:
             yield ModelToolCall(call)
         usage = self._usage(terminal)

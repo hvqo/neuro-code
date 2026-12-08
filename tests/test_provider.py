@@ -237,14 +237,14 @@ class OpenAICompatibleProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(glm_body["thinking"], {"type": "enabled", "clear_thinking": False})
         self.assertEqual(glm_body["reasoning_effort"], "max")
 
-    def test_ultracode_is_never_emitted_as_a_provider_native_effort(self) -> None:
+    def test_max_effort_is_emitted_as_provider_max(self) -> None:
         self.assertEqual(
-            OpenAICompatibleProvider._effort_name(ReasoningEffort.ULTRACODE),
+            OpenAICompatibleProvider._effort_name(ReasoningEffort.MAX),
             "max",
         )
         context = ModelContext(
             (Message(Role.USER, "continue"),),
-            reasoning_effort=ReasoningEffort.ULTRACODE,
+            reasoning_effort=ReasoningEffort.MAX,
         )
         kimi = OpenAICompatibleProvider(
             model="kimi-k3",
@@ -254,7 +254,6 @@ class OpenAICompatibleProviderTests(unittest.IsolatedAsyncioTestCase):
         )
         body = kimi._request_body(context, ())
         self.assertEqual(body["reasoning_effort"], "max")
-        self.assertNotIn("ultracode", json.dumps(body, ensure_ascii=False).casefold())
 
     def test_kimi_specific_tool_choice_fails_closed_without_disabling_thinking(self) -> None:
         provider = OpenAICompatibleProvider(
@@ -1526,6 +1525,120 @@ class OpenAICompatibleProviderTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn(1, buffers)
         self.assertEqual(buffers[1], _ToolCallBuffer())
+
+    def test_tool_call_accumulator_deduplicates_repeated_and_cumulative_fields(self) -> None:
+        buffers: dict[int, _ToolCallBuffer] = {}
+        OpenAICompatibleProvider._accumulate_tool_calls(
+            [
+                {
+                    "index": 0,
+                    "id": "call_abc",
+                    "function": {"name": "read_file", "arguments": '{"path":'},
+                },
+                {
+                    "index": 0,
+                    "id": "call_abc",
+                    "function": {"name": "read_file", "arguments": '"a.py"}'},
+                },
+                {
+                    "index": 1,
+                    "id": "call_1",
+                    "function": {"name": "get_a_", "arguments": "{}"},
+                },
+                {
+                    "index": 1,
+                    "id": "call_1_full",
+                    "function": {"name": "get", "arguments": ""},
+                },
+            ],
+            buffers,
+        )
+        self.assertEqual(buffers[0].identifier, "call_abc")
+        self.assertEqual(buffers[0].name, "read_file")
+        self.assertEqual(buffers[0].arguments, '{"path":"a.py"}')
+        self.assertEqual(buffers[1].identifier, "call_1_full")
+        self.assertEqual(buffers[1].name, "get_a_get")
+
+    async def test_stream_rejects_premature_eof_without_done_or_finish_reason(self) -> None:
+        truncated_sse = 'data: {"choices": [{"delta": {"content": "partial"}}]}\n\n'
+        provider = OpenAICompatibleProvider(
+            model="model",
+            base_url="https://provider.invalid/v1",
+            api_key="key",
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, text=truncated_sse)),
+        )
+        with self.assertRaisesRegex(ProviderError, "prematurely"):
+            [
+                event
+                async for event in provider.stream(ModelContext((Message(Role.USER, "hello"),)), ())
+            ]
+
+        finished_without_done = (
+            'data: {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}\n\n'
+        )
+        finished_provider = OpenAICompatibleProvider(
+            model="model",
+            base_url="https://provider.invalid/v1",
+            api_key="key",
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, text=finished_without_done)
+            ),
+        )
+        events = [
+            event
+            async for event in finished_provider.stream(
+                ModelContext((Message(Role.USER, "hello"),)), ()
+            )
+        ]
+        self.assertEqual(
+            [event.text for event in events if isinstance(event, ModelTextDelta)],
+            ["ok"],
+        )
+        self.assertIsInstance(events[-1], ModelCompleted)
+
+    async def test_deepseek_dsml_prose_marker_outside_tool_block_passes_through(self) -> None:
+        prose = "Example marker <|DSML|example> and <|DSML| should render as plain text."
+        provider = OpenAICompatibleProvider(
+            model="deepseek-v4-flash",
+            base_url="https://api.deepseek.com",
+            api_key="fixture",
+            dialect="deepseek-v4",
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    text=_sse(
+                        {"choices": [{"delta": {"content": prose[:24]}}]},
+                        {"choices": [{"delta": {"content": prose[24:]}}]},
+                    ),
+                )
+            ),
+        )
+        events = [
+            event
+            async for event in provider.stream(ModelContext((Message(Role.USER, "explain"),)), ())
+        ]
+        self.assertEqual(
+            "".join(event.text for event in events if isinstance(event, ModelTextDelta)),
+            prose,
+        )
+        self.assertFalse(any(isinstance(event, ModelToolCall) for event in events))
+
+    def test_minimax_reasoning_accumulator_is_linear_and_enforces_size_limit(self) -> None:
+        from neuro_code.infrastructure.providers.openai_compatible import (
+            _ReasoningDetailsAccumulator,
+        )
+
+        accumulator = _ReasoningDetailsAccumulator()
+        with mock.patch(
+            "neuro_code.infrastructure.providers.openai_compatible.json.dumps"
+        ) as dumps:
+            for index in range(60):
+                delta, _ = accumulator.feed([{"text": f"step-{index} ", "type": "reasoning.text"}])
+                self.assertEqual(delta, f"step-{index} ")
+            dumps.assert_not_called()
+        self.assertEqual(len(accumulator.details), 60)
+        with self.assertRaisesRegex(ProviderError, "size limit"):
+            accumulator.feed([{"text": "x" * 1_100_000, "type": "reasoning.text"}])
 
     def test_provider_factory_and_unknown_protocol(self) -> None:
         expected_types = {

@@ -157,7 +157,10 @@ class TurnRecoveryService:
             if item.turn_id == turn_id
         ]
         if not resolved:
-            raise ConfigurationError(f"turn attempt disappeared after abandon: {turn_id}")
+            raise ConfigurationError(
+                f"turn attempt disappeared after abandon: {turn_id}",
+                code="recovery_not_safe",
+            )
         return TurnRecoveryInspection(resolved[0])
 
     async def require_safe_retry(self, session_id: str, turn_id: str) -> TurnInputForRetry:
@@ -165,15 +168,25 @@ class TurnRecoveryService:
         try:
             attempt = next(item for item in attempts if item.turn_id == turn_id)
         except StopIteration:
-            raise ConfigurationError(f"open turn attempt does not exist: {turn_id}") from None
+            raise ConfigurationError(
+                f"open turn attempt does not exist: {turn_id}",
+                code="recovery_not_safe",
+            ) from None
         if attempt.status is not TurnRecoveryStatus.SAFELY_RETRYABLE:
             raise ConfigurationError(
-                f"turn attempt {turn_id} is {attempt.status.value}; explicit abandon is required"
+                f"turn attempt {turn_id} is {attempt.status.value}; explicit abandon is required",
+                code="recovery_not_safe",
             )
         if attempt.input is None:
-            raise ConfigurationError("the exact original turn input is unavailable")
+            raise ConfigurationError(
+                "the exact original turn input is unavailable",
+                code="recovery_retry_unavailable",
+            )
         if not attempt.retry_available:
-            raise ConfigurationError("explicit retry is unavailable for this turn attempt")
+            raise ConfigurationError(
+                "explicit retry is unavailable for this turn attempt",
+                code="recovery_retry_unavailable",
+            )
         return TurnInputForRetry(attempt.input)
 
 

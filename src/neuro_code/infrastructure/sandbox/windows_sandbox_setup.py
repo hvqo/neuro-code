@@ -40,6 +40,7 @@ from neuro_code.infrastructure.sandbox.windows_sandbox_accounts import (
 )
 from neuro_code.infrastructure.sandbox.windows_sandbox_acl import (
     InMemoryWindowsNullDeviceApi,
+    WindowsAclError,
     WindowsFilesystemAclAuthority,
     WindowsFilesystemSetupPlan,
     WindowsManagedAce,
@@ -47,7 +48,6 @@ from neuro_code.infrastructure.sandbox.windows_sandbox_acl import (
     WindowsNullDeviceApi,
     _NativeWindowsAclApi,
     _NativeWindowsNullDeviceApi,
-    plan_restricting_boundary_denies,
     plan_windows_filesystem_authority,
 )
 from neuro_code.infrastructure.sandbox.windows_sandbox_diagnostics import (
@@ -542,11 +542,9 @@ class WindowsNativeSandboxSetupAuthority:
         request: WindowsSandboxSetupRequest,
         record: _InstallationRecord,
         credential_path: Path,
-        *,
-        include_new_boundary_files: bool = False,
     ) -> WindowsFilesystemSetupPlan:
         user_sids = tuple(identity.user_sid for identity in record.identities)
-        base = plan_windows_filesystem_authority(
+        return plan_windows_filesystem_authority(
             request,
             record.write_sid,
             read_user_sids=user_sids,
@@ -554,19 +552,6 @@ class WindowsNativeSandboxSetupAuthority:
             credential_path=credential_path,
             private_root=request.installation_root,
         )
-        existing_boundary_paths = tuple(
-            entry.path
-            for entry in record.managed_aces
-            if entry.kind is WindowsManagedAceKind.RESTRICTING_WRITE_DENY
-        )
-        boundary_denies = plan_restricting_boundary_denies(
-            request,
-            record.write_sid,
-            existing_boundary_paths=(
-                None if include_new_boundary_files else existing_boundary_paths
-            ),
-        )
-        return WindowsFilesystemSetupPlan((*base.entries, *boundary_denies))
 
     @staticmethod
     def _account_password(identity: _StoredIdentity) -> str:
@@ -618,7 +603,13 @@ class WindowsNativeSandboxSetupAuthority:
             # not a process-global mode.  READY always requires the complete
             # managed rule; Online child identity use never removes it.
             firewall_ready = firewall.rule_exists(record.offline_firewall_rule)
-        except (WindowsSandboxSetupError, WindowsSandboxAccountError, OSError):
+        except (
+            WindowsSandboxSetupError,
+            WindowsSandboxAccountError,
+            WindowsAclError,
+            SandboxError,
+            OSError,
+        ):
             return self._snapshot(WindowsSandboxSetupState.NEEDS_REPAIR, record)
         if not acl_ready or not null_device_ready or not firewall_ready:
             return self._snapshot(WindowsSandboxSetupState.NEEDS_REPAIR, record)
@@ -758,7 +749,6 @@ class WindowsNativeSandboxSetupAuthority:
             request,
             record,
             store.path,
-            include_new_boundary_files=fresh,
         )
         updated = _InstallationRecord(
             record.schema_version,
@@ -768,10 +758,31 @@ class WindowsNativeSandboxSetupAuthority:
             plan.entries,
             record.offline_firewall_rule,
         )
+        private_root_entries = tuple(
+            entry for entry in plan.entries if entry.path == request.installation_root
+        )
+        private_root_previous = tuple(
+            entry for entry in record.managed_aces if entry.path == request.installation_root
+        )
 
-        # Keep the first failing seam explicit.  Rollback is intentionally
-        # separate so a cleanup error can never replace the primary cause.
+        def harden_private_root() -> None:
+            request.installation_root.mkdir(parents=True, exist_ok=True)
+            if private_root_entries:
+                acl_authority.reconcile(
+                    private_root_previous,
+                    WindowsFilesystemSetupPlan(private_root_entries),
+                )
+
+        # Keep the first failing seam explicit.  Harden the private
+        # installation root ACL before writing the credential envelope so
+        # neither the envelope nor its atomic temp file ever lands in an
+        # unprotected directory.  Rollback is intentionally separate so a
+        # cleanup error can never replace the primary cause.
         operation_steps: tuple[tuple[WindowsSandboxSetupStage, Callable[[], None]], ...] = (
+            (
+                WindowsSandboxSetupStage.ACL_RECONCILE,
+                harden_private_root,
+            ),
             (
                 WindowsSandboxSetupStage.STORE_SAVE,
                 lambda: store.save(updated.encode()),

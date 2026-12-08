@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from neuro_code.application.ports.checkpoints import (
+    DEFAULT_MAX_RETAINED_CHECKPOINTS,
     MAX_CHECKPOINT_CAPTURE_SECONDS,
     CheckpointArtifactStore,
     CheckpointFailureKind,
@@ -111,7 +112,14 @@ class WorkspaceCheckpointApplicationService:
         clock: Clock = _now,
         checkpoint_id_factory: Callable[[], CheckpointId] = CheckpointId.new,
         attempt_id_factory: Callable[[], RollbackAttemptId] = RollbackAttemptId.new,
+        max_retained_checkpoints: int = DEFAULT_MAX_RETAINED_CHECKPOINTS,
     ) -> None:
+        if (
+            not isinstance(max_retained_checkpoints, int)
+            or isinstance(max_retained_checkpoints, bool)
+            or max_retained_checkpoints < 1
+        ):
+            raise ValueError("max_retained_checkpoints must be a positive integer")
         self._git = git
         self._workspace_git = workspace_git
         self._worktrees = worktrees
@@ -121,6 +129,7 @@ class WorkspaceCheckpointApplicationService:
         self._clock = clock
         self._checkpoint_id_factory = checkpoint_id_factory
         self._attempt_id_factory = attempt_id_factory
+        self._max_retained_checkpoints = max_retained_checkpoints
         self._owner_token = f"owner-{uuid.uuid4().hex}"
         self._initialized = False
         self._worktree_locks: dict[str, asyncio.Lock] = {}
@@ -173,7 +182,7 @@ class WorkspaceCheckpointApplicationService:
                 inserted = True
                 published = await self._artifacts.publish(intent, projection)
                 ready = replace(published, state=CheckpointState.READY)
-                return await self._checkpoints.compare_and_transition_checkpoint(
+                created = await self._checkpoints.compare_and_transition_checkpoint(
                     ready,
                     expected_version=intent.version,
                     expected_state=CheckpointState.CAPTURING,
@@ -190,6 +199,13 @@ class WorkspaceCheckpointApplicationService:
                             )
                 await self._artifacts.remove_temporary_capture(checkpoint_id)
                 raise
+            with suppress(WorkspaceCheckpointError, OSError):
+                await self._prune_worktree_locked(
+                    target.worktree_id.value,
+                    keep=self._max_retained_checkpoints,
+                    protect=(created.checkpoint_id,),
+                )
+            return created
 
     async def inspect(self, handle: CheckpointTarget, /) -> WorkspaceProjection:
         """Inspect one owned worktree without creating or restoring a checkpoint."""
@@ -560,7 +576,87 @@ class WorkspaceCheckpointApplicationService:
                         raise error
                     result = await self._record_indeterminate(latest, error)
                 results.append(result)
+        with suppress(WorkspaceCheckpointError, OSError):
+            await self.prune()
         return tuple(results)
+
+    async def prune(
+        self,
+        *,
+        worktree_id: str | None = None,
+        keep: int | None = None,
+    ) -> tuple[CheckpointId, ...]:
+        """Remove superseded checkpoints and artifacts beyond the retention limit.
+
+        Active rollback targets and in-flight ``CAPTURING`` checkpoints are
+        never removed.
+        """
+
+        self._require_initialized()
+        retention = self._max_retained_checkpoints if keep is None else keep
+        if not isinstance(retention, int) or isinstance(retention, bool) or retention < 1:
+            raise ValueError("checkpoint retention limit must be a positive integer")
+        worktree_ids: tuple[str, ...]
+        if worktree_id is not None:
+            worktree_ids = (WorktreeId(worktree_id).value,)
+        else:
+            all_checkpoints = await self._checkpoints.list(include_failed=True)
+            worktree_ids = tuple(dict.fromkeys(item.worktree_id.value for item in all_checkpoints))
+        removed: list[CheckpointId] = []
+        for target_worktree_id in worktree_ids:
+            lock = await self._worktree_lock(target_worktree_id)
+            async with lock:
+                removed.extend(
+                    await self._prune_worktree_locked(target_worktree_id, keep=retention)
+                )
+        return tuple(removed)
+
+    async def _prune_worktree_locked(
+        self,
+        worktree_id: str,
+        *,
+        keep: int,
+        protect: tuple[CheckpointId, ...] = (),
+    ) -> tuple[CheckpointId, ...]:
+        checkpoints = await self._checkpoints.list(
+            worktree_id=worktree_id,
+            include_failed=True,
+        )
+        if not checkpoints:
+            return ()
+        active_attempt = await self._checkpoints.active_attempt(worktree_id)
+        protected_ids = set(protect)
+        if active_attempt is not None:
+            protected_ids.add(active_attempt.checkpoint_id)
+        ready = [
+            item
+            for item in checkpoints
+            if item.state is CheckpointState.READY and item.checkpoint_id not in protected_ids
+        ]
+        failed = [
+            item
+            for item in checkpoints
+            if item.state is CheckpointState.FAILED and item.checkpoint_id not in protected_ids
+        ]
+        keep_ids = {item.checkpoint_id for item in ready[-keep:]} | {
+            item.checkpoint_id for item in failed[-keep:]
+        }
+        candidates = [
+            item
+            for item in checkpoints
+            if item.checkpoint_id not in protected_ids
+            and item.state is not CheckpointState.CAPTURING
+            and item.checkpoint_id not in keep_ids
+        ]
+        removed: list[CheckpointId] = []
+        for candidate in candidates:
+            deleted = await self._checkpoints.delete_checkpoint(candidate.checkpoint_id)
+            if not deleted:
+                continue
+            with suppress(WorkspaceCheckpointError, OSError):
+                await self._artifacts.remove_artifact(candidate.checkpoint_id)
+            removed.append(candidate.checkpoint_id)
+        return tuple(removed)
 
     async def _capture(self, handle: CheckpointTarget) -> WorkspaceProjection:
         try:

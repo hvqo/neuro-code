@@ -95,5 +95,44 @@ class LinuxPidfdOpsTests(unittest.TestCase):
             )
 
 
+class LinuxPidfdSyscallAbiTests(unittest.TestCase):
+    def test_variadic_syscall_passes_explicit_c_long_and_c_void_p_arguments(self) -> None:
+        calls: list[tuple[object, ...]] = []
+
+        class RecordingSyscall:
+            restype: object = None
+
+            def __call__(self, *args: object) -> int:
+                calls.append(args)
+                return 17 if len(args) == 3 else 0
+
+        class SyscallOnlyLibc:
+            syscall = RecordingSyscall()
+
+        with (
+            mock.patch.object(linux_pidfd.platform, "machine", return_value="x86_64"),
+            mock.patch.object(linux_pidfd, "_make_close_on_exec"),
+        ):
+            operations = linux_pidfd._LibcLinuxPidfdOps(SyscallOnlyLibc())
+            fd = operations.open(4242)
+            operations.send_signal(fd, signal.SIGTERM)
+
+        self.assertEqual(fd, 17)
+        self.assertEqual(len(calls), 2)
+        open_args, signal_args = calls
+        self.assertTrue(all(isinstance(arg, linux_pidfd.ctypes.c_long) for arg in open_args))
+        self.assertEqual([arg.value for arg in open_args], [434, 4242, 0])  # type: ignore[attr-defined]
+        self.assertIsInstance(signal_args[0], linux_pidfd.ctypes.c_long)
+        self.assertIsInstance(signal_args[1], linux_pidfd.ctypes.c_long)
+        self.assertIsInstance(signal_args[2], linux_pidfd.ctypes.c_long)
+        self.assertIsInstance(signal_args[3], linux_pidfd.ctypes.c_void_p)
+        self.assertIsInstance(signal_args[4], linux_pidfd.ctypes.c_long)
+        self.assertEqual(signal_args[0].value, 424)  # type: ignore[attr-defined]
+        self.assertEqual(signal_args[1].value, 17)  # type: ignore[attr-defined]
+        self.assertEqual(signal_args[2].value, int(signal.SIGTERM))  # type: ignore[attr-defined]
+        self.assertIsNone(signal_args[3].value)  # type: ignore[attr-defined]
+        self.assertEqual(signal_args[4].value, 0)  # type: ignore[attr-defined]
+
+
 if __name__ == "__main__":
     unittest.main()

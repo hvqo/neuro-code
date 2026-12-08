@@ -127,7 +127,9 @@ class UserInteractionTests(unittest.IsolatedAsyncioTestCase):
         )
         result = await task
 
-        self.assertEqual(result.content, "User selected: 1")
+        self.assertEqual(result.content, "User selected: Keep compatibility")
+        self.assertEqual(result.metadata.get("selected_option"), "1")
+        self.assertEqual(result.metadata.get("selected_option_label"), "Keep compatibility")
         self.assertEqual(
             [kind for kind, _ in emitted],
             [AgentEventKind.USER_INPUT_REQUESTED, AgentEventKind.USER_INPUT_RESOLVED],

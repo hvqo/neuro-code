@@ -27,6 +27,18 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from neuro_code.application.ports.windows_sandbox import WindowsSandboxSetupRequest
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    CFunction as _NativeAclFunction,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    ExplicitAccessW as _ExplicitAccessW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    TrusteeW as _TrusteeW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _load_acl_function,
+)
 from neuro_code.infrastructure.sandbox.windows_sandbox_accounts import WindowsAccountSid
 from neuro_code.infrastructure.sandbox.windows_sandbox_diagnostics import (
     WindowsSandboxOperationDiagnostic,
@@ -180,84 +192,6 @@ class WindowsManagedAce:
         )
 
 
-def plan_restricting_boundary_denies(
-    request: WindowsSandboxSetupRequest,
-    write_sid: SyntheticWindowsSid,
-    *,
-    existing_boundary_paths: Iterable[Path] | None = None,
-) -> tuple[WindowsManagedAce, ...]:
-    """Plan explicit capability denies for sibling boundary paths.
-
-    A compatibility restricted token includes identity SIDs that are needed by
-    ordinary Windows runtime objects.  A broad ``Everyone`` write ACE would
-    otherwise satisfy the restricted-side check.  These explicit, persisted
-    synthetic-SID denies preserve the capability boundary without changing
-    unrelated principals or authorized roots.
-
-    A fresh setup records every existing sibling path, including files.  On a
-    later inspection the persisted file paths remain authoritative, while
-    newly-created sibling directories are added because their inherited deny
-    protects future descendants.  Newly-created sibling files are deliberately
-    not treated as setup drift: controller-side helper/marker files commonly
-    appear after setup and must not make a READY installation fail closed.
-    """
-
-    if not isinstance(request, WindowsSandboxSetupRequest):
-        raise TypeError("filesystem setup request must be canonical")
-    if not isinstance(write_sid, SyntheticWindowsSid):
-        raise TypeError("filesystem setup write SID must be canonical")
-    authorized = set(request.read_roots) | set(request.writable_roots)
-    candidates: set[Path] = set()
-    known_paths = None if existing_boundary_paths is None else set(existing_boundary_paths)
-
-    def add_candidate(candidate: Path) -> None:
-        try:
-            canonical = candidate.expanduser().resolve(strict=False)
-        except (OSError, RuntimeError) as error:
-            raise SandboxError("cannot canonicalize Windows sandbox boundary sibling") from error
-        if canonical == request.installation_root or canonical in authorized:
-            return
-        if any(root.is_relative_to(canonical) for root in request.read_roots):
-            return
-        if canonical.is_file() or canonical.is_dir():
-            candidates.add(canonical)
-
-    if known_paths is not None:
-        for path in known_paths:
-            if not isinstance(path, Path):
-                raise TypeError("existing boundary paths must be pathlib.Path values")
-            add_candidate(path)
-
-    for root in request.read_roots:
-        try:
-            children = tuple(root.parent.iterdir())
-        except OSError as error:
-            raise SandboxError("cannot audit Windows sandbox boundary siblings") from error
-        for child in children:
-            try:
-                canonical = child.expanduser().resolve(strict=False)
-            except (OSError, RuntimeError) as error:
-                raise SandboxError(
-                    "cannot canonicalize Windows sandbox boundary sibling"
-                ) from error
-            # New directories are stable boundary roots: their inherited deny
-            # also protects files created underneath them after setup.  New
-            # files are transient controller artifacts and are considered only
-            # on a fresh setup (known_paths is None).
-            if known_paths is None or canonical.is_dir():
-                add_candidate(canonical)
-    return tuple(
-        WindowsManagedAce(
-            path,
-            write_sid,
-            WindowsManagedAceKind.RESTRICTING_WRITE_DENY,
-            WRITE_ONLY_ACCESS_MASK,
-            inheritance=INHERIT_TO_CHILDREN if path.is_dir() else 0,
-        )
-        for path in sorted(candidates, key=str)
-    )
-
-
 @dataclass(frozen=True, slots=True)
 class WindowsFilesystemSetupPlan:
     """Desired managed ACE set for one setup request."""
@@ -356,16 +290,14 @@ def plan_windows_filesystem_authority(
             for sid in read_user_sids
         )
     for sensitive in request.sensitive_read_paths:
+        inheritance = INHERIT_TO_CHILDREN if sensitive.is_dir() else 0
         entries.extend(
             WindowsManagedAce(
                 sensitive,
                 sid,
                 WindowsManagedAceKind.SENSITIVE_READ_DENY,
                 READ_ACCESS_MASK,
-                # A sensitive path is an exact file/path authority.  Do not
-                # request child inheritance that Windows may normalize away;
-                # recursive protection belongs to an explicitly named root.
-                inheritance=0,
+                inheritance=inheritance,
             )
             for sid in read_user_sids
         )
@@ -530,25 +462,6 @@ class WindowsFilesystemAclAuthority:
             self._api.reconcile(path, desired=(), remove=entries)
 
 
-class _NativeAclFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _load_acl_function(
-    library: object,
-    name: str,
-    argtypes: list[object],
-    restype: object,
-) -> _NativeAclFunction:
-    function = cast(_NativeAclFunction, getattr(library, name))
-    function.argtypes = argtypes
-    function.restype = restype
-    return function
-
-
 class _AceHeader(ctypes.Structure):
     _fields_ = [
         ("AceType", ctypes.c_ubyte),
@@ -562,25 +475,6 @@ class _AclSizeInformation(ctypes.Structure):
         ("AceCount", ctypes.c_uint32),
         ("AclBytesInUse", ctypes.c_uint32),
         ("AclBytesFree", ctypes.c_uint32),
-    ]
-
-
-class _TrusteeW(ctypes.Structure):
-    _fields_ = [
-        ("pMultipleTrustee", ctypes.c_void_p),
-        ("MultipleTrusteeOperation", ctypes.c_uint32),
-        ("TrusteeForm", ctypes.c_uint32),
-        ("TrusteeType", ctypes.c_uint32),
-        ("ptstrName", ctypes.c_void_p),
-    ]
-
-
-class _ExplicitAccessW(ctypes.Structure):
-    _fields_ = [
-        ("grfAccessPermissions", ctypes.c_uint32),
-        ("grfAccessMode", ctypes.c_uint32),
-        ("grfInheritance", ctypes.c_uint32),
-        ("Trustee", _TrusteeW),
     ]
 
 
@@ -1072,10 +966,11 @@ class _NativeWindowsNullDeviceApi:  # pragma: no cover - exercised by Windows na
         finally:
             self._local_free(output)
 
-    def _open(self) -> int:
+    def _open(self, *, write: bool = False) -> int:
+        access = self._READ_CONTROL | self._WRITE_DAC if write else self._READ_CONTROL
         handle = self._create_file(
             self._NULL_DEVICE,
-            self._READ_CONTROL | self._WRITE_DAC,
+            access,
             self._FILE_SHARE_READ | self._FILE_SHARE_WRITE,
             None,
             self._OPEN_EXISTING,
@@ -1135,7 +1030,7 @@ class _NativeWindowsNullDeviceApi:  # pragma: no cover - exercised by Windows na
         return self._sid_string(ctypes.addressof(sid_buffer)) == sid.value
 
     def is_ready(self, sid: SyntheticWindowsSid, *, required: bool) -> bool:
-        handle = self._open()
+        handle = self._open(write=False)
         try:
             matches = [raw for raw in self._entries(handle) if self._sid_matches(raw, sid)]
             if not required:
@@ -1154,7 +1049,7 @@ class _NativeWindowsNullDeviceApi:  # pragma: no cover - exercised by Windows na
             self._close_handle(handle)
 
     def reconcile(self, sid: SyntheticWindowsSid, *, required: bool) -> None:
-        handle = self._open()
+        handle = self._open(write=True)
         sid_pointer = 0
         descriptor_acl = ctypes.c_void_p()
         try:
@@ -1234,6 +1129,5 @@ __all__ = [
     "WindowsNullDeviceApi",
     "_NativeWindowsAclApi",
     "_NativeWindowsNullDeviceApi",
-    "plan_restricting_boundary_denies",
     "plan_windows_filesystem_authority",
 ]

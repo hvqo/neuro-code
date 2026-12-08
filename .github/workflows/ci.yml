@@ -28,13 +28,15 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         run: >-
           uv run pytest
+          -n auto
+          --dist worksteal
           --cov=neuro_code
           --cov-report=term-missing
           --cov-fail-under=85
           --durations=25
       - name: Run the full suite
         if: matrix.os != 'ubuntu-latest' || matrix.python != '3.12'
-        run: uv run pytest --durations=25
+        run: uv run pytest -n auto --dist worksteal --durations=25
 
   terminal-smoke:
     strategy:
@@ -479,6 +481,14 @@ jobs:
               "neuro_code.providers.openai_compatible",
               "neuro_code.providers.openai_responses",
               "neuro_code.providers.xai_responses",
+              "neuro_code.bootstrap.composition_workflows",
+              "neuro_code.application.workflows.ultracode",
+              "neuro_code.application.workflows.agent_swarm",
+              "neuro_code.application.workflows.task_dag",
+              "neuro_code.application.workflows.leader",
+              "neuro_code.application.workflows.planner",
+              "neuro_code.application.workflows.result_adoption",
+              "neuro_code.application.workflows.writable_subagent",
           )
 
           def exists(name: str) -> bool:

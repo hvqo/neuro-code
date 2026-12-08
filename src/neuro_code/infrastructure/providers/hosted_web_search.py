@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -62,7 +63,7 @@ from neuro_code.infrastructure.web_search.deepseek import (
     DeepSeekSearchAdapter,
     is_official_deepseek_profile,
 )
-from neuro_code.shared.errors import ConfigurationError, ProviderError
+from neuro_code.shared.errors import ConfigurationError, ProviderError, ProviderFailureKind
 
 SIDE_CAR_SEARCH_SYSTEM_PROMPT = (
     "You are the web evidence backend for a coding agent. "
@@ -910,63 +911,93 @@ class ResponsesHostedWebSearchBackend:
     def _normalize_error(error: BaseException) -> WebSearchError:
         detail = " ".join(str(error).split())[:_MAX_FAILURE_DETAIL]
         lowered = detail.casefold()
-        if (
-            (
-                isinstance(error, ConfigurationError)
-                and any(word in lowered for word in ("credential", "api key", "authentication"))
-            )
-            or "401" in lowered
-            or "403" in lowered
-            or "unauthorized" in lowered
-        ):
-            code = WebSearchErrorCode.SEARCH_AUTHENTICATION
-        elif (
-            "429" in lowered
-            or "rate limit" in lowered
-            or "too many" in lowered
-            or "too_many" in lowered
-        ):
-            code = WebSearchErrorCode.SEARCH_RATE_LIMIT
-        elif any(
-            marker in lowered
-            for marker in (
-                "invalid_tool_input",
-                "query_too_long",
-                "request_too_large",
-                "max_uses_exceeded",
-            )
-        ):
-            code = WebSearchErrorCode.SEARCH_INVALID_REQUEST
-        elif "timeout" in lowered or "timed out" in lowered:
-            code = WebSearchErrorCode.SEARCH_UNAVAILABLE
-        elif "unsupported" in lowered or "not support" in lowered:
-            code = WebSearchErrorCode.SEARCH_UNSUPPORTED
-        elif (
-            any(
-                marker in lowered
-                for marker in (
-                    "connection error",
-                    "connection refused",
-                    "could not connect",
-                    "network is unreachable",
-                    "name or service not known",
-                    "temporary failure in name resolution",
-                    "502",
-                    "503",
-                    "504",
-                    "500",
+        http_status: int | None = None
+        if isinstance(error, ProviderError):
+            failure = error.failure
+            http_status = failure.status_code
+            kind = failure.kind
+            if kind in {
+                ProviderFailureKind.AUTHENTICATION,
+                ProviderFailureKind.AUTHORIZATION,
+            } or http_status in {401, 403}:
+                code = WebSearchErrorCode.SEARCH_AUTHENTICATION
+            elif kind is ProviderFailureKind.RATE_LIMIT or http_status == 429:
+                code = WebSearchErrorCode.SEARCH_RATE_LIMIT
+            elif kind is ProviderFailureKind.TIMEOUT or http_status in {408, 504}:
+                code = WebSearchErrorCode.SEARCH_TIMEOUT
+            elif (
+                kind
+                in {
+                    ProviderFailureKind.NETWORK,
+                    ProviderFailureKind.SERVER,
+                    ProviderFailureKind.MODEL_NOT_FOUND,
+                }
+                or (http_status is not None and 500 <= http_status <= 599)
+                or http_status in {404, 425}
+            ):
+                code = WebSearchErrorCode.SEARCH_UNAVAILABLE
+            elif kind in {
+                ProviderFailureKind.INVALID_REQUEST,
+                ProviderFailureKind.CONTEXT_OVERFLOW,
+            } or http_status in {400, 422}:
+                code = (
+                    WebSearchErrorCode.SEARCH_UNSUPPORTED
+                    if ("unsupported" in lowered or "not support" in lowered)
+                    else WebSearchErrorCode.SEARCH_INVALID_REQUEST
                 )
+            elif kind is ProviderFailureKind.PROTOCOL:
+                code = WebSearchErrorCode.SEARCH_MALFORMED_RESPONSE
+            elif (
+                kind is ProviderFailureKind.UNKNOWN
+                and http_status is None
+                and ("timeout" in lowered or "timed out" in lowered)
+            ):
+                code = WebSearchErrorCode.SEARCH_TIMEOUT
+            elif "unsupported" in lowered or "not support" in lowered:
+                code = WebSearchErrorCode.SEARCH_UNSUPPORTED
+            else:
+                code = WebSearchErrorCode.SEARCH_PROVIDER_ERROR
+            return WebSearchError(
+                code,
+                detail or "hosted search provider failed",
+                http_status=http_status,
             )
-            or "404" in lowered
-            or "408" in lowered
-            or "425" in lowered
-        ):
+        if isinstance(error, ConfigurationError):
+            if any(word in lowered for word in ("credential", "api key", "authentication")):
+                code = WebSearchErrorCode.SEARCH_AUTHENTICATION
+            elif "unsupported" in lowered or "not support" in lowered:
+                code = WebSearchErrorCode.SEARCH_UNSUPPORTED
+            else:
+                code = WebSearchErrorCode.SEARCH_INVALID_REQUEST
+        elif isinstance(error, TimeoutError):
+            code = WebSearchErrorCode.SEARCH_TIMEOUT
+        elif isinstance(error, OSError):
             code = WebSearchErrorCode.SEARCH_UNAVAILABLE
-        elif "400" in lowered or "invalid" in lowered or "bad request" in lowered:
-            code = WebSearchErrorCode.SEARCH_INVALID_REQUEST
         else:
             code = WebSearchErrorCode.SEARCH_PROVIDER_ERROR
-        return WebSearchError(code, detail or "hosted search provider failed")
+        return WebSearchError(
+            code,
+            detail or "hosted search provider failed",
+            http_status=http_status,
+        )
+
+    def _extract_captured_evidence(
+        self,
+        capture: _ResponseCapture,
+        request: WebSearchRequest,
+    ) -> tuple[str, tuple[WebSearchSource, ...], tuple[WebSearchCitation, ...], bool]:
+        if capture.response is None:
+            raise ProviderError("hosted search response did not expose structured evidence")
+        if not _has_completed_web_search_execution(capture.response):
+            raise WebSearchError(
+                WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
+                "hosted search provider returned no completed web_search_call",
+            )
+        return extract_web_search_evidence(
+            capture.response,
+            provider=self.provider_profile,
+            request=request,
+        )
 
     async def search(
         self,
@@ -992,7 +1023,7 @@ class ResponsesHostedWebSearchBackend:
                 )
             )
             completion: ModelCompleted | None = None
-            streamed_text = ""
+            streamed_parts: list[str] = []
             async for event in provider.stream(
                 context,
                 (),
@@ -1010,25 +1041,17 @@ class ResponsesHostedWebSearchBackend:
                             )
                         )
                 elif isinstance(event, ModelTextDelta):
-                    streamed_text += event.text
+                    streamed_parts.append(event.text)
                 elif isinstance(event, ModelCompleted):
                     completion = event
             if completion is None:
                 raise ProviderError("hosted search stream ended without completion")
-            if capture.response is None:
-                raise ProviderError("hosted search response did not expose structured evidence")
-            if not _has_completed_web_search_execution(capture.response):
-                raise WebSearchError(
-                    WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
-                    "hosted search provider returned no completed web_search_call",
-                )
-            evidence_text, sources, citations, truncated = extract_web_search_evidence(
-                capture.response,
-                provider=self.provider_profile,
-                request=request,
+            evidence_text, sources, citations, truncated = self._extract_captured_evidence(
+                capture,
+                request,
             )
             if not evidence_text:
-                evidence_text = completion.response_text or streamed_text
+                evidence_text = completion.response_text or "".join(streamed_parts)
             return WebSearchResult(
                 query=request.query,
                 evidence_text=evidence_text,
@@ -1066,83 +1089,23 @@ class AnthropicHostedWebSearchBackend(ResponsesHostedWebSearchBackend):
             )
         )
 
-    async def search(
+    def _extract_captured_evidence(
         self,
+        capture: _ResponseCapture,
         request: WebSearchRequest,
-        *,
-        event_sink: HostedWebSearchEventSink | None = None,
-    ) -> WebSearchResult:
-        if (
-            self._capabilities.status(ModelCapability.HOSTED_WEB_SEARCH)
-            is not CapabilityStatus.SUPPORTED
-        ):
+    ) -> tuple[str, tuple[WebSearchSource, ...], tuple[WebSearchCitation, ...], bool]:
+        if not capture.responses:
+            raise ProviderError("hosted search response did not expose structured evidence")
+        if not _has_completed_anthropic_web_search_execution(capture.responses):
             raise WebSearchError(
-                WebSearchErrorCode.SEARCH_UNSUPPORTED,
-                "hosted web search is not explicitly supported by this profile",
+                WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
+                "hosted search provider returned no completed Anthropic web_search call",
             )
-        capture = _ResponseCapture()
-        try:
-            provider = self._provider_factory(capture.observe, request)
-            context = _sidecar_context(
-                (
-                    Message(Role.SYSTEM, SIDE_CAR_SEARCH_SYSTEM_PROMPT),
-                    Message(Role.USER, _bounded_prompt(request)),
-                )
-            )
-            completion: ModelCompleted | None = None
-            streamed_text = ""
-            async for event in provider.stream(
-                context,
-                (),
-                tool_policy=ModelToolPolicy.ALLOWED,
-            ):
-                if isinstance(event, (ModelBackendToolStarted, ModelBackendToolCompleted)):
-                    if event_sink is not None:
-                        await event_sink(
-                            HostedWebSearchEvent(
-                                self.provider_profile,
-                                self.model,
-                                event.call_id,
-                                event.name,
-                                isinstance(event, ModelBackendToolCompleted),
-                            )
-                        )
-                elif isinstance(event, ModelTextDelta):
-                    streamed_text += event.text
-                elif isinstance(event, ModelCompleted):
-                    completion = event
-            if completion is None:
-                raise ProviderError("hosted search stream ended without completion")
-            if not capture.responses:
-                raise ProviderError("hosted search response did not expose structured evidence")
-            if not _has_completed_anthropic_web_search_execution(capture.responses):
-                raise WebSearchError(
-                    WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
-                    "hosted search provider returned no completed Anthropic web_search call",
-                )
-            evidence_text, sources, citations, truncated = extract_anthropic_web_search_evidence(
-                capture.responses,
-                provider=self.provider_profile,
-                request=request,
-            )
-            if not evidence_text:
-                evidence_text = completion.response_text or streamed_text
-            return WebSearchResult(
-                query=request.query,
-                evidence_text=evidence_text,
-                sources=sources,
-                citations=citations,
-                provider_profile=self.provider_profile,
-                model=self.model,
-                truncated=truncated,
-                metadata={"auxiliary": True, "source_count": len(sources)},
-            )
-        except asyncio.CancelledError:
-            raise
-        except WebSearchError:
-            raise
-        except (ConfigurationError, ProviderError, OSError, UnicodeError) as error:
-            raise self._normalize_error(error) from error
+        return extract_anthropic_web_search_evidence(
+            capture.responses,
+            provider=self.provider_profile,
+            request=request,
+        )
 
 
 class GeminiHostedWebSearchBackend(ResponsesHostedWebSearchBackend):
@@ -1164,95 +1127,67 @@ class GeminiHostedWebSearchBackend(ResponsesHostedWebSearchBackend):
             )
         )
 
-    async def search(
+    def _extract_captured_evidence(
         self,
+        capture: _ResponseCapture,
         request: WebSearchRequest,
-        *,
-        event_sink: HostedWebSearchEventSink | None = None,
-    ) -> WebSearchResult:
-        if (
-            self._capabilities.status(ModelCapability.HOSTED_WEB_SEARCH)
-            is not CapabilityStatus.SUPPORTED
-        ):
+    ) -> tuple[str, tuple[WebSearchSource, ...], tuple[WebSearchCitation, ...], bool]:
+        if capture.response is None:
+            raise ProviderError("hosted search response did not expose structured evidence")
+        if not _has_completed_gemini_google_search_execution(capture.response):
             raise WebSearchError(
-                WebSearchErrorCode.SEARCH_UNSUPPORTED,
-                "hosted web search is not explicitly supported by this profile",
+                WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
+                "hosted search provider returned no completed google_search result",
             )
-        capture = _ResponseCapture()
-        try:
-            provider = self._provider_factory(capture.observe, request)
-            context = _sidecar_context(
-                (
-                    Message(Role.SYSTEM, SIDE_CAR_SEARCH_SYSTEM_PROMPT),
-                    Message(Role.USER, _bounded_prompt(request)),
-                )
-            )
-            completion: ModelCompleted | None = None
-            streamed_text = ""
-            async for event in provider.stream(
-                context,
-                (),
-                tool_policy=ModelToolPolicy.ALLOWED,
-            ):
-                if isinstance(event, (ModelBackendToolStarted, ModelBackendToolCompleted)):
-                    if event_sink is not None:
-                        await event_sink(
-                            HostedWebSearchEvent(
-                                self.provider_profile,
-                                self.model,
-                                event.call_id,
-                                event.name,
-                                isinstance(event, ModelBackendToolCompleted),
-                            )
-                        )
-                elif isinstance(event, ModelTextDelta):
-                    streamed_text += event.text
-                elif isinstance(event, ModelCompleted):
-                    completion = event
-            if completion is None:
-                raise ProviderError("hosted search stream ended without completion")
-            if capture.response is None:
-                raise ProviderError("hosted search response did not expose structured evidence")
-            if not _has_completed_gemini_google_search_execution(capture.response):
-                raise WebSearchError(
-                    WebSearchErrorCode.SEARCH_PROVIDER_DID_NOT_SEARCH,
-                    "hosted search provider returned no completed google_search result",
-                )
-            evidence_text, sources, citations, truncated = extract_gemini_web_search_evidence(
-                capture.response,
-                provider=self.provider_profile,
-                request=request,
-            )
-            if not evidence_text:
-                evidence_text = completion.response_text or streamed_text
-            return WebSearchResult(
-                query=request.query,
-                evidence_text=evidence_text,
-                sources=sources,
-                citations=citations,
-                provider_profile=self.provider_profile,
-                model=self.model,
-                truncated=truncated,
-                metadata={"auxiliary": True, "source_count": len(sources)},
-            )
-        except asyncio.CancelledError:
-            raise
-        except WebSearchError:
-            raise
-        except (ConfigurationError, ProviderError, OSError, UnicodeError) as error:
-            raise self._normalize_error(error) from error
+        return extract_gemini_web_search_evidence(
+            capture.response,
+            provider=self.provider_profile,
+            request=request,
+        )
 
 
 class RoutedHostedWebSearchBackend:
     """Ordered Search Router over statically resolved executable candidates."""
 
-    def __init__(self, candidates: Sequence[HostedWebSearch]) -> None:
+    _DEFAULT_BASE_COOLDOWN_SECONDS = 30.0
+    _DEFAULT_MAX_COOLDOWN_SECONDS = 300.0
+
+    def __init__(
+        self,
+        candidates: Sequence[HostedWebSearch],
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        base_cooldown_seconds: float = _DEFAULT_BASE_COOLDOWN_SECONDS,
+        max_cooldown_seconds: float = _DEFAULT_MAX_COOLDOWN_SECONDS,
+    ) -> None:
         if not candidates:
             raise ValueError("hosted search failover requires candidates")
         self._candidates = tuple(candidates)
         self._active_index: int | None = None
-        self._unavailable_indices: set[int] = set()
+        self._clock = clock
+        self._base_cooldown_seconds = max(0.0, float(base_cooldown_seconds))
+        self._max_cooldown_seconds = max(self._base_cooldown_seconds, float(max_cooldown_seconds))
+        self._cooldown_until: dict[int, float] = {}
+        self._failure_counts: dict[int, int] = {}
         self._search_lock = asyncio.Lock()
+
+    def _is_in_cooldown(self, index: int, now: float) -> bool:
+        deadline = self._cooldown_until.get(index)
+        if deadline is None:
+            return False
+        if now < deadline:
+            return True
+        self._cooldown_until.pop(index, None)
+        return False
+
+    def _record_cooldown(self, index: int) -> None:
+        count = self._failure_counts.get(index, 0) + 1
+        self._failure_counts[index] = count
+        duration = min(
+            self._max_cooldown_seconds,
+            self._base_cooldown_seconds * (2 ** (count - 1)),
+        )
+        self._cooldown_until[index] = self._clock() + duration
 
     @property
     def provider_profile(self) -> str:
@@ -1317,10 +1252,11 @@ class RoutedHostedWebSearchBackend:
 
         # Re-evaluate routes from the configured priority order on each request.
         # A previously successful fallback must not permanently outrank a
-        # higher-priority route after a query-specific failure.
+        # higher-priority route after a transient or query-specific failure.
+        now = self._clock()
         for index, candidate in enumerate(self._candidates):
             route_name = self._route_name(candidate)
-            if index in self._unavailable_indices:
+            if self._is_in_cooldown(index, now):
                 record(WebSearchRouteTraceEvent(route_name, WebSearchRoutePhase.SKIPPED))
                 continue
             record(WebSearchRouteTraceEvent(route_name, WebSearchRoutePhase.SELECTED))
@@ -1341,16 +1277,20 @@ class RoutedHostedWebSearchBackend:
                 if error.code not in _FALLBACK_ERROR_CODES:
                     raise with_trace(error) from error
                 failures.append(error)
-                # DID_NOT_SEARCH describes this response, not route health. It
-                # is safe to fall back for this request, but the provider must
-                # be reconsidered on the next one.
-                if error.code in _ROUTE_UNAVAILABLE_ERROR_CODES:
-                    self._unavailable_indices.add(index)
+                # DID_NOT_SEARCH and HTTP 400/422 describe a request-level
+                # rejection rather than backend unavailability; never place
+                # the backend on cooldown for them.
+                if error.code in _ROUTE_UNAVAILABLE_ERROR_CODES and error.http_status not in {
+                    400,
+                    422,
+                }:
+                    self._record_cooldown(index)
+                now = self._clock()
                 next_index = next(
                     (
                         candidate_index
                         for candidate_index in range(index + 1, len(self._candidates))
-                        if candidate_index not in self._unavailable_indices
+                        if not self._is_in_cooldown(candidate_index, now)
                     ),
                     None,
                 )
@@ -1363,6 +1303,8 @@ class RoutedHostedWebSearchBackend:
                         )
                     )
                 continue
+            self._cooldown_until.pop(index, None)
+            self._failure_counts.pop(index, None)
             self._active_index = index
             record(
                 WebSearchRouteTraceEvent(

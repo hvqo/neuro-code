@@ -1090,6 +1090,238 @@ class WorkspaceUndoMutatorProbeTests(unittest.TestCase):
         self.assertEqual(terminal.wait_calls, 1)
         self.assertEqual(terminal.close_calls, 0)
 
+    def test_prepare_refreshes_source_grant_when_head_advances_after_commit(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="neuro-undo-refresh-") as directory:
+            root = Path(directory)
+            store = _MemorySessionStore()
+            service = _FakeCheckpointService(root)
+            coordinator = TurnWorkspaceCheckpointCoordinator(
+                checkpoint_service=service,  # type: ignore[arg-type]
+                store=store,  # type: ignore[arg-type]
+                source_workspace=root,
+            )
+            _run(coordinator.initialize())
+
+            new_head = "b" * 40
+            new_repo = replace(service.grant.repository, head_sha=new_head)
+            new_grant = SourceWorkspaceCheckpointGrant.issue(
+                new_repo,
+                path=service.root,
+                head_sha=new_head,
+                branch="main",
+                detached=False,
+            )
+            new_projection = replace(service.projection, head_sha=new_head)
+            new_checkpoint = SimpleNamespace(
+                checkpoint_id=CheckpointId("cp-after-commit"),
+                repository=new_repo,
+                canonical_path=service.root,
+                head_sha=new_head,
+                branch="main",
+                detached=False,
+                source_fingerprint=workspace_projection_fingerprint(new_grant, new_projection),
+            )
+            authorize_calls = 0
+
+            async def authorize_after_commit(path: Path) -> SourceWorkspaceCheckpointGrant:
+                nonlocal authorize_calls
+                assert path == service.root
+                authorize_calls += 1
+                service.grant = new_grant
+                service.projection = new_projection
+                service.checkpoint = new_checkpoint
+                return new_grant
+
+            async def ignored_with_head_check(
+                grant: SourceWorkspaceCheckpointGrant,
+                paths: tuple[str, ...],
+            ) -> tuple[str, ...]:
+                del paths
+                if grant.head_sha != new_head:
+                    raise WorkspaceCheckpointError(
+                        "source checkout HEAD changed",
+                        kind=CheckpointFailureKind.HEAD_MISMATCH,
+                    )
+                return ()
+
+            async def create_with_head_check(request: object) -> SimpleNamespace:
+                grant = request.worktree  # type: ignore[attr-defined]
+                if grant.head_sha != new_head:
+                    raise WorkspaceCheckpointError(
+                        "source checkout HEAD changed",
+                        kind=CheckpointFailureKind.HEAD_MISMATCH,
+                    )
+                service.create_calls += 1
+                return new_checkpoint
+
+            service.authorize_source_workspace = authorize_after_commit  # type: ignore[method-assign]
+            service.ignored_source_paths = ignored_with_head_check  # type: ignore[method-assign]
+            service.create = create_with_head_check  # type: ignore[method-assign]
+
+            _run(
+                coordinator.prepare(
+                    session_id="session-1",
+                    turn_id="turn-after-commit",
+                    plan=_plan(root),
+                    client_file_system=None,
+                    client_terminal=None,
+                )
+            )
+            _run(coordinator.seal_turn("session-1", "turn-after-commit"))
+            result = _run(coordinator.undo("session-1"))
+            self.assertEqual(authorize_calls, 1)
+            self.assertEqual(service.create_calls, 1)
+            self.assertIs(result.state, WorkspaceUndoState.ROLLED_BACK)
+            self.assertTrue(result.restored)
+
+    def test_pure_read_only_bash_classification_protects_undo_safely(self) -> None:
+        from neuro_code.domain.permissions.bash_commands import is_pure_read_only_bash_command
+
+        for safe in (
+            "git status",
+            "git diff HEAD",
+            "git log --oneline -n 5",
+            "ls -la",
+            "rg TODO src",
+            "cat README.md | head -n 10",
+            "pwd",
+        ):
+            with self.subTest(safe=safe):
+                self.assertTrue(is_pure_read_only_bash_command(safe))
+
+        for unsafe in (
+            "pytest tests/",
+            "ruff check --fix src",
+            "git commit -m test",
+            "echo hi > file.txt",
+            "git status && touch x",
+            "FOO=bar ls",
+            "rm -f tracked.py",
+        ):
+            with self.subTest(unsafe=unsafe):
+                self.assertFalse(is_pure_read_only_bash_command(unsafe))
+
+    def test_checkpoint_store_and_artifact_store_prune_respects_active_attempts(self) -> None:
+        from neuro_code.application.checkpoints.service import (
+            WorkspaceCheckpointApplicationService,
+        )
+        from neuro_code.domain.checkpoints import (
+            CheckpointState,
+            RollbackAttempt,
+            WorkspaceCheckpoint,
+        )
+        from neuro_code.domain.worktree import WorktreeId
+        from neuro_code.infrastructure.persistence.checkpoint_artifacts import (
+            LocalCheckpointArtifactStore,
+        )
+        from neuro_code.infrastructure.persistence.workspace_checkpoints import (
+            SqliteWorkspaceCheckpointStore,
+        )
+
+        async def scenario(
+            root: Path, state_dir: Path
+        ) -> tuple[list[CheckpointId], LocalCheckpointArtifactStore]:
+            store = SqliteWorkspaceCheckpointStore(state_dir / "checkpoints.db")
+            artifacts = LocalCheckpointArtifactStore(state_dir)
+            await store.initialize()
+            await artifacts.initialize()
+
+            repository = WorktreeRepositoryIdentity(
+                common_dir=root / ".git",
+                source_worktree=root,
+                git_dir=root / ".git",
+                head_sha="a" * 40,
+            )
+            grant = SourceWorkspaceCheckpointGrant.issue(
+                repository,
+                path=root,
+                head_sha="a" * 40,
+                branch="main",
+                detached=False,
+            )
+            projection = WorkspaceProjection(
+                head_sha="a" * 40,
+                branch="main",
+                detached=False,
+                index_bytes=b"idx",
+                entries=(),
+            )
+            fingerprint = workspace_projection_fingerprint(grant, projection)
+            created_ids: list[CheckpointId] = []
+            for idx in range(4):
+                cp_id = CheckpointId(f"cp-keep-{idx}")
+                created_ids.append(cp_id)
+                intent = WorkspaceCheckpoint(
+                    checkpoint_id=cp_id,
+                    worktree_id=WorktreeId(grant.worktree_id.value),
+                    repository=repository,
+                    canonical_path=root,
+                    head_sha="a" * 40,
+                    branch="main",
+                    detached=False,
+                    created_at=datetime(2026, 1, 1, 0, idx, tzinfo=UTC),
+                    source_fingerprint=fingerprint,
+                    artifact_path=artifacts.path_for(cp_id),
+                    artifact_sha256="0" * 64,
+                    artifact_bytes=0,
+                    artifact_file_count=0,
+                    state=CheckpointState.CAPTURING,
+                )
+                await store.insert_capturing(intent)
+                published = await artifacts.publish(intent, projection)
+                await store.compare_and_transition_checkpoint(
+                    replace(published, state=CheckpointState.READY),
+                    expected_version=0,
+                    expected_state=CheckpointState.CAPTURING,
+                )
+
+            await store.start_attempt(
+                RollbackAttempt(
+                    attempt_id=RollbackAttemptId("rb-active-1"),
+                    checkpoint_id=created_ids[0],
+                    worktree_id=grant.worktree_id,
+                    state=RollbackState.STARTED,
+                    started_at=datetime(2026, 1, 1, 1, 0, tzinfo=UTC),
+                    completed_at=None,
+                    expected_fingerprint=fingerprint,
+                    owner_pid=None,
+                    owner_token="owner-test",
+                )
+            )
+
+            class _FakeGit:
+                async def git_version(self) -> tuple[int, int, int]:
+                    return (2, 44, 0)
+
+            class _FakeWorktrees:
+                async def initialize(self) -> None:
+                    return
+
+            service = WorkspaceCheckpointApplicationService(
+                git=_FakeGit(),  # type: ignore[arg-type]
+                workspace_git=SimpleNamespace(),  # type: ignore[arg-type]
+                worktrees=_FakeWorktrees(),  # type: ignore[arg-type]
+                state=SimpleNamespace(),  # type: ignore[arg-type]
+                checkpoints=store,
+                artifacts=artifacts,
+                max_retained_checkpoints=2,
+            )
+            await service.initialize()
+            pruned = await service.prune()
+            self.assertEqual(pruned, (created_ids[1],))
+            self.assertIsNotNone(await store.get(created_ids[0]))
+            self.assertIsNone(await store.get(created_ids[1]))
+            return created_ids, artifacts
+
+        with tempfile.TemporaryDirectory(prefix="neuro-checkpoint-prune-") as directory:
+            root = Path(directory).resolve()
+            state_dir = root / "state"
+            created_ids, artifacts = _run(scenario(root, state_dir))  # type: ignore[misc]
+            self.assertFalse(artifacts.path_for(created_ids[1]).exists())
+            self.assertTrue(artifacts.path_for(created_ids[0]).exists())
+            self.assertTrue(artifacts.path_for(created_ids[2]).exists())
+            self.assertTrue(artifacts.path_for(created_ids[3]).exists())
+
 
 class _ProbeBackgroundManager:
     def __init__(self, snapshots: tuple[object, ...]) -> None:

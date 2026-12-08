@@ -9,7 +9,6 @@ without making the runtime depend on untyped event payloads.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 from collections.abc import Callable, Mapping, Sequence
@@ -39,6 +38,7 @@ from neuro_code.domain.execution import (
     ToolCallCount,
     ToolInteractionFingerprint,
 )
+from neuro_code.shared.primitives import sha256_hex as _sha256
 from neuro_code.shared.redaction import redact_sensitive_text
 
 MAX_OBSERVATION_SUMMARY_BYTES = 512
@@ -103,10 +103,6 @@ def _validate_token_name(value: object, *, field_name: str) -> str:
     ):
         raise ValueError(f"{field_name} must be a non-empty safe name")
     return value
-
-
-def _sha256(payload: str) -> str:
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _safe_text(value: str, *, redaction_values: Sequence[str] = ()) -> str:
@@ -586,6 +582,8 @@ class _RecoveryState:
     signature: str
     cycle_period: int | None
     start_tool_call_count: int
+    start_model_requests: int
+    post_replan_tool_call_baseline: int | None = None
 
 
 class SupervisionObserver(Protocol):
@@ -671,6 +669,15 @@ class AgentExecutionSupervisor:
     @property
     def mode(self) -> SupervisionMode:
         return self._mode
+
+    def apply_budget_override(self, budget: ExecutionBudget) -> None:
+        """Apply an explicit per-turn budget override before ``start_turn``."""
+
+        if not isinstance(budget, ExecutionBudget):
+            raise TypeError("budget must be an ExecutionBudget")
+        if self._snapshot is not None:
+            raise RuntimeError("cannot override budget after supervisor turn has started")
+        self._budget = budget
 
     def budget_usage(self, *, include_model_reserve: bool = False) -> ExecutionBudgetUsage:
         """Return a live, non-sensitive projection of ordinary-turn budget use.
@@ -760,6 +767,15 @@ class AgentExecutionSupervisor:
             return decision
         counters = replace(snapshot.counters, model_requests=snapshot.counters.model_requests + 1)
         self._replace_snapshot(counters=counters)
+        if (
+            self._recovery_state is not None
+            and self._recovery_state.post_replan_tool_call_baseline is None
+            and counters.model_requests > self._recovery_state.start_model_requests
+        ):
+            self._recovery_state = replace(
+                self._recovery_state,
+                post_replan_tool_call_baseline=counters.tool_calls_executed,
+            )
         return decision
 
     def observe_model_completion(
@@ -1117,9 +1133,22 @@ class AgentExecutionSupervisor:
         snapshot = self._require_started()
         prior = self._recovery_state
         if prior is not None:
+            # Wait until the model has actually seen the REPLAN guidance and
+            # entered a subsequent model step before counting recovery calls;
+            # remaining calls in the same batch must not immediately trigger MARK_STUCK.
+            if (
+                prior.post_replan_tool_call_baseline is None
+                or snapshot.counters.model_requests <= prior.start_model_requests
+            ):
+                return self._continue_decision(
+                    replan_attempted=self._replan_count > 0,
+                    replan_count=self._replan_count,
+                    cycle_period=prior.cycle_period,
+                    progress_since_replan=self._progress_since_replan,
+                )
             required_strategy_calls = prior.cycle_period or 1
             if (
-                snapshot.counters.tool_calls_executed - prior.start_tool_call_count
+                snapshot.counters.tool_calls_executed - prior.post_replan_tool_call_baseline
                 < required_strategy_calls
             ):
                 return self._continue_decision(
@@ -1144,6 +1173,7 @@ class AgentExecutionSupervisor:
             signature,
             cycle_period,
             snapshot.counters.tool_calls_executed,
+            snapshot.counters.model_requests,
         )
         return self._replan(
             code,

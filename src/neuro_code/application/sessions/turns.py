@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -17,7 +17,6 @@ from neuro_code.domain.execution import (
     TurnSource,
     VerificationRequirementsSnapshot,
 )
-from neuro_code.shared.errors import ConfigurationError
 
 if TYPE_CHECKING:
     from neuro_code.application.runtime.agent import AgentRunResult, EventSink
@@ -96,14 +95,8 @@ class SessionTurnRunner(Protocol):
         cancellation_policy: TurnCancellationPolicy = TurnCancellationPolicy.RETAIN,
         turn_source: TurnSource = TurnSource.USER,
         turn_id: str | None = None,
-        ultracode_execution_id: str | None = None,
         verification_requirements: VerificationRequirementsSnapshot | None = None,
     ) -> AgentRunResult: ...
-
-
-type UltracodeDelegate = Callable[
-    ["RunTurnRequest", "EventSink | None"], "Awaitable[AgentRunResult]"
-]
 
 
 class SessionTurnService:
@@ -112,16 +105,10 @@ class SessionTurnService:
     将回合契约绑定到现有会话运行器.
     """
 
-    __slots__ = ("_runner", "_ultracode_delegate")
+    __slots__ = ("_runner",)
 
-    def __init__(
-        self,
-        runner: SessionTurnRunner,
-        *,
-        ultracode_delegate: UltracodeDelegate | None = None,
-    ) -> None:
+    def __init__(self, runner: SessionTurnRunner) -> None:
         self._runner = runner
-        self._ultracode_delegate = ultracode_delegate
 
     @property
     def session_id(self) -> str | None:
@@ -145,11 +132,6 @@ class SessionTurnService:
             and self._runner.session_id != request.expected_session_id
         ):
             raise ValueError("conversation runner is bound to a different session")
-        effort = getattr(self._runner, "reasoning_effort", None)
-        if request.turn_source is TurnSource.USER and effort is ReasoningEffort.ULTRACODE:
-            if self._ultracode_delegate is None:
-                raise ConfigurationError("Ultracode delegation entry is not configured")
-            return await self._ultracode_delegate(request, sink)
         effective_requirements = request.verification_requirements
         if (
             effective_requirements is None
@@ -172,4 +154,4 @@ class SessionTurnService:
         )
 
 
-__all__ = ["RunTurnRequest", "SessionTurnRunner", "SessionTurnService", "UltracodeDelegate"]
+__all__ = ["RunTurnRequest", "SessionTurnRunner", "SessionTurnService"]

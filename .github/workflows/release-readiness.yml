@@ -52,8 +52,7 @@ jobs:
           $cases = @(
             @{ Name = "same-id creation"; Test = "tests/test_worktrees.py::WorktreeApplicationTests::test_cross_process_same_id_creation_has_one_insert_only_owner"; Repetitions = 30 },
             @{ Name = "same-path claim"; Test = "tests/test_worktrees.py::WorktreeApplicationTests::test_cross_process_same_path_claim_is_unique"; Repetitions = 30 },
-            @{ Name = "simultaneous remove"; Test = "tests/test_worktrees.py::WorktreeApplicationTests::test_cross_process_simultaneous_remove_never_leaves_failed_regression"; Repetitions = 30 },
-            @{ Name = "bounded writable DAG"; Test = "tests/test_writable_subagent.py::WritableApplicationTests::test_independent_compositions_never_oversubscribe_bounded_dag"; Repetitions = 10 }
+            @{ Name = "simultaneous remove"; Test = "tests/test_worktrees.py::WorktreeApplicationTests::test_cross_process_simultaneous_remove_never_leaves_failed_regression"; Repetitions = 30 }
           )
           foreach ($case in $cases) {
             for ($iteration = 1; $iteration -le [int]$case.Repetitions; $iteration++) {
@@ -95,4 +94,3 @@ jobs:
           run_case "same-id creation" 20 "tests/test_worktrees.py::WorktreeApplicationTests::test_cross_process_same_id_creation_has_one_insert_only_owner"
           run_case "same-path claim" 20 "tests/test_worktrees.py::WorktreeApplicationTests::test_cross_process_same_path_claim_is_unique"
           run_case "simultaneous remove" 20 "tests/test_worktrees.py::WorktreeApplicationTests::test_cross_process_simultaneous_remove_never_leaves_failed_regression"
-          run_case "bounded writable DAG" 3 "tests/test_writable_subagent.py::WritableApplicationTests::test_independent_compositions_never_oversubscribe_bounded_dag"

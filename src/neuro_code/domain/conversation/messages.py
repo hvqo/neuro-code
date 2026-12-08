@@ -50,8 +50,6 @@ class SyntheticReason(StrEnum):
     AVAILABLE_SKILLS = "available-skills"
     PROJECT_MEMORY_INDEX = "project-memory-index"
     WORKING_SET = "working-set"
-    PARENT_RELAY = "parent-relay"
-    DAG_PREDECESSOR_RESULTS = "dag-predecessor-results"
     COMPACTION_SUMMARY = "compaction-summary"
     RUNTIME_PLAN = "runtime-plan"
     RUNTIME_BUDGET = "runtime-budget"

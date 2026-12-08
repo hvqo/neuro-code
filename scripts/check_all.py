@@ -6,8 +6,9 @@
 
 Usage::
 
-    uv run python scripts/check_all.py            # every check
+    uv run python scripts/check_all.py            # every check (parallel pytest when xdist is installed)
     uv run python scripts/check_all.py --quick    # skip the slow test run and build
+    uv run python scripts/check_all.py --serial   # run pytest sequentially without xdist
     uv run python scripts/check_all.py --no-uv    # skip uv-only steps (sandboxes)
 
 Steps run in the documented order and stop at the first failure unless
@@ -17,6 +18,7 @@ reason, when ``uv`` is unavailable or ``--no-uv`` is given; CI still runs them.
 
 from __future__ import annotations
 
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -42,7 +44,15 @@ class Step:
     needs_path: str | None = None
 
 
-def _steps(python: str) -> tuple[Step, ...]:
+def _pytest_command(python: str, *, serial: bool = False) -> tuple[str, ...]:
+    command: list[str] = [python, "-m", "pytest"]
+    if not serial and importlib.util.find_spec("xdist") is not None:
+        command.extend(("-n", "auto", "--dist", "worksteal"))
+    command.extend(("--cov=neuro_code", "--cov-report=term-missing"))
+    return tuple(command)
+
+
+def _steps(python: str, *, serial: bool = False) -> tuple[Step, ...]:
     """Return the completion checks in their documented order."""
 
     return (
@@ -59,7 +69,7 @@ def _steps(python: str) -> tuple[Step, ...]:
         Step("mypy", (python, "-m", "mypy")),
         Step(
             "pytest",
-            (python, "-m", "pytest", "--cov=neuro_code", "--cov-report=term-missing"),
+            _pytest_command(python, serial=serial),
             slow=True,
         ),
         Step("build", ("uv", "build"), slow=True, requires="uv"),
@@ -81,15 +91,18 @@ def main(argv: list[str] | None = None) -> int:
     quick = "--quick" in arguments
     keep_going = "--keep-going" in arguments
     no_uv = "--no-uv" in arguments
+    serial = "--serial" in arguments
     unknown = [
-        argument for argument in arguments if argument not in {"--quick", "--keep-going", "--no-uv"}
+        argument
+        for argument in arguments
+        if argument not in {"--quick", "--keep-going", "--no-uv", "--serial"}
     ]
     if unknown:
         print(f"unknown option(s): {' '.join(unknown)}", file=sys.stderr)
         print(__doc__, file=sys.stderr)
         return 2
 
-    steps = _steps(sys.executable)
+    steps = _steps(sys.executable, serial=serial)
     results: list[tuple[str, str]] = []
     for index, step in enumerate(steps):
         if quick and step.slow:

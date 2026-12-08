@@ -25,12 +25,14 @@ from neuro_code.infrastructure.sandbox.windows_sandbox_accounts import (
     WindowsLocalUserFacts,
 )
 from neuro_code.infrastructure.sandbox.windows_sandbox_acl import (
+    INHERIT_TO_CHILDREN,
     READ_ACCESS_MASK,
     InMemoryWindowsAclApi,
+    WindowsAclError,
     WindowsFilesystemSetupPlan,
     WindowsManagedAce,
     WindowsManagedAceKind,
-    plan_restricting_boundary_denies,
+    _NativeWindowsNullDeviceApi,
     plan_windows_filesystem_authority,
 )
 from neuro_code.infrastructure.sandbox.windows_sandbox_diagnostics import (
@@ -478,6 +480,7 @@ class WindowsSandboxSetupAuthorityTests(unittest.TestCase):
     @staticmethod
     def _native_firewall_payload() -> dict[str, object]:
         return {
+            "FirewallEnabled": True,
             "Direction": "Outbound",
             "Action": "Block",
             "Enabled": "True",
@@ -535,6 +538,12 @@ class WindowsSandboxSetupAuthorityTests(unittest.TestCase):
         address_drift = self._native_firewall_payload()
         address_drift["RemoteAddress"] = ["1.1.1.1"]
         self.assertFalse(self._native_firewall_api_for_payload(address_drift).rule_exists(rule))
+        disabled_profile = self._native_firewall_payload()
+        disabled_profile["FirewallEnabled"] = False
+        self.assertFalse(self._native_firewall_api_for_payload(disabled_profile).rule_exists(rule))
+        missing_profile = self._native_firewall_payload()
+        del missing_profile["FirewallEnabled"]
+        self.assertFalse(self._native_firewall_api_for_payload(missing_profile).rule_exists(rule))
 
     def test_plan_has_write_read_and_sensitive_deny_roles(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -621,72 +630,118 @@ class WindowsSandboxSetupAuthorityTests(unittest.TestCase):
                 {entry.path for entry in credential_denies},
             )
 
-    def test_boundary_deny_plan_protects_existing_siblings_without_authorized_roots(self) -> None:
+    def test_setup_does_not_mutate_unrelated_sibling_directories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             request = self._request(directory)
-            outside = root / "outside"
-            outside_file = root / "outside-file.txt"
+            outside = root / "unrelated-sibling-repo"
+            outside_file = root / "unrelated-sibling.txt"
             outside.mkdir()
             outside_file.write_text("fixture", encoding="utf-8")
-            entries = plan_restricting_boundary_denies(
-                request,
-                SyntheticWindowsSid.from_components((1, 2, 3, 4)),
-            )
-            self.assertEqual(
-                tuple(entry.path for entry in entries),
-                (
-                    outside.resolve(strict=False),
-                    outside_file.resolve(strict=False),
-                ),
-            )
-            self.assertTrue(
-                all(
-                    entry.kind is WindowsManagedAceKind.RESTRICTING_WRITE_DENY
-                    and isinstance(entry.sid, SyntheticWindowsSid)
-                    and entry.is_deny
-                    for entry in entries
-                )
-            )
-            inheritance_by_path = {entry.path: entry.inheritance for entry in entries}
-            self.assertEqual(inheritance_by_path[outside.resolve(strict=False)], 0x00000003)
-            self.assertEqual(inheritance_by_path[outside_file.resolve(strict=False)], 0)
+            authority, acl, _, _ = self._authority(directory)
+            snapshot = authority.setup(request)
+            self.assertEqual(snapshot.state, WindowsSandboxSetupState.READY)
+            self.assertNotIn(outside.resolve(strict=False), acl.entries)
+            self.assertNotIn(outside_file.resolve(strict=False), acl.entries)
+            touched_paths = {call[0] for call in acl.calls}
+            self.assertNotIn(outside.resolve(strict=False), touched_paths)
+            self.assertNotIn(outside_file.resolve(strict=False), touched_paths)
 
-    def test_boundary_deny_reinspection_keeps_known_files_and_ignores_new_files(self) -> None:
+    def test_sensitive_read_deny_sets_inheritance_for_directories_and_zero_for_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            workspace = root / "workspace"
+            secret_dir = workspace / ".secrets"
+            secret_file = workspace / ".env"
+            secret_dir.mkdir(parents=True)
+            secret_file.write_text("TOKEN=1", encoding="utf-8")
+            request = WindowsSandboxSetupRequest(
+                installation_root=root / "installation",
+                read_roots=(workspace,),
+                writable_roots=(workspace,),
+                sensitive_read_paths=(secret_dir, secret_file),
+            )
+            account_sids = (
+                WindowsAccountSid("S-1-5-21-100-200-300-2000"),
+                WindowsAccountSid("S-1-5-21-100-200-300-2001"),
+            )
+            plan = plan_windows_filesystem_authority(
+                request,
+                SyntheticWindowsSid.from_components((1, 2, 3, 4)),
+                read_user_sids=account_sids,
+                write_user_sids=account_sids,
+            )
+            sensitive_entries = [
+                entry
+                for entry in plan.entries
+                if entry.kind is WindowsManagedAceKind.SENSITIVE_READ_DENY
+            ]
+            by_path = {entry.path: entry.inheritance for entry in sensitive_entries}
+            self.assertEqual(by_path[secret_dir.resolve(strict=False)], INHERIT_TO_CHILDREN)
+            self.assertEqual(by_path[secret_file.resolve(strict=False)], 0)
+
+    def test_setup_hardens_installation_root_acl_before_saving_credentials(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
             request = self._request(directory)
-            outside = root / "outside"
-            known_file = root / "known-file.txt"
-            transient_file = root / "transient-helper.py"
-            new_directory = root / "new-outside"
-            outside.mkdir()
-            known_file.write_text("fixture", encoding="utf-8")
-            initial = plan_restricting_boundary_denies(
-                request,
-                SyntheticWindowsSid.from_components((1, 2, 3, 4)),
-            )
-            transient_file.write_text("marker", encoding="utf-8")
-            new_directory.mkdir()
-            reinspected = plan_restricting_boundary_denies(
-                request,
-                SyntheticWindowsSid.from_components((1, 2, 3, 4)),
-                existing_boundary_paths=tuple(entry.path for entry in initial),
-            )
+            authority, acl, _, store = self._authority(directory)
+            events: list[str] = []
+            original_reconcile = acl.reconcile
+            original_save = store.save
+
+            def tracked_reconcile(path, *, desired, remove):  # type: ignore[no-untyped-def]
+                if path.expanduser().resolve(strict=False) == request.installation_root:
+                    events.append("acl_private_root")
+                return original_reconcile(path, desired=desired, remove=remove)
+
+            def tracked_save(plaintext: bytes) -> None:
+                events.append("store_save")
+                return original_save(plaintext)
+
+            acl.reconcile = tracked_reconcile  # type: ignore[method-assign]
+            store.save = tracked_save  # type: ignore[method-assign]
+            authority.setup(request)
+            self.assertGreaterEqual(len(events), 2)
+            self.assertEqual(events[0], "acl_private_root")
+            self.assertEqual(events[1], "store_save")
+
+    def test_inspect_catches_windows_acl_error_and_reports_needs_repair(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            request = self._request(directory)
+            authority, acl, _, _ = self._authority(directory)
+            authority.setup(request)
+            acl.matches = mock.Mock(side_effect=WindowsAclError("access denied"))  # type: ignore[method-assign]
             self.assertEqual(
-                {entry.path for entry in reinspected},
-                {
-                    outside.resolve(strict=False),
-                    known_file.resolve(strict=False),
-                    new_directory.resolve(strict=False),
-                },
+                authority.inspect(request).state,
+                WindowsSandboxSetupState.NEEDS_REPAIR,
             )
-            self.assertNotIn(
-                transient_file.resolve(strict=False), {entry.path for entry in reinspected}
-            )
-            inheritance_by_path = {entry.path: entry.inheritance for entry in reinspected}
-            self.assertEqual(inheritance_by_path[known_file.resolve(strict=False)], 0)
-            self.assertEqual(inheritance_by_path[new_directory.resolve(strict=False)], 0x00000003)
+
+    def test_null_device_open_uses_read_control_for_inspection_and_write_dac_for_reconcile(
+        self,
+    ) -> None:
+        api = object.__new__(_NativeWindowsNullDeviceApi)
+        requested_masks: list[int] = []
+
+        def fake_create_file(
+            name: object,
+            desired_access: int,
+            share_mode: int,
+            security_attrs: object,
+            creation_disposition: int,
+            flags: int,
+            template: object,
+        ) -> int:
+            del name, share_mode, security_attrs, creation_disposition, flags, template
+            requested_masks.append(desired_access)
+            return 42
+
+        api._create_file = fake_create_file  # type: ignore[assignment]
+        self.assertEqual(api._open(write=False), 42)
+        self.assertEqual(api._open(write=True), 42)
+        self.assertEqual(requested_masks[0], _NativeWindowsNullDeviceApi._READ_CONTROL)
+        self.assertEqual(
+            requested_masks[1],
+            _NativeWindowsNullDeviceApi._READ_CONTROL | _NativeWindowsNullDeviceApi._WRITE_DAC,
+        )
 
     def test_setup_creates_dedicated_identities_with_one_persistent_write_sid(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

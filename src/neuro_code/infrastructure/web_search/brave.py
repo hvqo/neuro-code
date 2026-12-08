@@ -267,8 +267,13 @@ class BraveWebSearchBackend:
                                 if diagnostic
                                 else ""
                             )
+                            error_code = (
+                                WebSearchErrorCode.SEARCH_INVALID_REQUEST
+                                if response.status_code in {400, 422}
+                                else WebSearchErrorCode.SEARCH_UNAVAILABLE
+                            )
                             raise WebSearchError(
-                                WebSearchErrorCode.SEARCH_UNAVAILABLE,
+                                error_code,
                                 f"Brave Search returned HTTP {response.status_code}{detail}",
                                 http_status=response.status_code,
                             )

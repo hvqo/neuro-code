@@ -266,7 +266,7 @@ class LocalWorkspaceAccess:
         except (OSError, RuntimeError) as error:
             raise ValueError("local workspace access path must be resolvable") from error
         object.__setattr__(self, "path", canonical_path)
-        if canonical_path == Path("/"):
+        if canonical_path == canonical_path.parent:
             raise ValueError("local workspace access path must not be the filesystem root")
         if not isinstance(self.mode, LocalWorkspaceAccessMode):
             raise TypeError("local workspace access mode must be canonical")
@@ -606,3 +606,52 @@ class LocalProcessSandbox(Protocol):
         on_eof: TerminalEofHandler,
         on_error: TerminalErrorHandler,
     ) -> TerminalPlatformSession: ...
+
+
+class SandboxAdminAction(StrEnum):
+    """CLI administration actions for OS sandbox prerequisites."""
+
+    STATUS = "status"
+    SETUP = "setup"
+    REPAIR = "repair"
+    CLEANUP = "cleanup"
+
+
+@dataclass(frozen=True, slots=True)
+class SandboxAdminReport:
+    """Non-secret status and diagnostics returned by ``neuro sandbox``."""
+
+    action: SandboxAdminAction
+    platform: str
+    backend: str
+    state: str
+    ready: bool
+    workspace: Path
+    installation_root: Path | None = None
+    is_administrator: bool | None = None
+    requires_administrator: bool = False
+    firewall_profiles_enabled: bool | None = None
+    offline_firewall_enabled: bool | None = None
+    managed_ace_count: int = 0
+    details: tuple[str, ...] = ()
+    next_steps: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "action": self.action.value,
+            "platform": self.platform,
+            "backend": self.backend,
+            "state": self.state,
+            "ready": self.ready,
+            "workspace": str(self.workspace),
+            "installation_root": (
+                str(self.installation_root) if self.installation_root is not None else None
+            ),
+            "is_administrator": self.is_administrator,
+            "requires_administrator": self.requires_administrator,
+            "firewall_profiles_enabled": self.firewall_profiles_enabled,
+            "offline_firewall_enabled": self.offline_firewall_enabled,
+            "managed_ace_count": self.managed_ace_count,
+            "details": list(self.details),
+            "next_steps": list(self.next_steps),
+        }

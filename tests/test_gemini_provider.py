@@ -339,6 +339,63 @@ class GeminiProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("systemInstruction", body)
         self.assertNotIn("tools", body)
 
+    def test_tool_schema_is_normalized_to_gemini_subset(self) -> None:
+        provider = GeminiProvider(
+            model="gemini-2.5-pro",
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            api_key="key",
+        )
+        tool = ToolDefinition(
+            "complex_tool",
+            "Tool with JSON Schema 2020-12 constructs",
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$defs": {
+                    "Range": {
+                        "type": "object",
+                        "properties": {
+                            "start": {"type": "integer", "exclusiveMinimum": 0, "default": 1},
+                        },
+                        "additionalProperties": False,
+                    }
+                },
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "path": {"type": ["string", "null"], "examples": ["a.py"]},
+                    "mode": {
+                        "anyOf": [{"type": "string", "enum": ["fast", "deep"]}, {"type": "null"}],
+                        "description": "Execution mode",
+                    },
+                    "format": {"const": "json"},
+                    "range": {"$ref": "#/$defs/Range"},
+                    "items": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["path", "missing_field"],
+            },
+        )
+        body = provider._request_body((Message(Role.USER, "go"),), (tool,))
+        params = body["tools"][0]["functionDeclarations"][0]["parameters"]
+        self.assertNotIn("$schema", params)
+        self.assertNotIn("$defs", params)
+        self.assertNotIn("additionalProperties", params)
+        self.assertEqual(params["properties"]["path"], {"type": "string", "nullable": True})
+        self.assertEqual(
+            params["properties"]["mode"],
+            {
+                "type": "string",
+                "enum": ["fast", "deep"],
+                "nullable": True,
+                "description": "Execution mode",
+            },
+        )
+        self.assertEqual(params["properties"]["format"], {"type": "string", "enum": ["json"]})
+        self.assertEqual(
+            params["properties"]["range"],
+            {"type": "object", "properties": {"start": {"type": "integer"}}},
+        )
+        self.assertEqual(params["required"], ["path"])
+
 
 if __name__ == "__main__":
     unittest.main()

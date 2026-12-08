@@ -213,6 +213,7 @@ class AcpTransportTests(unittest.IsolatedAsyncioTestCase):
                 "127.0.0.1",
                 8765,
                 {
+                    "origins": transport.ALLOWED_WEBSOCKET_ORIGINS,
                     "max_size": transport.ACP_STDIO_BUFFER_LIMIT_BYTES,
                     "max_queue": 16,
                 },
@@ -353,6 +354,206 @@ class AcpTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(transport._WebSocketWriter.__module__, transport.__name__)
         self.assertEqual(transport.serve_stdio.__module__, transport.__name__)
         self.assertEqual(transport.serve_websocket.__module__, transport.__name__)
+
+    async def test_real_sdk_connection_supports_all_client_methods_over_in_memory_streams(
+        self,
+    ) -> None:
+        import json
+
+        class _PipeWriter:
+            def __init__(self, target: asyncio.StreamReader) -> None:
+                self._target = target
+                self._closed = False
+
+            def write(self, data: bytes) -> None:
+                if self._closed:
+                    raise ConnectionError("closed")
+                self._target.feed_data(data)
+
+            async def drain(self) -> None:
+                await asyncio.sleep(0)
+
+            def close(self) -> None:
+                if not self._closed:
+                    self._closed = True
+                    self._target.feed_eof()
+
+            async def wait_closed(self) -> None:
+                return
+
+            def is_closing(self) -> bool:
+                return self._closed
+
+            def get_extra_info(self, name: str, default: object = None) -> object:
+                del name
+                return default
+
+        client_to_agent = asyncio.StreamReader(limit=transport.ACP_STDIO_BUFFER_LIMIT_BYTES)
+        agent_to_client = asyncio.StreamReader(limit=transport.ACP_STDIO_BUFFER_LIMIT_BYTES)
+        agent_writer = _PipeWriter(agent_to_client)
+        client_writer = _PipeWriter(client_to_agent)
+        agent = _FakeAgent()
+        connection = transport._AcpSdkConnection(
+            agent,
+            agent_writer,  # type: ignore[arg-type]
+            client_to_agent,
+        )
+        self.assertEqual(agent.connections, [connection])
+
+        seen_methods: list[str] = []
+
+        async def client_peer() -> None:
+            while True:
+                raw = await agent_to_client.readline()
+                if not raw:
+                    break
+                msg = json.loads(raw.decode("utf-8"))
+                method = msg.get("method")
+                request_id = msg.get("id")
+                seen_methods.append(str(method))
+                if request_id is None:
+                    continue
+                if method == "fs/read_text_file":
+                    result: object = {"content": "hello-from-client"}
+                elif method == "fs/write_text_file":
+                    result = {}
+                elif method == "terminal/create":
+                    result = {"terminalId": "term-42"}
+                elif method == "terminal/output":
+                    result = {"output": "ok\n", "truncated": False}
+                elif method == "terminal/wait_for_exit":
+                    result = {"exitCode": 0}
+                elif method in {"terminal/kill", "terminal/release"}:
+                    result = {}
+                elif method == "_neuro-code/test":
+                    result = {"echoed": msg.get("params", {}).get("ping")}
+                else:
+                    result = {}
+                response = {"jsonrpc": "2.0", "id": request_id, "result": result}
+                client_writer.write((json.dumps(response) + "\n").encode("utf-8"))
+                await client_writer.drain()
+
+        listen_task = asyncio.create_task(connection.listen())
+        peer_task = asyncio.create_task(client_peer())
+        try:
+            read_resp = await connection.read_text_file("s1", "/tmp/a.txt", line=1, limit=10)
+            self.assertEqual(read_resp.content, "hello-from-client")
+            await connection.write_text_file("s1", "/tmp/a.txt", "updated")
+            created = await connection.create_terminal("s1", "echo", args=["hi"])
+            self.assertEqual(created.terminal_id, "term-42")
+            output = await connection.terminal_output("s1", "term-42")
+            self.assertEqual(output.output, "ok\n")
+            exited = await connection.wait_for_terminal_exit("s1", "term-42")
+            self.assertEqual(exited.exit_code, 0)
+            await connection.kill_terminal("s1", "term-42")
+            await connection.release_terminal("s1", "term-42")
+            ext_resp = await connection.ext_method("neuro-code/test", {"ping": "pong"})
+            self.assertEqual(ext_resp, {"echoed": "pong"})
+        finally:
+            client_writer.close()
+            agent_writer.close()
+            await connection.close()
+            await asyncio.gather(listen_task, peer_task, return_exceptions=True)
+
+        self.assertEqual(
+            seen_methods,
+            [
+                "fs/read_text_file",
+                "fs/write_text_file",
+                "terminal/create",
+                "terminal/output",
+                "terminal/wait_for_exit",
+                "terminal/kill",
+                "terminal/release",
+                "_neuro-code/test",
+            ],
+        )
+
+    async def test_real_loopback_websocket_emits_bound_port_sends_text_and_validates_origin(
+        self,
+    ) -> None:
+        import json
+
+        from websockets.asyncio.client import connect
+        from websockets.exceptions import InvalidStatus
+
+        class _LoopbackAgent:
+            def __init__(self) -> None:
+                self.conn: Any = None
+                self.shutdown_calls = 0
+
+            def on_connect(self, conn: Any) -> None:
+                self.conn = conn
+
+            async def ext_method(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+                return {"method": method, "echo": params.get("value")}
+
+            async def shutdown(self) -> None:
+                self.shutdown_calls += 1
+
+        agents: list[_LoopbackAgent] = []
+
+        def factory() -> _LoopbackAgent:
+            agent = _LoopbackAgent()
+            agents.append(agent)
+            return agent
+
+        listening = asyncio.Event()
+        bound: list[tuple[str, int]] = []
+
+        def on_listening(host: str, port: int) -> None:
+            bound.append((host, port))
+            listening.set()
+
+        server_task = asyncio.create_task(
+            transport.serve_websocket(
+                factory,
+                host="127.0.0.1",
+                port=0,
+                on_listening=on_listening,
+            )
+        )
+        try:
+            await asyncio.wait_for(listening.wait(), timeout=5.0)
+            self.assertEqual(len(bound), 1)
+            bound_host, bound_port = bound[0]
+            self.assertGreater(bound_port, 0)
+            uri = f"ws://{bound_host}:{bound_port}"
+
+            # Foreign browser Origin must be rejected with HTTP 403.
+            with self.assertRaises(InvalidStatus) as rejected:
+                async with connect(uri, origin="https://evil.example"):
+                    pass
+            self.assertEqual(rejected.exception.response.status_code, 403)
+
+            # Loopback Origin and absent Origin must both succeed and receive UTF-8 text frames.
+            for origin in (None, "http://localhost:5173"):
+                kwargs: dict[str, Any] = {"origin": origin} if origin is not None else {}
+                async with connect(uri, **kwargs) as ws:
+                    await ws.send(
+                        json.dumps(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 1,
+                                "method": "_neuro-code/ping",
+                                "params": {"value": "ok"},
+                            }
+                        )
+                    )
+                    raw_reply = await asyncio.wait_for(ws.recv(), timeout=5.0)
+                    self.assertIsInstance(raw_reply, str)
+                    assert isinstance(raw_reply, str)
+                    decoded = json.loads(raw_reply)
+                    self.assertEqual(
+                        decoded["result"],
+                        {"method": "neuro-code/ping", "echo": "ok"},
+                    )
+        finally:
+            server_task.cancel()
+            await asyncio.gather(server_task, return_exceptions=True)
+
+        self.assertGreaterEqual(len(agents), 2)
+        self.assertTrue(all(agent.shutdown_calls == 1 for agent in agents))
 
 
 if __name__ == "__main__":

@@ -2202,7 +2202,8 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(local_discovery.calls), 1)
         self.assertEqual(len(public_search.calls), 1)
         self.assertIn("web_search", {item.name for item in provider.tool_definitions[0]})
-        self.assertIsNone(result.outcome)
+        assert result.outcome is not None
+        self.assertIs(result.outcome.status, AgentExecutionStatus.COMPLETED)
         first_system_content = "\n".join(
             message.content for message in provider.calls[0].messages if message.role is Role.SYSTEM
         )
@@ -3571,7 +3572,13 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                             ToolCall(
                                 "write",
                                 "bash",
-                                {"command": "printf 'hello\\n' > generated.txt"},
+                                {
+                                    "command": (
+                                        f'"{sys.executable}" -c '
+                                        '"from pathlib import Path; '
+                                        "Path('generated.txt').write_text('hello\\n', encoding='utf-8')\""
+                                    )
+                                },
                             )
                         ),
                         ModelCompleted("tool_calls"),
@@ -5017,14 +5024,15 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             result = await runtime.run("answer")
 
             self.assertEqual(result.response, "ordinary answer")
-            self.assertIsNone(result.outcome)
+            assert result.outcome is not None
+            self.assertIs(result.outcome.status, AgentExecutionStatus.COMPLETED)
             self.assertEqual(provider.tool_policies, [ModelToolPolicy.ALLOWED])
             self.assertNotIn(
                 AgentEventKind.FINALIZING_STARTED,
                 [event.kind for event in result.events],
             )
 
-    async def test_terminal_decision_never_stops_a_multi_tool_batch_and_finalizes_once(
+    async def test_over_budget_tool_batch_is_intercepted_and_paired_before_finalizing(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -5054,7 +5062,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
             result = await runtime.run("run both")
 
-            self.assertEqual([first.calls, second.calls], [[{}], [{}]])
+            self.assertEqual([first.calls, second.calls], [[], []])
             self.assertEqual(result.response, "batch final")
             tool_messages = [message for message in result.messages if message.role is Role.TOOL]
             assistant_calls = [
@@ -5151,7 +5159,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(len(provider.calls), 1)
 
-    async def test_finalizer_provider_error_records_turn_failure_and_propagates(self) -> None:
+    async def test_finalizer_provider_error_falls_back_deterministically(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             emitted: list[AgentEvent] = []
             tool = CollectionFixtureTool("inspect", "evidence")
@@ -5176,11 +5184,12 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 execution_control_mode=ExecutionControlMode.FINALIZE_TERMINAL,
             )
 
-            with self.assertRaisesRegex(ProviderError, "finalizer provider failed"):
-                await runtime.run("inspect", sink=emitted.append)
+            result = await runtime.run("inspect", sink=emitted.append)
 
-            self.assertIs(emitted[-1].kind, AgentEventKind.TURN_FAILED)
-            self.assertEqual(emitted[-1].data["error_type"], "ProviderError")
+            assert result.outcome is not None
+            self.assertIs(result.outcome.status, AgentExecutionStatus.BUDGET_LIMITED)
+            self.assertIn("model call budget", result.response)
+            self.assertIs(emitted[-1].kind, AgentEventKind.TURN_COMPLETED)
 
     async def test_finalizer_cancellation_preserves_turn_failure_semantics(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -5496,7 +5505,8 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual((first.response, second.response), ("first final", "second ordinary"))
             self.assertIsNotNone(first.outcome)
-            self.assertIsNone(second.outcome)
+            assert second.outcome is not None
+            self.assertIs(second.outcome.status, AgentExecutionStatus.COMPLETED)
 
     async def test_block_and_fail_decisions_remain_observation_only(self) -> None:
         decisions = (
@@ -5539,7 +5549,8 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 result = await runtime.run("answer")
 
                 self.assertEqual(result.response, "ordinary answer")
-                self.assertIsNone(result.outcome)
+                assert result.outcome is not None
+                self.assertIs(result.outcome.status, AgentExecutionStatus.COMPLETED)
                 self.assertEqual(provider.tool_policies, [ModelToolPolicy.ALLOWED])
 
     async def test_timing_events_cover_thinking_tools_and_the_complete_turn(self) -> None:

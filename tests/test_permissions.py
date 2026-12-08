@@ -871,6 +871,70 @@ class PermissionTests(unittest.TestCase):
                 PermissionEffect.DENY,
             )
 
+    def test_path_or_operation_scoped_wildcard_rules_never_allow_bash(self) -> None:
+        for rule in (
+            PermissionRule(PermissionEffect.ALLOW, "*", path_pattern="src/*"),
+            PermissionRule(PermissionEffect.ALLOW, "*", operation="read"),
+            PermissionRule(PermissionEffect.ALLOW, "*", path_pattern="src/*", operation="read"),
+        ):
+            with self.subTest(rule=rule):
+                self.assertFalse(rule.targets_bash())
+                manager = PermissionManager(rules=(rule,), interactive=False)
+                decision = manager.decide("bash", {"command": "git status"}, side_effecting=True)
+                self.assertEqual(decision.effect, PermissionEffect.DENY)
+
+    def test_bash_allow_cannot_be_bypassed_via_env_or_wrappers(self) -> None:
+        manager = PermissionManager(
+            rules=(PermissionRule(PermissionEffect.ALLOW, "bash:pytest*"),),
+            interactive=False,
+        )
+        self.assertEqual(
+            manager.decide("bash", {"command": "pytest -q"}, side_effecting=True).effect,
+            PermissionEffect.ALLOW,
+        )
+        for bypass in (
+            "env -S 'evil' pytest",
+            "env -C /outside pytest",
+            "env PYTHONSTARTUP=evil.py pytest",
+            "env FOO=1 pytest",
+            "FOO=1 pytest",
+            "timeout 10 pytest",
+            "sudo pytest",
+        ):
+            with self.subTest(bypass=bypass):
+                decision = manager.decide("bash", {"command": bypass}, side_effecting=True)
+                self.assertEqual(decision.effect, PermissionEffect.DENY)
+
+    def test_windows_drive_root_and_link_fail_closed_security_boundaries(self) -> None:
+        import os
+        from pathlib import Path
+
+        from neuro_code.application.ports.sandbox import (
+            LocalWorkspaceAccess,
+            LocalWorkspaceAccessMode,
+        )
+        from neuro_code.infrastructure.workspace.paths import (
+            _contains_link_like_component,
+            resolve_workspace_path,
+        )
+        from neuro_code.shared.errors import ToolError
+
+        anchor = Path(os.getcwd()).anchor
+        with self.assertRaisesRegex(ValueError, "filesystem root"):
+            LocalWorkspaceAccess(Path(anchor), LocalWorkspaceAccessMode.READ_ONLY)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "repo"
+            root.mkdir()
+            outside = Path(directory) / "outside" / "secret.txt"
+            # Out-of-workspace path must fail closed (True) rather than fail open (False).
+            self.assertTrue(_contains_link_like_component(outside, (root,)))
+            if os.name == "nt":
+                with self.assertRaises(ToolError):
+                    resolve_workspace_path(root, "CON")
+                with self.assertRaises(ToolError):
+                    resolve_workspace_path(root, "file.txt:hidden")
+
 
 if __name__ == "__main__":
     unittest.main()

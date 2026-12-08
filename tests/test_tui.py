@@ -173,7 +173,6 @@ from neuro_code.interfaces.tui.theme import (
     MONO_COLORS,
     MONO_SYNTAX_THEME,
     TEXT_BODY,
-    TEXT_DISABLED,
     TEXT_EMPHASIS,
     TEXT_MUTED,
     TEXT_PLACEHOLDER,
@@ -1116,7 +1115,6 @@ class ProfileTuiController:
             requested=effort,
             effective=effort.effective,
             changed=changed,
-            workflow_orchestration_active=effort.requires_workflow_orchestration,
         )
 
     async def set_interaction_mode(
@@ -1902,7 +1900,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         async with unavailable.run_test(size=(80, 24)):
             await unavailable._schedule_plan()
             await unavailable._run_queued_task("missing")
-            self.assertIn("unavailable", unavailable.entries[-1].text.lower())
+            self.assertIn("isn't available", unavailable.entries[-1].text.lower())
 
         no_plan = ProfileTuiController()
         no_plan_app = NeuroCodeApp(
@@ -1914,7 +1912,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         )
         async with no_plan_app.run_test(size=(80, 24)):
             await no_plan_app._schedule_plan()
-            self.assertIn("No structured plan", no_plan_app.entries[-1].text)
+            self.assertIn("No plan saved", no_plan_app.entries[-1].text)
 
         class FailingScheduler(ProfileTuiController):
             async def schedule_plan(self) -> SessionTask:
@@ -1942,7 +1940,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         )
         async with no_task_app.run_test(size=(80, 24)):
             await no_task_app._run_queued_task("missing")
-            self.assertIn("unavailable", no_task_app.entries[-1].text.lower())
+            self.assertIn("isn't available", no_task_app.entries[-1].text.lower())
 
         failing_task_app = NeuroCodeApp(
             TuiConversation(),
@@ -1968,7 +1966,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         )
         async with no_mode_app.run_test(size=(80, 24)):
             await no_mode_app._run_queued_task(queued.task_id)
-            self.assertIn("unavailable", no_mode_app.entries[-1].text.lower())
+            self.assertIn("can't be changed", no_mode_app.entries[-1].text.lower())
 
     async def test_local_quit_skips_the_model_and_detaches_approval_handler(self) -> None:
         runner = TuiConversation()
@@ -2103,7 +2101,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("ctrl+c")
 
             status = str(app.screen.query_one("#transcript-copy-status", Label).renderable)
-            self.assertIn("System clipboard support is unavailable", status)
+            self.assertIn("System clipboard isn't available", status)
             self.assertNotIn("Copied", status)
             self.assertEqual(clipboard.copied_text, [app._copyable_transcript()])
 
@@ -2268,8 +2266,8 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.query_one("#composer").region.height, height)
             app.action_show_help()
             await pilot.pause()
-            self.assertIn("Ctrl+J / F2", app.entries[-1].text)
-            self.assertIn("not yet confirmed", app.entries[-1].text)
+            self.assertIn("Ctrl+J or F2", app.entries[-1].text)
+            self.assertIn("isn't confirmed yet", app.entries[-1].text)
 
     async def test_permission_approval_shows_the_model_intent_instead_of_the_policy(self) -> None:
         request = build_permission_request(
@@ -2394,7 +2392,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         errors = [entry for entry in app.entries if entry.category == "error"]
         self.assertEqual(len(errors), 1)
         self.assertIn("上下文压缩失败", errors[0].text)
-        self.assertIn("尚未持久化", errors[0].text)
+        self.assertIn("尚未保存", errors[0].text)
         self.assertNotIn("persisted session", errors[0].text)
 
     async def test_wide_transcript_and_composer_use_the_available_terminal_width(self) -> None:
@@ -2713,8 +2711,8 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         messages = {
-            "stuck": "The task entered a repeated loop and was stopped safely.",
-            "budget_limited": "This turn reached its execution budget and was stopped safely.",
+            "stuck": "Got stuck in a repeated loop and stopped safely.",
+            "budget_limited": "Reached the execution limit for this turn and stopped safely.",
         }
         for execution_status, expected in messages.items():
             with self.subTest(execution_status=execution_status):
@@ -2941,110 +2939,6 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await app._discard_pending_assistant()
             self.assertFalse(app._model_loading)
 
-    async def test_ultracode_runtime_bar_shows_only_product_route(
-        self,
-    ) -> None:
-        app = NeuroCodeApp(
-            TuiConversation(),
-            reasoning_effort=ReasoningEffort.ULTRACODE,
-            provider_name="fixture",
-            model_name="fixture-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(120, 30)) as pilot:
-            primary = app.query_one("#runtime-primary", Static)
-            self.assertIn(
-                "UltraCode · Auto",
-                rendered_text(app, primary.renderable),
-            )
-            self.assertNotIn("Provider max", rendered_text(app, primary.renderable))
-            self.assertNotIn("→", rendered_text(app, primary.renderable))
-
-            await app._handle_event(
-                AgentEvent.create(
-                    1,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "MAIN_MAX", "state": "running"},
-                )
-            )
-            self.assertIn(
-                "UltraCode · MAIN_MAX",
-                rendered_text(app, primary.renderable),
-            )
-            self.assertNotIn("Provider max", rendered_text(app, primary.renderable))
-
-            await app._handle_event(
-                AgentEvent.create(
-                    2,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "BOUNDED_SWARM", "state": "running"},
-                )
-            )
-            self.assertIn(
-                "UltraCode · Swarm",
-                rendered_text(app, primary.renderable),
-            )
-            self.assertNotIn("Provider max", rendered_text(app, primary.renderable))
-
-            await app._handle_event(
-                AgentEvent.create(
-                    3,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "unrecognized", "state": "running"},
-                )
-            )
-            self.assertIn(
-                "UltraCode · Swarm",
-                rendered_text(app, primary.renderable),
-            )
-            await pilot.pause()
-
-    async def test_ultracode_orchestration_activity_is_localized_in_english(self) -> None:
-        app = NeuroCodeApp(
-            TuiConversation(),
-            provider_name="fixture",
-            model_name="fixture-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(100, 30)):
-            app._begin_pending_assistant()
-            await app._handle_event(
-                AgentEvent.create(
-                    1,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "BOUNDED_SWARM", "state": "running"},
-                )
-            )
-
-            activity = app.query_one("#turn-activity", Static)
-            self.assertIn("Orchestrating", str(activity.renderable))
-
-    async def test_ultracode_orchestration_activity_is_localized_in_simplified_chinese(
-        self,
-    ) -> None:
-        app = NeuroCodeApp(
-            TuiConversation(),
-            language=UiLanguage.SIMPLIFIED_CHINESE,
-            provider_name="fixture",
-            model_name="fixture-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(100, 30)):
-            app._begin_pending_assistant()
-            await app._handle_event(
-                AgentEvent.create(
-                    1,
-                    AgentEventKind.ULTRACODE_DELEGATION_PROGRESS,
-                    {"decision": "MAIN_MAX", "state": "running"},
-                )
-            )
-
-            activity = app.query_one("#turn-activity", Static)
-            self.assertIn("正在进行任务编排", str(activity.renderable))
-
     async def test_settings_switches_and_persists_the_interface_language(self) -> None:
         preferences = UiPreferencesFixture()
         app = NeuroCodeApp(
@@ -3091,7 +2985,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                     break
 
             self.assertEqual(preferences.saved, [UiLanguage.SIMPLIFIED_CHINESE])
-            self.assertEqual(app.sub_title, "终端编程智能体")
+            self.assertEqual(app.sub_title, "终端编程助手")
             self.assertEqual(
                 prompt.placeholder, ui_text(UiLanguage.SIMPLIFIED_CHINESE, "prompt.placeholder")
             )
@@ -3114,7 +3008,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/status"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("供应商", app.entries[-1].text)
+            self.assertIn("服务商", app.entries[-1].text)
             self.assertIn("fixture/fixture-model", app.entries[-1].text)
 
     async def test_settings_exposes_agent_preferences_through_existing_boundaries(self) -> None:
@@ -3147,7 +3041,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(app.screen.query_one("#settings-search", Input), Input)
             reasoning_row = app.screen.query_one("#settings-category-agent-reasoning", Button)
             mode_row = app.screen.query_one("#settings-category-agent-interaction-mode", Button)
-            self.assertIn("Reasoning level", rendered_text(app, reasoning_row.render()))
+            self.assertIn("Reasoning effort", rendered_text(app, reasoning_row.render()))
             self.assertIn("high", rendered_text(app, reasoning_row.render()))
             self.assertIn("Interaction mode", rendered_text(app, mode_row.render()))
             self.assertIn("normal", rendered_text(app, mode_row.render()))
@@ -4213,7 +4107,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             context = app.query_one("#runtime-secondary", Static)
             self.assertIn("1.5k tok", rendered_text(app, context.renderable))
             self.assertNotIn("%", rendered_text(app, context.renderable))
-            self.assertIn("Provider context capacity is unknown", app.entries[-1].text)
+            self.assertIn("Provider context window size is unknown", app.entries[-1].text)
             self.assertNotIn("estimated_input_tokens", app.entries[-1].text)
 
     async def test_context_preflight_block_and_compaction_are_visible_but_safe_is_quiet(
@@ -4241,7 +4135,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
             await pilot.pause()
-            self.assertIn("Context pressure detected", app.entries[-1].text)
+            self.assertIn("Context is nearly full", app.entries[-1].text)
 
             await app._handle_event(
                 AgentEvent.create(
@@ -4287,7 +4181,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                 )
             )
             await pilot.pause()
-            self.assertIn("exceeds the available budget", app.entries[-1].text)
+            self.assertIn("exceeds the available context limit", app.entries[-1].text)
             context = app.query_one("#runtime-secondary", Static)
             self.assertIn("110.0%", rendered_text(app, context.renderable))
             self.assertIn("55,000 / 50,000", str(context.tooltip))
@@ -4422,7 +4316,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             )
             await pilot.press("ctrl+c")
 
-    async def test_effort_picker_switches_all_levels_and_marks_ultracode_delegation(
+    async def test_effort_picker_switches_all_levels(
         self,
     ) -> None:
         profiles = ProfileTuiController()
@@ -4455,14 +4349,6 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(effort.glyph in current_text for effort in ReasoningEffort))
             max_effort = app.screen.query_one("#effort-choice-4", Button)
             self.assertIn("maximum", rendered_text(app, max_effort.render(), width=72).lower())
-            ultracode = app.screen.query_one("#effort-choice-5", Button)
-            ultracode_segments = list(
-                app.console.render(ultracode.render(), app.console.options.update(width=72))
-            )
-            bounded_path = next(
-                segment for segment in ultracode_segments if "bounded path" in segment.text
-            )
-            self.assertNotIn(TEXT_DISABLED.lower(), str(bounded_path.style).lower())
             clicked = await pilot.click("#effort-choice-4")
             self.assertTrue(clicked)
             for _ in range(20):
@@ -4478,32 +4364,24 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             )
 
             prompt = app.query_one("#prompt", PromptInput)
-            prompt.value = "/effort ultracode"
+            prompt.value = "/effort xhigh"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertEqual(profiles.effort_selections[-1], ReasoningEffort.ULTRACODE)
+            self.assertEqual(profiles.effort_selections[-1], ReasoningEffort.XHIGH)
             self.assertEqual(
                 app.entries[-1].text,
-                "Reasoning effort changed to ultracode; it applies from the next model step.",
-            )
-            self.assertIn(
-                "UltraCode · Auto",
-                rendered_text(app, app.query_one("#runtime-primary", Static).renderable),
-            )
-            self.assertNotIn(
-                "Provider max",
-                rendered_text(app, app.query_one("#runtime-primary", Static).renderable),
+                "Reasoning effort set to ⬤ xhigh (applies from the next step).",
             )
 
-            prompt.value = "/effort ultracode"
+            prompt.value = "/effort xhigh"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertEqual(app.entries[-1].text, "Reasoning effort is already ultracode.")
+            self.assertEqual(app.entries[-1].text, "Reasoning effort is already ⬤ xhigh.")
 
             prompt.value = "/status"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("Effort: UltraCode · Auto Routing · Provider max", app.entries[-1].text)
+            self.assertIn("Effort: ⬤ xhigh", app.entries[-1].text)
 
     async def test_transcript_scrollbar_is_hidden_until_scrolling_then_hides_when_idle(
         self,
@@ -4547,80 +4425,6 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         assert hide_timer is not None
         self.assertIsNone(hide_timer._task)
 
-    async def test_tui_effort_switch_reaches_the_dormant_ultracode_entry(self) -> None:
-        runner = SwitchingTuiConversation()
-        profiles = ProfileTuiController(runner=runner)
-        delegate_started = asyncio.Event()
-        delegate_finished = asyncio.Event()
-        delegate_calls: list[str] = []
-
-        async def delegate(request, sink) -> AgentRunResult:
-            del sink
-            delegate_calls.append(request.prompt)
-            delegate_started.set()
-            result = AgentRunResult(
-                "session-fixture",
-                "delegated after runtime switch",
-                (),
-                (),
-                (),
-                1,
-            )
-            delegate_finished.set()
-            return result
-
-        turn_service = SessionTurnService(runner, ultracode_delegate=delegate)
-        app = NeuroCodeApp(
-            runner,
-            turn_service=turn_service,
-            provider_controller=profiles,
-            provider_name="first",
-            model_name="first-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(90, 24)) as pilot:
-            prompt = app.query_one("#prompt", PromptInput)
-            prompt.value = "/effort ultracode"
-            await pilot.press("enter")
-            self.assertEqual(runner.reasoning_effort, ReasoningEffort.ULTRACODE)
-            self.assertEqual(profiles.effort_selections, [ReasoningEffort.ULTRACODE])
-
-            prompt.value = "execute after the runtime switch"
-            await pilot.press("enter")
-            await asyncio.wait_for(delegate_started.wait(), timeout=1)
-            await asyncio.wait_for(delegate_finished.wait(), timeout=1)
-            await pilot.pause()
-
-            self.assertEqual(delegate_calls, ["execute after the runtime switch"])
-            self.assertEqual(runner.prompts, [])
-            self.assertNotIn(
-                "entry is not configured", "\n".join(entry.text for entry in app.entries)
-            )
-            self.assertIn(
-                "delegated after runtime switch", "\n".join(entry.text for entry in app.entries)
-            )
-
-    async def test_ultracode_switch_feedback_is_concise_in_simplified_chinese(self) -> None:
-        profiles = ProfileTuiController()
-        app = NeuroCodeApp(
-            TuiConversation(),
-            provider_controller=profiles,
-            language=UiLanguage.SIMPLIFIED_CHINESE,
-            provider_name="first",
-            model_name="first-model",
-            cwd=Path("/workspace"),
-        )
-
-        async with app.run_test(size=(80, 24)):
-            await app._apply_reasoning_effort(ReasoningEffort.ULTRACODE)
-            self.assertEqual(
-                app.entries[-1].text,
-                "思考强度已切换为 ultracode\N{FULLWIDTH SEMICOLON}从下一次模型步骤开始生效。",
-            )
-            await app._apply_reasoning_effort(ReasoningEffort.ULTRACODE)
-            self.assertEqual(app.entries[-1].text, "思考强度已经是 ultracode。")
-
     async def test_effort_validation_and_running_turn_guard_do_not_change_policy(self) -> None:
         runner = CancellableTuiConversation()
         profiles = ProfileTuiController()
@@ -4649,7 +4453,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(profiles.effort_selections, [])
             self.assertEqual(
                 app.entries[-1].text,
-                "Cannot change reasoning effort while a turn is running.",
+                "Wait for the current turn to finish before changing reasoning effort.",
             )
             await pilot.press("ctrl+c")
 
@@ -4769,7 +4573,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertIn("task-running · running", rendered)
             self.assertIn("task-failed · failed · exit 7", rendered)
-            self.assertIn("19 output bytes", rendered)
+            self.assertIn("19 bytes output", rendered)
             self.assertNotIn("private-command", rendered)
             self.assertNotIn("private task output", rendered)
             self.assertEqual(runner.prompts, [])
@@ -4806,11 +4610,11 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
 
             rendered = app.entries[-1].text
-            self.assertIn("task-plan · plan execution · completed", rendered)
+            self.assertIn("task-plan · plan run · completed", rendered)
             self.assertIn("started", rendered)
             self.assertIn("finished", rendered)
-            self.assertIn(f"plan revision {plan.fingerprint[:12]}", rendered)
-            self.assertIn("1/2 completed", rendered)
+            self.assertIn(f"plan {plan.fingerprint[:12]}", rendered)
+            self.assertIn("1/2 done", rendered)
 
     async def test_tasks_command_handles_empty_unavailable_failing_and_truncated_views(
         self,
@@ -4826,12 +4630,12 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/tasks"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("Task visibility is unavailable", unavailable.entries[-1].text)
+            self.assertIn("Task list isn't available", unavailable.entries[-1].text)
 
             prompt.value = "/tasks unexpected"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("does not accept arguments", unavailable.entries[-1].text)
+            self.assertIn("doesn't take arguments", unavailable.entries[-1].text)
 
         empty = NeuroCodeApp(
             TuiConversation(),
@@ -4845,7 +4649,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/tasks"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("No tasks for the current session", empty.entries[-1].text)
+            self.assertIn("No tasks in this session", empty.entries[-1].text)
 
         failing = NeuroCodeApp(
             TuiConversation(),
@@ -4915,7 +4719,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
 
             rendered = app.entries[-1].text
-            self.assertIn("Plan execution task task-history", rendered)
+            self.assertIn("Plan task task-history", rendered)
             self.assertIn(plan.fingerprint, rendered)
             self.assertIn("Retain the execution revision for audit", rendered)
             self.assertIn("[completed] Inspect the current state", rendered)
@@ -4944,7 +4748,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/view-task missing-task"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("No durable task 'missing-task'", app.entries[-1].text)
+            self.assertIn("No task 'missing-task' found", app.entries[-1].text)
 
             prompt.value = "/view-task task-legacy"
             await pilot.press("enter")
@@ -4978,7 +4782,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/view-task task-history"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("Task visibility is unavailable", unavailable.entries[-1].text)
+            self.assertIn("Task list isn't available", unavailable.entries[-1].text)
 
     async def test_view_task_reports_a_reader_failure_without_starting_a_turn(self) -> None:
         runner = TuiConversation()
@@ -5026,7 +4830,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             notifications = [
                 entry.text for entry in app.entries if "Background task task-fast" in entry.text
             ]
-            self.assertEqual(notifications, ["Background task task-fast completed (exit 0)."])
+            self.assertEqual(notifications, ["Background task task-fast finished (exit 0)."])
             self.assertNotIn("private task output", "\n".join(notifications))
 
     async def test_idle_background_polls_do_not_save_unchanged_wake_state(self) -> None:
@@ -5212,7 +5016,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(runner.wake_count, 1)
             self.assertIn(
-                ("status", "Background task completed; waking the model once."),
+                ("status", "Background task finished; waking the model to review."),
                 [(entry.category, entry.text) for entry in app.entries],
             )
             self.assertIn(
@@ -5324,7 +5128,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(runner.wake_count, 1)
             self.assertIn(
-                "Background-task auto-wake is now enabled",
+                "Background auto-wake is now enabled",
                 "\n".join(entry.text for entry in app.entries),
             )
 
@@ -5433,12 +5237,12 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
 
         label = SessionSelectionScreen._label(option)
 
-        self.assertIn("sandbox strict", label)
+        self.assertIn("sandbox: strict", label)
         self.assertIn("restart required", label)
         self.assertIn("unavailable", label)
 
         off_option = replace(option, sandbox_profile=SandboxProfile.OFF)
-        self.assertIn("sandbox off · no OS isolation", SessionSelectionScreen._label(off_option))
+        self.assertIn("sandbox off (no OS isolation)", SessionSelectionScreen._label(off_option))
 
     async def test_prompt_streams_events_and_commits_response(self) -> None:
         runner = TuiConversation()
@@ -5471,7 +5275,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("✓ read  README.md  420ms", tool_entries[0])
             self.assertNotIn("Neuro Code project", tool_entries[0])
             self.assertIn(("assistant", "fixture response"), entries)
-            self.assertEqual(entries[-1], ("status", "Turn completed in 2.8s · 1 model step(s)"))
+            self.assertEqual(entries[-1], ("status", "Finished in 2.8s · 1 step(s)"))
             self.assertNotIn("private", "\n".join(text for _, text in entries))
 
     async def test_provider_balance_failure_keeps_the_session_input_recoverable(self) -> None:
@@ -5493,8 +5297,8 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                     break
 
             recoverable = next(entry for entry in app.entries if entry.category == "recoverable")
-            self.assertIn("balance is insufficient", recoverable.text)
-            self.assertIn("session is still open", recoverable.text)
+            self.assertIn("insufficient balance", recoverable.text)
+            self.assertIn("send a new message", recoverable.text)
             self.assertNotIn("ProviderError", recoverable.text)
             self.assertNotIn("provider-secret-value", recoverable.text)
             self.assertNotIn("bearer-fixture-token", recoverable.text)
@@ -5612,7 +5416,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("sk-inspectorsecret123", inspector.presentation.output)
             self.assertIn("[REDACTED]", inspector.presentation.output)
             self.assertIn("256 KiB", inspector.presentation.output_notice)
-            self.assertIn("stored output artifact", inspector.presentation.output_notice)
+            self.assertIn("storage size limit", inspector.presentation.output_notice)
             self.assertNotIn(artifact_id, inspector.presentation.output)
 
             await pilot.press("2")
@@ -6195,7 +5999,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.requests[0].prompt, "inspect the repository")
         self.assertEqual(runner.prompts, [])
         rendered = "\n".join(entry.text for entry in app.entries)
-        self.assertIn("Read-only subagent completed", rendered)
+        self.assertIn("Read-only subagent finished", rendered)
         self.assertIn("Read-only repository findings", rendered)
         self.assertNotIn("private-task", rendered)
         self.assertNotIn("private-child", rendered)
@@ -6212,7 +6016,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/subagent inspect"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("unavailable", no_session.entries[-1].text.lower())
+            self.assertIn("aren't available", no_session.entries[-1].text.lower())
 
         runner = TuiConversation()
         runner._session_id = "parent-session"
@@ -6227,7 +6031,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/subagent inspect"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("unavailable", unavailable.entries[-1].text.lower())
+            self.assertIn("aren't available", unavailable.entries[-1].text.lower())
 
     async def test_subagents_command_renders_bounded_relationship_metadata_only(self) -> None:
         runner = TuiConversation()
@@ -6267,7 +6071,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
 
             rendered = app.entries[-1].text
-            self.assertIn("Child subagent relationships (read-only)", rendered)
+            self.assertIn("Child subagents (read-only)", rendered)
             self.assertIn("subagent-task → child-session", rendered)
             self.assertIn("fixture-provider/fixture-model", rendered)
             self.assertIn("completed", rendered)
@@ -6278,7 +6082,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/subagents unexpected"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("lifecycle controls are unavailable", app.entries[-1].text)
+            self.assertIn("aren't available", app.entries[-1].text)
 
     async def test_subagents_resume_action_selects_child_without_running_model(self) -> None:
         runner = SessionTuiController(current_session="parent-session")
@@ -6364,7 +6168,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             prompt.value = "/subagents"
             await pilot.press("enter")
             await pilot.pause()
-            self.assertIn("No child subagent relationships", empty.entries[-1].text)
+            self.assertIn("No child subagents in this session", empty.entries[-1].text)
 
         no_session = NeuroCodeApp(
             TuiConversation(),
@@ -7014,12 +6818,10 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(profiles.mode_selections, [InteractionMode.ACCEPT_EDITS])
             self.assertEqual(profiles.plan_execution_calls, 1)
             self.assertIn(
-                "Execution started from the current structured plan in accept-edits mode.",
+                "Started running the current plan (workspace edits are auto-approved).",
                 [entry.text for entry in app.entries],
             )
-            self.assertIn(
-                "Execute the current structured plan.", [entry.text for entry in app.entries]
-            )
+            self.assertIn("Execute the current plan.", [entry.text for entry in app.entries])
 
     async def test_execute_plan_uses_the_application_workflow_service(self) -> None:
         plan = SessionPlan((PlanStep("Execute through the application seam"),))
@@ -7068,7 +6870,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(profiles.mode_selections, [])
             self.assertEqual(profiles.plan_execution_calls, 0)
-            self.assertIn("No structured plan has been saved", app.entries[-1].text)
+            self.assertIn("No plan saved for this session", app.entries[-1].text)
 
     async def test_schedule_plan_queues_without_running_and_run_task_starts_it(self) -> None:
         plan = SessionPlan(
@@ -7153,9 +6955,9 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
         async with app.run_test(size=(100, 30)) as pilot:
             prompt = app.query_one("#prompt", PromptInput)
             for task_id, expected in (
-                ("missing", "No durable task 'missing' exists"),
-                ("task-subagent", "is not a plan execution task"),
-                ("task-running", "is not queued"),
+                ("missing", "No task 'missing' found"),
+                ("task-subagent", "isn't a plan task"),
+                ("task-running", "isn't queued"),
             ):
                 prompt.value = f"/run-task {task_id}"
                 await pilot.press("enter")
@@ -7331,7 +7133,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                 [entry.text for entry in app.entries if entry.category == "user"],
             )
             self.assertIn(
-                "The cancelled prompt was restored to the draft.",
+                "Restored the cancelled message to the input box.",
                 [entry.text for entry in app.entries],
             )
 
@@ -7365,7 +7167,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                 [entry.text for entry in app.entries if entry.category == "user"],
             )
             self.assertIn(
-                "The cancelled prompt remains above because a newer draft is already in the input.",
+                "Kept your newer draft in the input box; the cancelled message remains in the transcript above.",
                 [entry.text for entry in app.entries],
             )
 
@@ -7391,7 +7193,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertEqual(runner.prompts, ["first prompt"])
             self.assertIn(
-                "Queued until the current response completes.",
+                "Queued — will run once the current reply finishes.",
                 [entry.text for entry in app.entries],
             )
 
@@ -7521,7 +7323,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(prompt.value, "fifth prompt")
             self.assertEqual(len(app._queued_interjections), 4)
             self.assertIn(
-                "Too many queued prompts; wait for the current turn to finish.",
+                "Too many queued messages — wait for the current reply to finish.",
                 [entry.text for entry in app.entries],
             )
             await pilot.press("ctrl+c")
@@ -7628,7 +7430,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             missing = app.screen.query_one("#provider-choice-2", Button)
             self.assertTrue(missing.disabled)
             rendered_labels = "\n".join(str(button.label) for button in app.screen.query(Button))
-            self.assertIn("credential missing", rendered_labels)
+            self.assertIn("API key missing", rendered_labels)
             clicked = await pilot.click("#provider-choice-1")
             self.assertTrue(clicked)
             for _ in range(20):
@@ -7637,7 +7439,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                     break
 
             self.assertEqual(profiles.selections, ["second"])
-            self.assertIn("previous session old-session remains saved", app.entries[-1].text)
+            self.assertIn("previous session (old-session) is saved", app.entries[-1].text)
             self.assertIn(
                 "second-model",
                 rendered_text(app, app.query_one("#runtime-primary", Static).renderable),
@@ -7706,7 +7508,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(blocking_profiles.selections, [])
             self.assertEqual(
                 blocking_app.entries[-1].text,
-                "Cannot switch provider while a turn is running.",
+                "Wait for the current turn to finish before switching providers.",
             )
             await pilot.press("ctrl+c")
 
@@ -7729,7 +7531,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             rendered = "\n".join(entry.text for entry in app.entries)
             self.assertIn("restored prompt", rendered)
             self.assertIn("image content preserved in session", rendered)
-            self.assertIn("Restored tool request: read_file.", rendered)
+            self.assertIn("Restored tool call: read_file.", rendered)
             self.assertIn("Restored result for read_file.", rendered)
             self.assertIn("restored response", rendered)
             self.assertIn("Resumed session target-session-123456789", rendered)
@@ -7770,7 +7572,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(controller.selected, ["target-session-123456789"])
             rendered = "\n".join(entry.text for entry in app.entries)
             self.assertIn("restored prompt", rendered)
-            self.assertIn("Previous session current-session remains saved", rendered)
+            self.assertIn("Previous session current-session is saved.", rendered)
             self.assertNotIn("Ready · first/first-model", rendered)
 
             prompt = app.query_one("#prompt", PromptInput)
@@ -7913,7 +7715,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                     break
 
             self.assertEqual(library.deleted_sessions, ["target-session-123456789"])
-            self.assertIn("Session deleted", app.entries[-1].text)
+            self.assertIn("Deleted session", app.entries[-1].text)
             # The manager is refreshed in place: the same screen instance stays
             # mounted, so deleting never flashes the main screen.
             self.assertIs(app.screen, screen)
@@ -7975,7 +7777,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                     break
 
             self.assertEqual(library.renamed_projects, [("project-2", "Beta two")])
-            self.assertIn("Project renamed", app.entries[-1].text)
+            self.assertIn("Renamed project", app.entries[-1].text)
             # The project view is preserved in place instead of being re-opened.
             self.assertIs(app.screen, screen)
             self.assertEqual(screen.view, "projects")
@@ -7994,7 +7796,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                     break
 
             self.assertEqual(library.deleted_projects, ["project-2"])
-            self.assertIn("Project deleted", app.entries[-1].text)
+            self.assertIn("Deleted project", app.entries[-1].text)
             self.assertIs(app.screen, screen)
 
     async def test_session_library_project_actions_do_not_parse_as_row_indices(self) -> None:
@@ -8162,7 +7964,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.press("enter")
             await pilot.pause()
 
-            self.assertIn("Attachment rejected", app.entries[-1].text)
+            self.assertIn("Couldn't attach file", app.entries[-1].text)
             self.assertFalse(app.query_one("#attachment-tray", Horizontal).display)
 
             prompt.value = "hello"
@@ -8355,7 +8157,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
 
             self.assertEqual(controller.renamed, ["  Manual session title"])
-            self.assertIn("renamed to 'Manual session title'", app.entries[-1].text)
+            self.assertIn("to 'Manual session title'", app.entries[-1].text)
 
             prompt.value = "/title Alias title"
             await pilot.press("enter")
@@ -8364,7 +8166,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
                 controller.renamed,
                 ["  Manual session title", "Alias title"],
             )
-            self.assertIn("renamed to 'Alias title'", app.entries[-1].text)
+            self.assertIn("to 'Alias title'", app.entries[-1].text)
 
     async def test_direct_session_resume_is_blocked_while_a_turn_is_running(self) -> None:
         runner = CancellableTuiConversation()
@@ -8390,7 +8192,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sessions.selected, [])
             self.assertEqual(
                 app.entries[-1].text,
-                "Cannot resume a session while a turn is running.",
+                "Wait for the current turn to finish before switching sessions.",
             )
             prompt.value = "/rename Blocked title"
             await pilot.press("enter")
@@ -8398,7 +8200,7 @@ class NeuroCodeAppTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sessions.renamed, [])
             self.assertEqual(
                 app.entries[-1].text,
-                "Cannot rename a session while a turn is running.",
+                "Wait for the current turn to finish before renaming this session.",
             )
             await pilot.press("ctrl+c")
 

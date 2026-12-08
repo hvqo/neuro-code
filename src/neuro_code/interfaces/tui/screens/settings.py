@@ -138,6 +138,7 @@ class SettingsScreen(ModalScreen[str | None]):
         self._initial_category = initial_category
         self._group = "all"
         self._settings_view_ready = False
+        self._cached_entries: dict[str, tuple[str, str]] | None = None
 
     GROUPS: ClassVar[dict[str, tuple[str, ...]]] = {
         "appearance": ("language", "theme", "syntax-theme", "input"),
@@ -158,6 +159,8 @@ class SettingsScreen(ModalScreen[str | None]):
     }
 
     def _entries(self) -> dict[str, tuple[str, str]]:
+        if self._cached_entries is not None:
+            return self._cached_entries
         effective = self.preference_resolution.effective()
 
         def setting_value(name: str) -> str:
@@ -179,7 +182,7 @@ class SettingsScreen(ModalScreen[str | None]):
                     self.language,
                     f"settings.choice.{_simple_web_search_choice(value)}",
                 )
-            elif name == "lsp_enabled":
+            elif isinstance(value, bool):
                 value_text = ui_text(
                     self.language,
                     "settings.choice.enabled" if value else "settings.choice.disabled",
@@ -256,12 +259,22 @@ class SettingsScreen(ModalScreen[str | None]):
             if category == "web-tools":
                 value = search_summary
             elif category == "execution":
-                profile = setting_value("execution_profile")
-                steps = setting_value("max_steps")
+                profile_name = ui_text(
+                    self.language,
+                    "settings.choice.deep"
+                    if effective.execution_profile == "deep"
+                    else "settings.choice.normal",
+                )
+                steps = effective.max_steps
+                if steps is None:
+                    steps = ExecutionBudgetPolicy.resolve(
+                        ExecutionProfile(effective.execution_profile or "normal"),
+                        max_steps=None,
+                    ).max_model_calls
                 value = ui_text(
                     self.language,
                     "settings.summary.agent",
-                    profile=profile,
+                    profile=profile_name,
                     steps=steps,
                 )
             elif category == "language-tools":
@@ -281,7 +294,7 @@ class SettingsScreen(ModalScreen[str | None]):
 
         entries["preferences-overview"] = (
             "settings.extra.preferences-overview",
-            ui_text(self.language, "settings.category.providers.value"),
+            ui_text(self.language, "settings.summary.view"),
         )
         settings = self.provider_settings
         if settings is not None:
@@ -303,6 +316,7 @@ class SettingsScreen(ModalScreen[str | None]):
                 ),
             ):
                 entries[category] = (entries[category][0], value)
+        self._cached_entries = entries
         return entries
 
     def _search_status_summary(self, mode: str | None) -> str:
@@ -465,12 +479,13 @@ class SettingsScreen(ModalScreen[str | None]):
     def _filter_entries(self) -> None:
         if not self._settings_view_ready:
             return
+        entries = self._entries()
         search = self.query_one("#settings-search", Input).value.casefold().strip()
         count = 0
         for group, categories in self.GROUPS.items():
             visible = 0
             for category in categories:
-                key, value = self._entries()[category]
+                key, value = entries[category]
                 terms = " ".join(
                     (
                         category,
@@ -1090,7 +1105,7 @@ class BraveSearchApiKeySettingsScreen(ModalScreen[ManagedProviderSettings | None
             if self.provider_settings.brave_search_api_key is not None:
                 self.dismiss(None)
             else:
-                self._show_error("search_api_key.error.required")
+                self._show_error(ui_text(self.language, "search_api_key.error.required"))
             return
         try:
             settings = await self.provider_settings_store.save_brave_search_api_key(api_key)

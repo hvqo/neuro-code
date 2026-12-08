@@ -10,7 +10,7 @@ import json
 import re
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -95,12 +95,35 @@ class _ToolCallBuffer:
     arguments: str = ""
 
 
+def _approx_json_bytes(value: object) -> int:
+    """Return a fast O(nodes) UTF-8 byte estimate without serializing strings."""
+
+    if isinstance(value, str):
+        return len(value) + 2
+    if isinstance(value, bool) or value is None:
+        return 5
+    if isinstance(value, (int, float)):
+        return 16
+    if isinstance(value, Mapping):
+        return 2 + sum(
+            _approx_json_bytes(key) + _approx_json_bytes(item) + 2 for key, item in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return 2 + sum(_approx_json_bytes(item) + 1 for item in value)
+    return 32
+
+
 @dataclass(slots=True)
 class _ReasoningDetailsAccumulator:
-    """Accumulate MiniMax's cumulative streamed reasoning-details text."""
+    """Accumulate MiniMax's cumulative streamed reasoning-details text in O(N) time."""
 
     text: str = ""
-    details: tuple[Mapping[str, object], ...] = ()
+    _details: list[dict[str, object]] = field(default_factory=list)
+    _approx_bytes: int = 2
+
+    @property
+    def details(self) -> tuple[Mapping[str, object], ...]:
+        return tuple(self._details)
 
     def feed(self, value: object) -> tuple[str, tuple[Mapping[str, object], ...]]:
         if isinstance(value, Mapping):
@@ -109,22 +132,29 @@ class _ReasoningDetailsAccumulator:
             values = value
         else:
             return "", self.details
-        normalized = tuple(dict(item) for item in values if isinstance(item, Mapping))
+        normalized = [dict(item) for item in values if isinstance(item, Mapping)]
         incoming = "".join(item["text"] for item in normalized if isinstance(item.get("text"), str))
-        next_details = (
-            normalized if incoming.startswith(self.text) else (*self.details, *normalized)
-        )
-        _encode_bounded_native_context({"details": [dict(detail) for detail in next_details]})
+        incoming_bytes = _approx_json_bytes(normalized)
+        is_cumulative = bool(incoming) and incoming.startswith(self.text)
+        projected_bytes = incoming_bytes if is_cumulative else self._approx_bytes + incoming_bytes
+        if projected_bytes > MAX_NATIVE_CONTEXT_BYTES:
+            raise ProviderError.classified(
+                ProviderFailureKind.CONTEXT_OVERFLOW,
+                "provider native reasoning context exceeds its size limit",
+            )
         if not incoming:
             if normalized:
-                self.details = normalized
+                self._details = normalized
+                self._approx_bytes = incoming_bytes
             return "", self.details
-        if incoming.startswith(self.text):
+        if is_cumulative:
             delta = incoming[len(self.text) :]
-            self.details = normalized
+            self._details = normalized
+            self._approx_bytes = incoming_bytes
         else:
             delta = incoming
-            self.details = (*self.details, *normalized)
+            self._details.extend(normalized)
+            self._approx_bytes += incoming_bytes
         self.text += delta
         return delta, self.details
 
@@ -193,22 +223,12 @@ class _DeepSeekDSMLStreamParser:
                 continue
 
             if final:
-                if any(prefix in self._buffer for prefix in self._DSML_PREFIXES):
-                    raise ProviderError.protocol(
-                        "provider returned malformed DeepSeek DSML content"
-                    )
                 if self._buffer:
                     visible.append(self._buffer)
                     self._buffer = ""
                 return tuple(visible), tuple(calls)
 
             keep = self._partial_marker_suffix_length()
-            for prefix in self._DSML_PREFIXES:
-                index = self._buffer.find(prefix)
-                if index >= 0 and index < len(self._buffer) - keep:
-                    raise ProviderError.protocol(
-                        "provider returned malformed DeepSeek DSML content"
-                    )
             if keep:
                 if len(self._buffer) > keep:
                     visible.append(self._buffer[:-keep])
@@ -236,10 +256,6 @@ class _DeepSeekDSMLStreamParser:
         for marker in self._OPEN_MARKERS:
             for size in range(1, min(len(marker), len(self._buffer)) + 1):
                 if self._buffer.endswith(marker[:size]):
-                    longest = max(longest, size)
-        for prefix in self._DSML_PREFIXES:
-            for size in range(1, min(len(prefix), len(self._buffer)) + 1):
-                if self._buffer.endswith(prefix[:size]):
                     longest = max(longest, size)
         return longest
 
@@ -426,9 +442,6 @@ class OpenAICompatibleProvider:
 
     @staticmethod
     def _effort_name(effort: ReasoningEffort) -> str:
-        # ULTRACODE is owned by the application orchestration layer.  Provider
-        # adapters receive only the neutral ordinary projection and therefore
-        # never emit ``ultracode`` as a native wire value.
         return effort.provider_effort.value
 
     def _apply_dialect_request_fields(
@@ -782,8 +795,8 @@ class OpenAICompatibleProvider:
 
     @staticmethod
     def _reasoning_text(item: PreservedContextItem) -> str:
-        for field, block_type in (("content", "reasoning_text"), ("summary", "summary_text")):
-            blocks = item.payload.get(field)
+        for field_name, block_type in (("content", "reasoning_text"), ("summary", "summary_text")):
+            blocks = item.payload.get(field_name)
             if not isinstance(blocks, tuple):
                 continue
             texts: list[str] = []
@@ -978,6 +991,8 @@ class OpenAICompatibleProvider:
         dsml_parser = _DeepSeekDSMLStreamParser() if self._uses_deepseek_dsml() else None
         reasoning_details = _ReasoningDetailsAccumulator() if self._dialect == "minimax" else None
         stop_reason = "stop"
+        saw_done = False
+        saw_finish_reason = False
         model_usage: ModelUsage | None = None
         endpoint = f"{self._base_url}/chat/completions"
         try:
@@ -1008,7 +1023,10 @@ class OpenAICompatibleProvider:
                     if not line.startswith("data:"):
                         continue
                     payload = line[5:].strip()
-                    if not payload or payload == "[DONE]":
+                    if not payload:
+                        continue
+                    if payload == "[DONE]":
+                        saw_done = True
                         continue
                     try:
                         chunk = json.loads(payload)
@@ -1030,8 +1048,10 @@ class OpenAICompatibleProvider:
                     choice = choices[0]
                     if not isinstance(choice, dict):
                         continue
-                    if isinstance(choice.get("finish_reason"), str):
-                        stop_reason = choice["finish_reason"]
+                    finish_reason = choice.get("finish_reason")
+                    if isinstance(finish_reason, str) and finish_reason:
+                        stop_reason = finish_reason
+                        saw_finish_reason = True
                     delta = choice.get("delta")
                     if not isinstance(delta, dict):
                         continue
@@ -1069,6 +1089,13 @@ class OpenAICompatibleProvider:
                 redaction_values=(self._api_key, *self._http_policy.redaction_values),
                 prefix="provider stream failed",
             ) from error
+
+        if not saw_done and not saw_finish_reason:
+            raise ProviderError.protocol(
+                "provider stream ended prematurely without finish_reason or [DONE]",
+                provider=self._provider_name,
+                model=self._model,
+            )
 
         if dsml_parser is not None:
             visible, dsml_calls = dsml_parser.finish()
@@ -1108,7 +1135,22 @@ class OpenAICompatibleProvider:
         )
 
     @staticmethod
+    def _merge_tool_field(current: str, incoming: str) -> str:
+        """Merge incremental tool id/name deltas without duplicating repeated values."""
+
+        if not incoming:
+            return current
+        if not current:
+            return incoming
+        if incoming == current:
+            return current
+        if incoming.startswith(current):
+            return incoming
+        return current + incoming
+
+    @classmethod
     def _accumulate_tool_calls(
+        cls,
         chunks: list[object],
         buffers: dict[int, _ToolCallBuffer],
     ) -> None:
@@ -1121,13 +1163,13 @@ class OpenAICompatibleProvider:
             buffer = buffers.setdefault(index, _ToolCallBuffer())
             identifier = raw.get("id")
             if isinstance(identifier, str):
-                buffer.identifier += identifier
+                buffer.identifier = cls._merge_tool_field(buffer.identifier, identifier)
             function = raw.get("function")
             if not isinstance(function, dict):
                 continue
             name = function.get("name")
             arguments = function.get("arguments")
             if isinstance(name, str):
-                buffer.name += name
+                buffer.name = cls._merge_tool_field(buffer.name, name)
             if isinstance(arguments, str):
                 buffer.arguments += arguments

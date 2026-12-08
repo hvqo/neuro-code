@@ -92,6 +92,7 @@ class ToolActivityPresentationMixin(TuiAppControllerMixin):
             approval_outcome=state.approval_outcome,
             approval_reason=state.approval_reason,
             duration=state.duration,
+            progress_detail=state.progress_detail,
             content=state.content,
             is_error=state.is_error,
             metadata=dict(state.metadata or {}),
@@ -181,8 +182,8 @@ class ToolActivityPresentationMixin(TuiAppControllerMixin):
             return "waiting"
         if (
             names
-            and names <= (_TOOL_READ_NAMES | _TOOL_SEARCH_NAMES | {"bash"})
-            and (names & (_TOOL_READ_NAMES | _TOOL_SEARCH_NAMES))
+            and names <= (_TOOL_READ_NAMES | _TOOL_SEARCH_NAMES | {"bash", "subagent"})
+            and (names & (_TOOL_READ_NAMES | _TOOL_SEARCH_NAMES | {"subagent"}))
         ):
             return "inspecting"
         return "working"
@@ -206,7 +207,7 @@ class ToolActivityPresentationMixin(TuiAppControllerMixin):
             counts[bucket] = counts.get(bucket, 0) + count
 
         rows: list[tuple[str, str, str, str]] = []
-        for bucket in ("read_files", "searched", "commands", "edits", "actions"):
+        for bucket in ("subagents", "read_files", "searched", "commands", "edits", "actions"):
             states = buckets.get(bucket)
             if not states:
                 continue
@@ -219,6 +220,17 @@ class ToolActivityPresentationMixin(TuiAppControllerMixin):
                     self._tool_activity_duration(states),
                 )
             )
+            if bucket == "subagents":
+                for subagent_state in states:
+                    if subagent_state.phase == "running" and subagent_state.progress_detail:
+                        rows.append(
+                            (
+                                "…",
+                                theme_style(self, TOOL_ACTIVE_STYLE),
+                                self._tool_summary_line(subagent_state),
+                                self._tool_activity_duration((subagent_state,)),
+                            )
+                        )
         for state in group.tools:
             if state.phase not in {"failed", "permission_denied", "approval_denied"}:
                 continue
@@ -235,6 +247,8 @@ class ToolActivityPresentationMixin(TuiAppControllerMixin):
 
     @staticmethod
     def _tool_activity_bucket(state: ToolFeedbackState) -> tuple[str, int]:
+        if state.name == "subagent":
+            return "subagents", 1
         if state.name in _TOOL_READ_NAMES:
             if state.name == "read_files":
                 raw_files = state.arguments.get("files")
@@ -260,6 +274,12 @@ class ToolActivityPresentationMixin(TuiAppControllerMixin):
         }.get(state.name, state.name)
         target = self._tool_summary_target(state)
         summary = f"{display_name}  {target}" if target else display_name
+        if state.phase == "running" and state.progress_detail:
+            summary += f" · {self._bounded_inline(state.progress_detail, limit=64)}"
+        elif state.name == "subagent" and state.phase == "completed" and state.metadata:
+            steps = state.metadata.get("steps")
+            if isinstance(steps, int) and not isinstance(steps, bool) and steps >= 0:
+                summary += f" · {ui_text(self._language, 'tool.peek.subagent_steps', steps=steps)}"
         if state.phase in {"failed", "permission_denied", "approval_denied"}:
             reason = state.approval_reason or state.permission_reason or state.content
             if reason:
@@ -267,6 +287,8 @@ class ToolActivityPresentationMixin(TuiAppControllerMixin):
         return summary
 
     def _tool_summary_target(self, state: ToolFeedbackState) -> str:
+        if state.name == "subagent":
+            return self._bounded_inline(state.arguments.get("prompt"), limit=64)
         if state.name == "bash":
             return self._bounded_inline(state.arguments.get("command"), limit=64)
         if state.name == "read_files":

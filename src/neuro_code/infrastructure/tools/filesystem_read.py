@@ -35,6 +35,7 @@ from neuro_code.shared.errors import ToolError
 
 MAX_BATCH_READ_FILES = 16
 MAX_BATCH_READ_LINES_PER_FILE = 5000
+MAX_READ_FILE_BYTES = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,9 +105,13 @@ class ReadFileTool:
     async def execute(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
         start_line = arguments.get("start_line", 1)
         max_lines = arguments.get("max_lines", 500)
-        if not isinstance(start_line, int) or start_line < 1:
+        if isinstance(start_line, bool) or not isinstance(start_line, int) or start_line < 1:
             raise ToolError("start_line must be a positive integer")
-        if not isinstance(max_lines, int) or not 1 <= max_lines <= 5000:
+        if (
+            isinstance(max_lines, bool)
+            or not isinstance(max_lines, int)
+            or not 1 <= max_lines <= 5000
+        ):
             raise ToolError("max_lines must be between 1 and 5000")
 
         requested = _require_string(arguments, "path")
@@ -145,13 +150,23 @@ class ReadFileTool:
         _track_primary_workspace_path(context, path)
 
         def read() -> tuple[str, int]:
-            text = path.read_text(encoding="utf-8")
-            lines = text.splitlines()
-            selected = lines[start_line - 1 : start_line - 1 + max_lines]
+            size = path.stat().st_size
+            if size > MAX_READ_FILE_BYTES:
+                raise ToolError(
+                    f"file exceeds maximum readable size of {MAX_READ_FILE_BYTES} bytes"
+                )
+            selected: list[str] = []
+            stop_line = start_line + max_lines
+            total_lines = 0
+            with path.open("r", encoding="utf-8") as file:
+                for line_number, line in enumerate(file, start=1):
+                    total_lines = line_number
+                    if start_line <= line_number < stop_line:
+                        selected.append(line.rstrip("\r\n"))
             numbered = "\n".join(
                 f"{number:>6}\t{line}" for number, line in enumerate(selected, start=start_line)
             )
-            return numbered, len(lines)
+            return numbered, total_lines
 
         content, total_lines = await run_blocking(read)
         if len(content.encode()) > context.output_byte_limit:
@@ -266,6 +281,10 @@ class ReadFilesTool:
                         path: Path = path,
                         request: _FileReadRequest = request,
                     ) -> str:
+                        if path.stat().st_size > MAX_READ_FILE_BYTES:
+                            raise ToolError(
+                                f"file exceeds maximum readable size of {MAX_READ_FILE_BYTES} bytes"
+                            )
                         selected: list[str] = []
                         stop_line = request.start_line + request.max_lines
                         with path.open("r", encoding="utf-8") as file:

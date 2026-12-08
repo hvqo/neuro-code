@@ -23,6 +23,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol, cast
 
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _native_function,
+)
 from neuro_code.shared.errors import SandboxError
 
 
@@ -243,22 +246,6 @@ class InMemoryWindowsSandboxAccountApi:
         return existing[1]
 
 
-class _NativeFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _native_function(
-    library: object, name: str, args: list[object], result: object
-) -> _NativeFunction:
-    function = cast(_NativeFunction, getattr(library, name))
-    function.argtypes = args
-    function.restype = result
-    return function
-
-
 class _USER_INFO_1(ctypes.Structure):
     _fields_ = [
         ("usri1_name", ctypes.c_wchar_p),
@@ -331,7 +318,13 @@ class _NativeWindowsSandboxAccountApi:  # pragma: no cover - Windows native CI
         self._net_user_set_info = _native_function(
             self._netapi,
             "NetUserSetInfo",
-            [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)],
+            [
+                ctypes.c_wchar_p,
+                ctypes.c_wchar_p,
+                ctypes.c_uint32,
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_uint32),
+            ],
             ctypes.c_uint32,
         )
         self._net_user_get_info = _native_function(

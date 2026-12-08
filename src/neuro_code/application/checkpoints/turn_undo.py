@@ -34,6 +34,7 @@ from neuro_code.domain.checkpoints import (
     RollbackAttemptId,
     RollbackState,
     SourceWorkspaceCheckpointGrant,
+    WorkspaceCheckpoint,
     workspace_projection_fingerprint,
 )
 from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
@@ -301,10 +302,7 @@ class TurnWorkspaceCheckpointCoordinator:
                 return
             if paths:
                 try:
-                    ignored = await self._checkpoint_service.ignored_source_paths(
-                        self._source_grant,
-                        paths,
-                    )
+                    ignored = await self._ignored_source_paths_with_refresh(paths)
                 except Exception:
                     await self._prepare_unavailable(
                         session_id,
@@ -324,9 +322,7 @@ class TurnWorkspaceCheckpointCoordinator:
                     )
                     return
             try:
-                checkpoint = await self._checkpoint_service.create(
-                    CheckpointCreateRequest(self._source_grant)
-                )
+                checkpoint = await self._create_checkpoint_with_refresh()
             except WorkspaceCheckpointError as error:
                 await self._prepare_unavailable(
                     session_id,
@@ -717,6 +713,56 @@ class TurnWorkspaceCheckpointCoordinator:
                 return
             await self._ledger.append(replace(association, verification_handoff_consumed=True))
             self._turn_association = replace(association, verification_handoff_consumed=True)
+
+    async def _refresh_source_grant(self) -> bool:
+        """Re-issue the source grant when Git HEAD or branch legitimately advanced."""
+
+        if self._source_grant is None:
+            return False
+        try:
+            refreshed = await self._checkpoint_service.authorize_source_workspace(
+                self._source_workspace
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return False
+        if refreshed == self._source_grant:
+            return False
+        self._source_grant = refreshed
+        return True
+
+    async def _ignored_source_paths_with_refresh(self, paths: tuple[str, ...]) -> tuple[str, ...]:
+        assert self._source_grant is not None
+        try:
+            return await self._checkpoint_service.ignored_source_paths(self._source_grant, paths)
+        except WorkspaceCheckpointError as error:
+            if (
+                error.kind == CheckpointFailureKind.HEAD_MISMATCH
+                and await self._refresh_source_grant()
+            ):
+                assert self._source_grant is not None
+                return await self._checkpoint_service.ignored_source_paths(
+                    self._source_grant, paths
+                )
+            raise
+
+    async def _create_checkpoint_with_refresh(self) -> WorkspaceCheckpoint:
+        assert self._source_grant is not None
+        try:
+            return await self._checkpoint_service.create(
+                CheckpointCreateRequest(self._source_grant)
+            )
+        except WorkspaceCheckpointError as error:
+            if (
+                error.kind == CheckpointFailureKind.HEAD_MISMATCH
+                and await self._refresh_source_grant()
+            ):
+                assert self._source_grant is not None
+                return await self._checkpoint_service.create(
+                    CheckpointCreateRequest(self._source_grant)
+                )
+            raise
 
     async def _classify_target(
         self,

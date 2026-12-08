@@ -24,7 +24,7 @@ from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
 from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.messages import ToolCall
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
-from neuro_code.infrastructure.tools.filesystem import SearchReplaceTool
+from neuro_code.infrastructure.tools.filesystem_mutation import SearchReplaceTool
 from neuro_code.infrastructure.tools.registry import ToolRegistry
 from neuro_code.infrastructure.workspace.changes import FilesystemWorkspaceChangeObserver
 

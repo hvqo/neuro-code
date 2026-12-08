@@ -116,6 +116,117 @@ class McpStdioToolCollectionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(McpStdioError, "mcp_prompt_not_found"):
             await self.collection.get_prompt("missing")
 
+    async def test_reads_uri_matching_resource_template_and_enforces_output_limit(self) -> None:
+        templated = await self.collection.read_resource("fixture://resource/alpha")
+        self.assertEqual(templated[0].uri, "fixture://resource/alpha")
+        self.assertEqual(templated[0].text, "template content for fixture://resource/alpha")
+
+        tools = {tool.definition.name: tool for tool in self.collection.tools}
+        limited = await tools["echo"].execute(
+            {"text": "x" * 2_000},
+            ToolContext(
+                _FIXTURE.parent,
+                sandbox_profile=SandboxProfile.OFF,
+                output_byte_limit=64,
+            ),
+        )
+        self.assertFalse(limited.is_error)
+        self.assertLessEqual(len(limited.content.encode("utf-8")), 64)
+        self.assertIn("truncated", limited.content)
+
+    async def test_stray_stdout_lines_do_not_kill_stdio_connection(self) -> None:
+        collection = await McpStdioToolCollection.open(
+            (
+                McpStdioServerConfig(
+                    name="noisy",
+                    command=sys.executable,
+                    args=(str(_FIXTURE), "stray-stdout"),
+                ),
+            ),
+            cwd=_FIXTURE.parent,
+        )
+        try:
+            tools = {tool.definition.name: tool for tool in collection.tools}
+            result = await tools["echo"].execute(
+                {"text": "still-alive"},
+                ToolContext(_FIXTURE.parent, sandbox_profile=SandboxProfile.OFF),
+            )
+            self.assertFalse(result.is_error)
+            self.assertEqual(result.content, "still-alive")
+        finally:
+            await collection.close()
+
+    async def test_rpc_error_returns_structured_tool_error_without_killing_server_and_allows_dots_slashes(
+        self,
+    ) -> None:
+        collection = await McpStdioToolCollection.open(
+            (
+                McpStdioServerConfig(
+                    name="ext",
+                    command=sys.executable,
+                    args=(str(_FIXTURE), "extended"),
+                    namespace_tools=True,
+                ),
+            ),
+            cwd=_FIXTURE.parent,
+        )
+        try:
+            tools = {tool.definition.name: tool for tool in collection.tools}
+            self.assertIn("ext__github.create_issue", tools)
+            self.assertIn("ext__fs/read", tools)
+            dot_result = await tools["ext__github.create_issue"].execute(
+                {"title": "bug"},
+                ToolContext(_FIXTURE.parent, sandbox_profile=SandboxProfile.OFF),
+            )
+            self.assertEqual(dot_result.content, "created:bug")
+            slash_result = await tools["ext__fs/read"].execute(
+                {"path": "README.md"},
+                ToolContext(_FIXTURE.parent, sandbox_profile=SandboxProfile.OFF),
+            )
+            self.assertEqual(slash_result.content, "read:README.md")
+
+            # A JSON-RPC error must return a structured error result and keep the server alive.
+            failed = await tools["ext__rpc_error"].execute(
+                {},
+                ToolContext(_FIXTURE.parent, sandbox_profile=SandboxProfile.OFF),
+            )
+            self.assertTrue(failed.is_error)
+            self.assertIn("invalid tool arguments", failed.content)
+
+            after = await tools["ext__echo"].execute(
+                {"text": "alive-after-error"},
+                ToolContext(_FIXTURE.parent, sandbox_profile=SandboxProfile.OFF),
+            )
+            self.assertFalse(after.is_error)
+            self.assertEqual(after.content, "alive-after-error")
+        finally:
+            await collection.close()
+
+    async def test_namespacing_prevents_multi_server_tool_collisions(self) -> None:
+        collection = await McpStdioToolCollection.open(
+            (
+                McpStdioServerConfig(
+                    name="alpha",
+                    command=sys.executable,
+                    args=(str(_FIXTURE),),
+                    namespace_tools=True,
+                ),
+                McpStdioServerConfig(
+                    name="beta",
+                    command=sys.executable,
+                    args=(str(_FIXTURE),),
+                    namespace_tools=True,
+                ),
+            ),
+            cwd=_FIXTURE.parent,
+        )
+        try:
+            names = {tool.definition.name for tool in collection.tools}
+            self.assertIn("alpha__echo", names)
+            self.assertIn("beta__echo", names)
+        finally:
+            await collection.close()
+
     async def test_explicit_environment_values_are_redacted_from_results(self) -> None:
         tools = {tool.definition.name: tool for tool in self.collection.tools}
 

@@ -90,12 +90,7 @@ class ReasoningEffortScreen(ModalScreen[ReasoningEffort | None]):
         buttons = [
             MenuOptionButton(
                 effort.value,
-                secondary=(
-                    f"{ui_text(self.language, f'effort.description.{effort.value}')} · "
-                    f"{ui_text(self.language, 'effort.workflow_delegation')}"
-                    if effort is ReasoningEffort.ULTRACODE
-                    else ui_text(self.language, f"effort.description.{effort.value}")
-                ),
+                secondary=ui_text(self.language, f"effort.description.{effort.value}"),
                 selected=effort is self.selected,
                 muted=False,
                 primary_width=14,

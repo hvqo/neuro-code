@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from time import monotonic
-from typing import Any, cast
+from typing import Any
 
 from neuro_code.application.checkpoints.turn_undo import (
     TurnWorkspaceCheckpointCoordinator,
@@ -43,11 +43,6 @@ from neuro_code.application.permissions.policy import (
 from neuro_code.application.permissions.scopes import PermissionScopeContext
 from neuro_code.application.ports.approval import PermissionApprover
 from neuro_code.application.ports.context_rollover import CONTEXT_ROLLOVER_TOOL_NAME
-from neuro_code.application.ports.execution_observation import current_observer
-from neuro_code.application.ports.result_adoption import (
-    WorkspaceMutationRequest,
-    WorkspaceMutationResult,
-)
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.terminal import _issue_terminal_creation_authorization
 from neuro_code.application.ports.tool_pipeline import ToolPipelineHook
@@ -60,10 +55,6 @@ from neuro_code.application.ports.tools import (
     ToolOutputArtifactStore,
 )
 from neuro_code.application.ports.web_search import HostedWebSearchEvent
-from neuro_code.application.ports.workflow_verification import (
-    ApprovedWorkflowVerification,
-    VerificationEntryGuard,
-)
 from neuro_code.application.ports.workspace_changes import (
     WorkspaceChangeCheckpoint,
     WorkspaceChangeObserver,
@@ -88,6 +79,7 @@ from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
 from neuro_code.domain.conversation.messages import Message, Role, SessionItem, ToolCall
 from neuro_code.domain.execution import ProgressKind, VerificationRequirementsSnapshot
 from neuro_code.domain.permissions import classify_bash_read_only_inspection
+from neuro_code.domain.permissions.bash_commands import is_pure_read_only_bash_command
 from neuro_code.domain.plans import SessionPlan
 from neuro_code.domain.tools import (
     ToolExecutionResult,
@@ -407,7 +399,6 @@ class ToolExecutor:
         "_tool_context",
         "_tools",
         "_workspace_change_observer",
-        "_workspace_mutation_tool",
         "_workspace_undo",
     )
 
@@ -422,7 +413,6 @@ class ToolExecutor:
         workspace_change_observer: WorkspaceChangeObserver,
         context_builder: ContextBuilder,
         hooks: Sequence[ToolPipelineHook] = (),
-        workspace_mutation_tool: Tool | None = None,
         workspace_undo: TurnWorkspaceCheckpointCoordinator | None = None,
     ) -> None:
         self._tools = tools
@@ -441,193 +431,13 @@ class ToolExecutor:
         self._session_store = session_store
         self._hooks = tuple(hooks)
         self._workspace_change_observer = workspace_change_observer
-        self._workspace_mutation_tool = workspace_mutation_tool
         self._workspace_undo = workspace_undo
         self._context_builder = context_builder
         self._observation_builder = ToolObservationBuilder(tool_context.redaction_values)
 
-    async def apply(
-        self,
-        request: WorkspaceMutationRequest,
-        *,
-        session_id: str,
-    ) -> WorkspaceMutationResult:
-        """Apply one internal exact mutation through the normal write boundary.
-
-        This is an application port, not a model tool call: it deliberately
-        emits no conversation events and never exposes the hidden request to a
-        provider.  Canonical path resolution, target permission evaluation,
-        interactive approval, instruction checks, sandbox checks, and the
-        injected filesystem executor remain the same effective layers used by
-        ordinary workspace edits.
-        """
-
-        if not isinstance(request, WorkspaceMutationRequest):
-            raise TypeError("workspace mutation request must be canonical")
-        if not isinstance(session_id, str) or not session_id or "\x00" in session_id:
-            raise ValueError("workspace mutation session identity is invalid")
-        tool = self._workspace_mutation_tool
-        if tool is None:
-            raise ToolError("internal workspace mutation is unavailable")
-        arguments: dict[str, Any] = {
-            "path": request.path,
-            "operation": request.operation.value,
-            "_workspace_mutation_request": request,
-        }
-        if not isinstance(tool, FilesystemTargetProvider):
-            raise ToolError("internal workspace mutation has no canonical target provider")
-        try:
-            filesystem_access_plan = tool.prepare_filesystem_targets(
-                arguments,
-                self._tool_context,
-            )
-        except Exception as error:
-            raise ToolError("internal workspace mutation target preflight failed") from error
-        if (
-            filesystem_access_plan is None
-            or filesystem_access_plan.tool_name != tool.definition.name
-        ):
-            raise ToolError("internal workspace mutation target plan is invalid")
-        decision = self._permissions.decide_targets(
-            tool.definition.name,
-            filesystem_access_plan.targets,
-            side_effecting=tool.side_effecting,
-        )
-        if decision.effect is PermissionEffect.ASK:
-            scope_context = self._permission_scope_context(session_id)
-            scope_candidates = self._permissions.scope_candidates(
-                tool.definition.name,
-                arguments,
-                decision=decision,
-                targets=filesystem_access_plan.targets,
-                workspace_root=Path(scope_context.workspace_root),
-            )
-            public_arguments = {
-                "path": request.path,
-                "operation": request.operation.value,
-            }
-            approval_request = build_permission_request(
-                f"result-adoption-{uuid.uuid4().hex}",
-                tool.definition.name,
-                public_arguments,
-                decision.reason,
-                scope_candidates=scope_candidates,
-                scope_context=scope_context,
-            )
-            approval = (
-                await self._approver.request(approval_request)
-                if self._approver is not None
-                else PermissionApproval.deny("interactive approval interface is unavailable")
-            )
-            if not approval.allowed:
-                raise ToolError(f"permission denied: {approval.reason}")
-        elif not decision.allowed:
-            raise ToolError(f"permission denied: {decision.reason}")
-        result = await tool.execute(
-            arguments,
-            replace(
-                self._tool_context,
-                filesystem_access_plan=filesystem_access_plan,
-                session_id=session_id,
-            ),
-        )
-        if result.is_error:
-            raise ToolError(result.content)
-        return WorkspaceMutationResult(request.path, request.operation)
-
     @property
     def workspace_root(self) -> Path:
         return self._tool_context.cwd
-
-    async def verify_command(
-        self,
-        configuration: ApprovedWorkflowVerification,
-        *,
-        session_id: str,
-        pre_entry_guard: VerificationEntryGuard,
-    ) -> ToolExecutionResult:
-        """Foreground internal verification through the ordinary tool pipeline.
-
-        No model, background promotion or synthetic verification truth. Only the
-        actual tool-entry callback determines whether one tool call was made.
-        """
-        if not isinstance(configuration, ApprovedWorkflowVerification):
-            raise TypeError("VERIFY needs trusted typed configuration")
-        if (
-            self._tool_context.sandbox_profile.enabled
-            and self._tool_context.local_process_sandbox is None
-        ):
-            # An explicit sandbox without a composition-owned launcher is a
-            # proven pre-dispatch block, not an uncertain shell execution.
-            return ToolExecutionResult(
-                "workflow-verify-" + uuid.uuid4().hex,
-                "bash",
-                "explicit VERIFY sandbox has no bound child process launcher",
-                True,
-                metadata={"reason": "missing_child_process_sandbox"},
-                not_started=True,
-            )
-        executor = ToolExecutor(
-            tools=self._tools,
-            permissions=self._permissions,
-            approver=self._approver,
-            tool_context=replace(
-                self._tool_context,
-                background_tasks=None,
-                output_artifact_store=None,
-                output_byte_limit=configuration.output_byte_limit,
-            ),
-            session_store=self._session_store,
-            workspace_change_observer=self._workspace_change_observer,
-            context_builder=self._context_builder,
-            hooks=self._hooks,
-            workspace_undo=self._workspace_undo,
-        )
-        entered = False
-        terminal: ToolExecutionResult | None = None
-
-        def enter() -> None:
-            nonlocal entered
-            entered = True
-
-        async def emit(kind: AgentEventKind, data: dict[str, object]) -> AgentEvent:
-            nonlocal terminal
-            payload = data.get("execution_result")
-            if kind in {AgentEventKind.TOOL_COMPLETED, AgentEventKind.TOOL_FAILED} and isinstance(
-                payload, dict
-            ):
-                value = cast(dict[str, Any], payload)
-                terminal = ToolExecutionResult(
-                    value["id"],
-                    value["name"],
-                    value["content"],
-                    value["is_error"],
-                    value.get("metadata"),
-                    value.get("duration_seconds"),
-                    value.get("not_started", False),
-                    value.get("cancelled", False),
-                )
-            return AgentEvent.create(0, kind, data)
-
-        await executor.execute(
-            ToolCall(
-                "workflow-verify-" + uuid.uuid4().hex,
-                "bash",
-                {
-                    "command": configuration.command,
-                    "timeout_seconds": configuration.timeout_milliseconds / 1000,
-                },
-            ),
-            [],
-            [],
-            emit,
-            session_id,
-            execution_entered_sink=enter,
-            pre_entry_guard=pre_entry_guard,
-        )
-        if terminal is None:
-            raise ToolError("VERIFY has no terminal tool evidence")
-        return replace(terminal, not_started=not entered)
 
     async def execute(
         self,
@@ -646,8 +456,8 @@ class ToolExecutor:
         model_result_byte_limit: int | None = None,
         model_result_estimated_token_limit: int | None = None,
         intent: str | None = None,
-        execution_entered_sink: Callable[[], None] | None = None,
-        pre_entry_guard: VerificationEntryGuard | None = None,
+        emit_diagnostic: Callable[[AgentEventKind, dict[str, object]], Awaitable[None]]
+        | None = None,
     ) -> ToolExecutionObservation | None:
         # Only strip the intent argument when Neuro Code itself injected that
         # synthetic field into this tool's provider-facing schema.  External and
@@ -944,7 +754,13 @@ class ToolExecutor:
                     safe_arguments,
                     side_effecting=tool.side_effecting,
                 )
-            if tool.side_effecting and self._workspace_undo is not None:
+            skip_workspace_undo = (
+                call.name == "bash"
+                and call.arguments.get("background") is not True
+                and isinstance(call.arguments.get("command"), str)
+                and is_pure_read_only_bash_command(call.arguments["command"])
+            )
+            if tool.side_effecting and not skip_workspace_undo and self._workspace_undo is not None:
                 await self._workspace_undo.prepare(
                     session_id=session_id,
                     turn_id=turn_id,
@@ -989,15 +805,57 @@ class ToolExecutor:
             ) -> AgentEvent:
                 return await emit(kind, dict(data))
 
-            observer = current_observer()
+            async def tool_progress_sink(payload: Mapping[str, object]) -> None:
+                if emit_diagnostic is None:
+                    return
+                safe_progress: dict[str, object] = {
+                    "id": call.id,
+                    "name": call.name,
+                }
+                for key, value in payload.items():
+                    if key in {"id", "name"}:
+                        continue
+                    if isinstance(value, str):
+                        safe_progress[key] = redact_sensitive_text(
+                            value,
+                            explicit_values=self._tool_context.redaction_values,
+                        )[:256]
+                    elif isinstance(value, (int, float, bool)):
+                        safe_progress[key] = value
+                await emit_diagnostic(AgentEventKind.TOOL_PROGRESS, safe_progress)
+
+            async def subagent_trace_sink(payload: Mapping[str, object]) -> None:
+                if emit_diagnostic is None:
+                    return
+                allowed_keys = (
+                    "duration_ms",
+                    "status",
+                    "steps",
+                    "task_id",
+                    "child_session_id",
+                    "cancelled",
+                )
+                safe_trace: dict[str, object] = {}
+                for key in allowed_keys:
+                    if key not in payload:
+                        continue
+                    value = payload[key]
+                    if isinstance(value, str):
+                        safe_trace[key] = redact_sensitive_text(
+                            value,
+                            explicit_values=self._tool_context.redaction_values,
+                        )[:256]
+                    elif isinstance(value, (int, float, bool)):
+                        safe_trace[key] = value
+                await emit_diagnostic(AgentEventKind.RUNTIME_TRACE_SUBAGENT, safe_trace)
+
             execution_context = replace(
                 self._tool_context,
-                background_tasks=None
-                if observer is not None
-                else self._tool_context.background_tasks,
                 filesystem_access_plan=filesystem_access_plan,
                 interaction_event_sink=interaction_event_sink,
                 web_search_event_sink=web_search_event_sink,
+                tool_progress_sink=tool_progress_sink if emit_diagnostic is not None else None,
+                subagent_trace_sink=subagent_trace_sink if emit_diagnostic is not None else None,
                 session_id=session_id,
                 turn_id=turn_id,
                 context_rollover_item_boundary=(
@@ -1015,29 +873,13 @@ class ToolExecutor:
                     else None
                 ),
             )
-            repair_ordinal = None
             try:
-                # Trusted VERIFY-only guard, after every awaited approval/hook/
-                # workspace preflight. Ordinary runtime callers leave it unset.
-                if pre_entry_guard is not None and not await pre_entry_guard():
-                    result = ToolResult("VERIFY dispatch is no longer authorized", is_error=True)
-                    record_result(result)
-                    await emit(
-                        AgentEventKind.TOOL_FAILED, terminal_event_data(result, not_started=True)
-                    )
-                    return None
-                if observer is not None:
-                    repair_ordinal = await observer.enter("tool", call.id, call.name)
-                if execution_entered_sink is not None:
-                    execution_entered_sink()
                 result = await tool.execute(
                     call.arguments,
                     execution_context,
                 )
             except (ToolError, OSError, UnicodeError) as error:
                 result = ToolResult(f"{type(error).__name__}: {error}", is_error=True)
-            if observer is not None and repair_ordinal is not None:
-                await observer.returned(repair_ordinal, failed=result.is_error)
             safe_content = redact_sensitive_text(
                 result.content,
                 explicit_values=self._tool_context.redaction_values,
@@ -1268,16 +1110,7 @@ class ToolExecutor:
         after = await self.capture_workspace_snapshot()
         if after is None:
             return None
-        protected_names = {
-            name.casefold() for name in self._tool_context.protected_environment_variables
-        }
-        redactions = tuple(
-            dict.fromkeys(
-                value
-                for name, value in os.environ.items()
-                if name.casefold() in protected_names and value
-            )
-        )
+        redactions = self._journal_redaction_values()
         report = await run_blocking(
             self._workspace_change_observer.compare,
             before,

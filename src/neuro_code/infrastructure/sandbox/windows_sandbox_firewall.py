@@ -148,6 +148,9 @@ class InMemoryWindowsFirewallApi:
             # closed rather than turn readiness inspection into an exception.
             return False
 
+    def profiles_enabled(self) -> bool | None:
+        return True
+
 
 class _NativeWindowsFirewallApi:  # pragma: no cover - exercised by Windows native CI
     """Narrow setup-time Windows Firewall adapter; never used for child launch.
@@ -264,7 +267,11 @@ class _NativeWindowsFirewallApi:  # pragma: no cover - exercised by Windows nati
             "  if ($values.Count -eq 0) { return @('Any') }; "
             "  return @($values) "
             "}; "
+            "$profiles=@(Get-NetFirewallProfile -ErrorAction SilentlyContinue); "
+            "$firewallEnabled=($profiles.Count -gt 0) -and "
+            "(@($profiles | Where-Object { -not $_.Enabled }).Count -eq 0); "
             "[pscustomobject]@{ "
+            "FirewallEnabled=$firewallEnabled; "
             "Direction=[string]$rule.Direction; "
             "Action=[string]$rule.Action; "
             "Enabled=[string]$rule.Enabled; "
@@ -289,6 +296,8 @@ class _NativeWindowsFirewallApi:  # pragma: no cover - exercised by Windows nati
         except (TypeError, ValueError, json.JSONDecodeError):
             return False
         if not isinstance(observed, dict):
+            return False
+        if observed.get("FirewallEnabled") is not True:
             return False
         if str(observed.get("Direction", "")).casefold() != rule.direction.casefold():
             return False
@@ -336,6 +345,28 @@ class _NativeWindowsFirewallApi:  # pragma: no cover - exercised by Windows nati
             ):
                 return False
         return True
+
+    def profiles_enabled(self) -> bool | None:
+        script = (
+            "$profiles=@(Get-NetFirewallProfile -ErrorAction SilentlyContinue); "
+            "$enabled=($profiles.Count -gt 0) -and "
+            "(@($profiles | Where-Object { -not $_.Enabled }).Count -eq 0); "
+            "[pscustomobject]@{ FirewallEnabled=$enabled } | ConvertTo-Json -Compress"
+        )
+        try:
+            result = self._run(["-Command", script], check=False, operation="INSPECT_PROFILES")
+        except WindowsFirewallError:
+            return None
+        if result.returncode != 0:
+            return None
+        try:
+            observed = json.loads(result.stdout)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None
+        if not isinstance(observed, dict):
+            return None
+        value = observed.get("FirewallEnabled")
+        return value if isinstance(value, bool) else None
 
 
 def firewall_rule_for_installation(

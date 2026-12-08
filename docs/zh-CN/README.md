@@ -85,14 +85,12 @@ TUI 启动也通过共享的应用设置边界使用该选项；本切片不向 
 
 ## 核心能力
 
-- **Coding workflow** — 无头 prompt 和 Textual TUI 共享同一个事件驱动运行时。内置工具覆盖受边界约束的文件查看与搜索、精确替换编辑、Bash、后台任务和计划。
+- **Coding workflow** — 无头 prompt 和 Textual TUI 共享同一个事件驱动运行时。内置工具覆盖受边界约束的文件查看与搜索、`apply_patch` 与精确 `search_replace` 编辑、工作区 `/undo` 回退、Bash、后台任务与计划。
 - **Model providers** — 命名 profile 使用 OpenAI Responses、OpenAI-compatible Chat、Anthropic Messages 或 Gemini 适配器，并执行 provider 和 model 级别的能力检查。
-- **Tools** — 内置仓库和 shell 工具；在受支持配置下，还可使用可选的 web search、公开网页获取和只读 LSP 集成。
-- **Sessions** — 基于 SQLite 的会话支持恢复、工作区范围内的搜索、标题、分叉、导出/导入以及持久化的计划/任务元数据。
-- **TUI** — Textual 界面提供流式对话、provider 和 session 选择器、审批提示、斜杠命令、Markdown 渲染以及持久化的 UI 偏好设置。
-- **Bounded orchestration** — 有界、持久化的 Task DAG、Leader、Agent Swarm 和自动 Ultracode 委派可以协调受约束的并行工作；结果采纳和可写 worker 仍受显式能力、工作区和 sandbox 边界控制。
-
-Ultracode 路由还会识别“项目/仓库范围”与明确的优化意图同时出现的请求（例如“请你对这个项目的代码进行分析，告诉我哪里还有需要优化的地方？”），此组合可以选择 `BOUNDED_SWARM`；窄范围的函数/文件排错或优化仍选择 `MAIN_MAX`，现有 Swarm objective 字节上限继续有效。普通执行默认使用 `normal`（48 次模型调用）；省略档位时，Ultracode 的 `MAIN_MAX` 请求使用更深的 96 次预算，而显式 `--execution-profile normal`、`deep` 或 `--max-steps N` 保持显式选择。该预算按请求传递并持久化快照用于恢复；缺少或不兼容预算的 legacy 非终态记录会 fail closed，已完成记录的 replay 语义不变。TUI 的 typed `BUDGET_LIMITED` 提示会在可用时报告原因和用量，`STUCK` 提示保持不变。
+- **Tools** — 内置仓库和 shell 工具；在受支持配置下，还可使用可选的 web search、公开网页获取、只读 LSP，以及通过用户/项目 `[mcp.servers.<name>]` 或 ACP 接入的 MCP 服务器。
+- **Sessions & memory** — 基于 SQLite 的会话支持恢复、工作区范围内的搜索、标题、分叉、导出/导入、持久化计划/任务元数据、跨会话 Project Memory 提取与召回，以及长对话自动上下文压缩。
+- **TUI** — Textual 界面提供流式对话、provider 和 session 选择器、审批提示、斜杠命令（包含 `/undo`、`/subagent`、`/trace`、`/sessions`）、Markdown 渲染以及持久化的 UI 偏好设置。
+- **Read-only subagents** — 主 Agent 可在单轮工具批次内自主并发调用只读 `subagent` 工具开展多模块代码调研，并与 CLI `neuro subagent`、TUI `/subagent`、ACP 扩展共享统一的隔离执行与生命周期控制（resume/fork/delete），严格遵循只读、depth=1 非递归、工作区和 sandbox 上限。
 
 ## 安全与控制
 

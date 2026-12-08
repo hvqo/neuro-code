@@ -1,3 +1,8 @@
+"""Single source of truth for TUI slash commands, aliases, and completions.
+
+TUI 斜杠命令、别名与补全元数据的唯一真值源.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,10 +15,15 @@ class SlashCompletion:
 
 
 @dataclass(frozen=True, slots=True)
-class _Command:
+class SlashCommandSpec:
     name: str
+    canonical: str | None = None
     parameter: str | None = None
     choices: tuple[str, ...] = ()
+
+    @property
+    def canonical_name(self) -> str:
+        return self.canonical or self.name
 
     @property
     def base(self) -> str:
@@ -26,44 +36,64 @@ class _Command:
         return f"{self.base} {self.parameter}"
 
 
-_COMMANDS = (
-    _Command("help"),
-    _Command("status"),
-    _Command("trace", "export", ("export",)),
-    _Command("compact"),
-    _Command("context"),
-    _Command("provider", "PROFILE"),
-    _Command("model", "PROFILE"),
-    _Command("effort", "LEVEL", ("low", "medium", "high", "xhigh", "max", "ultracode")),
-    _Command("reasoning", "LEVEL", ("low", "medium", "high", "xhigh", "max", "ultracode")),
-    _Command("mode", "MODE", ("normal", "accept-edits", "plan", "auto")),
-    _Command("plan", "DESCRIPTION"),
-    _Command("view-plan"),
-    _Command("show-plan"),
-    _Command("comment-plan", "STEP COMMENT"),
-    _Command("plan-comment", "STEP COMMENT"),
-    _Command("execute-plan"),
-    _Command("run-plan"),
-    _Command("schedule-plan"),
-    _Command("queue-plan"),
-    _Command("sessions", "QUERY"),
-    _Command("resume", "SESSION_ID"),
-    _Command("undo"),
-    _Command("rename", "TITLE"),
-    _Command("title", "TITLE"),
-    _Command("tasks"),
-    _Command("view-task", "TASK_ID"),
-    _Command("run-task", "TASK_ID"),
-    _Command("subagent", "PROMPT"),
-    _Command("subagents", "ACTION TASK_ID", ("resume", "fork", "delete")),
-    _Command("auto-wake", "on|off", ("on", "off")),
-    _Command("settings"),
-    _Command("setting"),
-    _Command("cancel"),
-    _Command("clear"),
-    _Command("quit"),
-    _Command("exit"),
+SLASH_COMMANDS: tuple[SlashCommandSpec, ...] = (
+    SlashCommandSpec("help"),
+    SlashCommandSpec("status"),
+    SlashCommandSpec("trace", parameter="export", choices=("export",)),
+    SlashCommandSpec("compact"),
+    SlashCommandSpec("context", canonical="compact"),
+    SlashCommandSpec("provider", canonical="model", parameter="PROFILE"),
+    SlashCommandSpec("model", parameter="PROFILE"),
+    SlashCommandSpec(
+        "effort", parameter="LEVEL", choices=("low", "medium", "high", "xhigh", "max")
+    ),
+    SlashCommandSpec(
+        "reasoning",
+        canonical="effort",
+        parameter="LEVEL",
+        choices=("low", "medium", "high", "xhigh", "max"),
+    ),
+    SlashCommandSpec("mode", parameter="MODE", choices=("normal", "accept-edits", "plan", "auto")),
+    SlashCommandSpec("plan", parameter="DESCRIPTION"),
+    SlashCommandSpec("view-plan"),
+    SlashCommandSpec("show-plan", canonical="view-plan"),
+    SlashCommandSpec("comment-plan", parameter="STEP COMMENT"),
+    SlashCommandSpec("plan-comment", canonical="comment-plan", parameter="STEP COMMENT"),
+    SlashCommandSpec("execute-plan"),
+    SlashCommandSpec("run-plan", canonical="execute-plan"),
+    SlashCommandSpec("schedule-plan"),
+    SlashCommandSpec("queue-plan", canonical="schedule-plan"),
+    SlashCommandSpec("sessions", parameter="QUERY"),
+    SlashCommandSpec("resume", parameter="SESSION_ID"),
+    SlashCommandSpec("attach", parameter="PATH"),
+    SlashCommandSpec("recover", parameter="ACTION", choices=("inspect", "abandon", "retry")),
+    SlashCommandSpec("undo"),
+    SlashCommandSpec("rename", parameter="TITLE"),
+    SlashCommandSpec("title", canonical="rename", parameter="TITLE"),
+    SlashCommandSpec("tasks"),
+    SlashCommandSpec("view-task", parameter="TASK_ID"),
+    SlashCommandSpec("run-task", parameter="TASK_ID"),
+    SlashCommandSpec("subagent", parameter="PROMPT"),
+    SlashCommandSpec("subagents", parameter="ACTION TASK_ID", choices=("resume", "fork", "delete")),
+    SlashCommandSpec("auto-wake", parameter="on|off", choices=("on", "off")),
+    SlashCommandSpec("autowake", canonical="auto-wake", parameter="on|off", choices=("on", "off")),
+    SlashCommandSpec("settings"),
+    SlashCommandSpec("setting", canonical="settings"),
+    SlashCommandSpec("cancel"),
+    SlashCommandSpec("clear"),
+    SlashCommandSpec("quit"),
+    SlashCommandSpec("exit", canonical="quit"),
 )
+
+_CANONICAL_COMMAND_BY_NAME: dict[str, str] = {
+    spec.name: spec.canonical_name for spec in SLASH_COMMANDS
+}
+
+
+def canonical_slash_command(name: str) -> str | None:
+    """Resolve a slash command or alias to its canonical command name."""
+
+    return _CANONICAL_COMMAND_BY_NAME.get(name.casefold())
 
 
 def slash_completions(
@@ -78,19 +108,19 @@ def slash_completions(
     if not value.startswith("/") or "\n" in value or "\r" in value:
         return ()
     normalized = value.casefold()
-    command_matches = tuple(command for command in _COMMANDS if command.base.startswith(normalized))
+    command_matches = tuple(
+        command for command in SLASH_COMMANDS if command.base.startswith(normalized)
+    )
     exact = next((command for command in command_matches if command.base == normalized), None)
     if command_matches and (exact is None or exact.parameter is None):
         return tuple(SlashCompletion(command.base, command.syntax) for command in command_matches)
 
     command_name, separator, argument = normalized.partition(" ")
-    command = next((item for item in _COMMANDS if item.base == command_name), None)
+    command = next((item for item in SLASH_COMMANDS if item.base == command_name), None)
     if command is None or command.parameter is None:
         return ()
 
-    choices = command.choices
-    if command.name in {"model", "provider"}:
-        choices = provider_names
+    choices = provider_names if command.canonical_name == "model" else command.choices
     if choices:
         prefix = argument if separator else ""
         matches = tuple(choice for choice in choices if choice.casefold().startswith(prefix))
@@ -104,4 +134,10 @@ def slash_completions(
     return (SlashCompletion(f"{command.base} ", command.syntax),)
 
 
-__all__ = ["SlashCompletion", "slash_completions"]
+__all__ = [
+    "SLASH_COMMANDS",
+    "SlashCommandSpec",
+    "SlashCompletion",
+    "canonical_slash_command",
+    "slash_completions",
+]

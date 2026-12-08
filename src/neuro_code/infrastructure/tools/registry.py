@@ -28,6 +28,7 @@ from neuro_code.application.ports.project_memory import (
     ProjectMemoryScopeProvider,
 )
 from neuro_code.application.ports.session_history import SessionHistoryQueryController
+from neuro_code.application.ports.subagent import SubagentToolController
 from neuro_code.application.ports.terminal import InteractiveTerminalManager
 from neuro_code.application.ports.tools import Tool
 from neuro_code.application.ports.user_interaction import UserInteractionPort
@@ -177,6 +178,7 @@ def default_tool_registry(
     context_rollover: ContextRolloverController | None = None,
     project_memory_recall: ProjectMemoryRecallController | None = None,
     project_memory_scope: ProjectMemoryScopeProvider | None = None,
+    subagent_controller: SubagentToolController | None = None,
 ) -> ToolRegistry:
     from neuro_code.infrastructure.tools.background_tasks import (
         KillTaskTool,
@@ -214,6 +216,7 @@ def default_tool_registry(
     from neuro_code.infrastructure.tools.session_history import SessionHistoryTool
     from neuro_code.infrastructure.tools.session_working_set import SessionWorkingSetTool
     from neuro_code.infrastructure.tools.skills import SkillTool
+    from neuro_code.infrastructure.tools.subagent import SubagentTool
     from neuro_code.infrastructure.tools.workspace_diff import WorkspaceDiffTool
 
     tools: list[Tool] = [
@@ -221,8 +224,9 @@ def default_tool_registry(
         ReadFilesTool(),
         SkillTool(),
         UpdatePlanTool(),
-        LspTool(lsp_service),
     ]
+    if lsp_service is not None:
+        tools.append(LspTool(lsp_service))
     if (project_memory_recall is None) != (project_memory_scope is None):
         raise ValueError("project memory recall and scope must be configured together")
     if project_memory_recall is not None and project_memory_scope is not None:
@@ -292,6 +296,8 @@ def default_tool_registry(
         tools.append(SessionWorkingSetTool(session_working_set))
     if context_rollover is not None:
         tools.append(NewContextTool(context_rollover))
+    if subagent_controller is not None:
+        tools.append(SubagentTool(subagent_controller))
     if allowed_tool_names is not None:
         allowed = frozenset(allowed_tool_names)
         tools = [tool for tool in tools if tool.definition.name in allowed]

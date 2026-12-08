@@ -15,6 +15,7 @@ domain values and callable providers.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Sequence
 
 from neuro_code.application.runtime.execution_efficiency import ExecutionEfficiencyUpdate
@@ -117,14 +118,13 @@ class ContextBuilder:
     """
 
     __slots__ = (
-        "_dag_result_relay_message",
         "_instruction_provider",
         "_interaction_mode",
         "_last_instruction_result",
         "_last_skill_result",
         "_latest_instruction_message",
         "_latest_skill_message",
-        "_parent_relay_message",
+        "_lock",
         "_plan",
         "_plan_comments",
         "_project_memory_provider",
@@ -145,8 +145,6 @@ class ContextBuilder:
         instruction_provider: Callable[[], InstructionDiscoveryResult | None] | None,
         skill_provider: Callable[[], SkillDiscoveryResult | None] | None,
         project_memory_provider: Callable[[], str | None] | None = None,
-        parent_relay_message: Message | None = None,
-        dag_result_relay_message: Message | None = None,
     ) -> None:
         self._reasoning_effort = reasoning_effort
         self._interaction_mode = interaction_mode
@@ -156,21 +154,9 @@ class ContextBuilder:
         self._skill_provider = skill_provider
         self._project_memory_provider = project_memory_provider
         self._project_memory_snapshot: str | None | object = _UNLOADED_PROJECT_MEMORY_SNAPSHOT
-        if parent_relay_message is not None and (
-            not isinstance(parent_relay_message, Message)
-            or parent_relay_message.synthetic_reason is not SyntheticReason.PARENT_RELAY
-        ):
-            raise TypeError("parent relay message must be canonical synthetic context")
-        if dag_result_relay_message is not None and (
-            not isinstance(dag_result_relay_message, Message)
-            or dag_result_relay_message.synthetic_reason
-            is not SyntheticReason.DAG_PREDECESSOR_RESULTS
-        ):
-            raise TypeError("DAG result relay message must be canonical synthetic context")
-        self._parent_relay_message = parent_relay_message
-        self._dag_result_relay_message = dag_result_relay_message
         self._last_instruction_result: InstructionDiscoveryResult | None = None
         self._last_skill_result: SkillDiscoveryResult | None = None
+        self._lock = threading.RLock()
         self._projection_journal = ProviderProjectionJournal()
         self._stable_instruction_message: Message | None | object = _UNLOADED_WORKSPACE_SNAPSHOT
         self._stable_skill_message: Message | None | object = _UNLOADED_WORKSPACE_SNAPSHOT
@@ -205,7 +191,8 @@ class ContextBuilder:
         使当前项目记忆快照失效;在下一次请求构建时重新读取。普通回合和后台提取不会调用此方法。
         """
 
-        self._project_memory_snapshot = _UNLOADED_PROJECT_MEMORY_SNAPSHOT
+        with self._lock:
+            self._project_memory_snapshot = _UNLOADED_PROJECT_MEMORY_SNAPSHOT
 
     def reset_projection_epoch(self) -> None:
         """Reset bounded synthetic revisions at an explicit cache boundary.
@@ -215,11 +202,12 @@ class ContextBuilder:
         and skill snapshots without deleting or persisting conversation truth.
         """
 
-        self._projection_journal.reset()
-        self._stable_instruction_message = _UNLOADED_WORKSPACE_SNAPSHOT
-        self._stable_skill_message = _UNLOADED_WORKSPACE_SNAPSHOT
-        self._latest_instruction_message = _UNLOADED_WORKSPACE_SNAPSHOT
-        self._latest_skill_message = _UNLOADED_WORKSPACE_SNAPSHOT
+        with self._lock:
+            self._projection_journal.reset()
+            self._stable_instruction_message = _UNLOADED_WORKSPACE_SNAPSHOT
+            self._stable_skill_message = _UNLOADED_WORKSPACE_SNAPSHOT
+            self._latest_instruction_message = _UNLOADED_WORKSPACE_SNAPSHOT
+            self._latest_skill_message = _UNLOADED_WORKSPACE_SNAPSHOT
 
     def _load_project_memory_snapshot(self) -> str | None:
         if self._project_memory_provider is None:
@@ -374,6 +362,7 @@ class ContextBuilder:
         items: Sequence[SessionItem],
         *,
         working_set_message: Message | None = None,
+        preview: bool = False,
     ) -> tuple[SessionItem, ...]:
         """Apply the selected policy to a request without persisting control text.
 
@@ -381,6 +370,9 @@ class ContextBuilder:
         the system message. Later changes and runtime state are inserted at
         their anchored conversation boundary so an earlier request remains a
         prefix. All generated messages stay outside durable history.
+
+        When ``preview=True``, the build runs against a cloned projection
+        journal without mutating the builder's live epoch or snapshot state.
 
         将策略应用于请求但不持久化控制文本. 首份指令与技能快照位于 system 之后; 后续变化按锚点追加, 保留旧请求前缀.
         """
@@ -390,6 +382,27 @@ class ContextBuilder:
             or working_set_message.synthetic_reason is not SyntheticReason.WORKING_SET
         ):
             raise TypeError("working set message must be canonical synthetic context")
+
+        with self._lock:
+            return self._build_locked(
+                items,
+                working_set_message=working_set_message,
+                preview=preview,
+            )
+
+    def _build_locked(
+        self,
+        items: Sequence[SessionItem],
+        *,
+        working_set_message: Message | None,
+        preview: bool,
+    ) -> tuple[SessionItem, ...]:
+        journal = self._projection_journal.clone() if preview else self._projection_journal
+        stable_instruction_state = self._stable_instruction_message
+        latest_instruction_state = self._latest_instruction_message
+        stable_skill_state = self._stable_skill_message
+        latest_skill_state = self._latest_skill_message
+        memory_snapshot_state = self._project_memory_snapshot
 
         guidance_parts = [
             reasoning_guidance(self._reasoning_effort),
@@ -402,8 +415,6 @@ class ContextBuilder:
             raw_items = (Message(Role.SYSTEM, ""), *raw_items)
         removable_reasons = _JOURNALLED_RUNTIME_REASONS | frozenset(
             {
-                SyntheticReason.PARENT_RELAY,
-                SyntheticReason.DAG_PREDECESSOR_RESULTS,
                 SyntheticReason.PROJECT_MEMORY_INDEX,
                 SyntheticReason.PROJECT_INSTRUCTIONS,
                 SyntheticReason.AVAILABLE_SKILLS,
@@ -417,7 +428,11 @@ class ContextBuilder:
         # Current instructions and catalog are pinned in the stable prefix for
         # this cache epoch. Later discovery changes append a typed revision at
         # the point where it became visible instead of replacing old bytes.
-        instruction_result = self._refresh_instructions()
+        instruction_result = (
+            self._instruction_provider()
+            if preview and self._instruction_provider is not None
+            else (None if preview else self._refresh_instructions())
+        )
         current_instruction = (
             instruction_result.instruction_message()
             if instruction_result is not None and instruction_result.files
@@ -433,10 +448,10 @@ class ContextBuilder:
                 ),
                 None,
             )
-        if self._stable_instruction_message is _UNLOADED_WORKSPACE_SNAPSHOT:
-            self._stable_instruction_message = current_instruction
-            self._latest_instruction_message = current_instruction
-        elif current_instruction != self._latest_instruction_message:
+        if stable_instruction_state is _UNLOADED_WORKSPACE_SNAPSHOT:
+            stable_instruction_state = current_instruction
+            latest_instruction_state = current_instruction
+        elif current_instruction != latest_instruction_state:
             scope_files = (
                 tuple(file.relative_path for file in instruction_result.files)
                 if instruction_result is not None
@@ -459,10 +474,14 @@ class ContextBuilder:
                 ),
                 synthetic_reason=SyntheticReason.INSTRUCTION_SCOPE_REVISION,
             )
-            self._projection_journal.append(canonical_anchor, revision)
-            self._latest_instruction_message = current_instruction
+            journal.append(canonical_anchor, revision)
+            latest_instruction_state = current_instruction
 
-        skill_result = self._refresh_skills()
+        skill_result = (
+            self._skill_provider()
+            if preview and self._skill_provider is not None
+            else (None if preview else self._refresh_skills())
+        )
         current_skill = (
             skill_result.skill_message()
             if skill_result is not None and skill_result.files
@@ -478,10 +497,10 @@ class ContextBuilder:
                 ),
                 None,
             )
-        if self._stable_skill_message is _UNLOADED_WORKSPACE_SNAPSHOT:
-            self._stable_skill_message = current_skill
-            self._latest_skill_message = current_skill
-        elif current_skill != self._latest_skill_message:
+        if stable_skill_state is _UNLOADED_WORKSPACE_SNAPSHOT:
+            stable_skill_state = current_skill
+            latest_skill_state = current_skill
+        elif current_skill != latest_skill_state:
             revision = Message(
                 Role.USER,
                 (
@@ -496,8 +515,8 @@ class ContextBuilder:
                 ),
                 synthetic_reason=SyntheticReason.SKILL_SCOPE_REVISION,
             )
-            self._projection_journal.append(canonical_anchor, revision)
-            self._latest_skill_message = current_skill
+            journal.append(canonical_anchor, revision)
+            latest_skill_state = current_skill
 
         # Runtime controls and the Working Set are projection revisions, not
         # canonical transcript entries. Anchor them to the number of canonical
@@ -506,11 +525,9 @@ class ContextBuilder:
         durable_boundary = 0
         for item in raw_items:
             if isinstance(item, Message) and item.synthetic_reason in _JOURNALLED_RUNTIME_REASONS:
-                self._projection_journal.append(durable_boundary, item)
+                journal.append(durable_boundary, item)
                 continue
             if isinstance(item, Message) and item.synthetic_reason in {
-                SyntheticReason.PARENT_RELAY,
-                SyntheticReason.DAG_PREDECESSOR_RESULTS,
                 SyntheticReason.WORKING_SET,
                 SyntheticReason.PROJECT_MEMORY_INDEX,
                 SyntheticReason.PROJECT_INSTRUCTIONS,
@@ -520,11 +537,11 @@ class ContextBuilder:
             canonical.append(item)
             durable_boundary += 1
         if working_set_message is not None:
-            self._projection_journal.append(
+            journal.append(
                 durable_boundary,
                 working_set_message,
             )
-        rendered = self._projection_journal.project(tuple(canonical))
+        rendered = journal.project(tuple(canonical))
 
         # Apply policy guidance to the system message without changing the
         # order of any previously rendered provider-visible conversation item.
@@ -542,20 +559,18 @@ class ContextBuilder:
         )
         rendered = tuple(rendered_list)
 
-        stable_instruction = self._stable_instruction_message
-        stable_skill = self._stable_skill_message
         prefix_context: list[Message] = []
-        if isinstance(stable_instruction, Message):
-            prefix_context.append(stable_instruction)
-        if isinstance(stable_skill, Message):
-            prefix_context.append(stable_skill)
+        if isinstance(stable_instruction_state, Message):
+            prefix_context.append(stable_instruction_state)
+        if isinstance(stable_skill_state, Message):
+            prefix_context.append(stable_skill_state)
 
         # Project memory is a generation-pinned bounded index of contextual
         # evidence. Extraction may update storage in the background, but that
         # must not rewrite an active request prefix.
-        if self._project_memory_snapshot is _UNLOADED_PROJECT_MEMORY_SNAPSHOT:
-            self._project_memory_snapshot = self._load_project_memory_snapshot()
-        memory_index = self._project_memory_snapshot
+        if memory_snapshot_state is _UNLOADED_PROJECT_MEMORY_SNAPSHOT:
+            memory_snapshot_state = self._load_project_memory_snapshot()
+        memory_index = memory_snapshot_state
         if memory_index:
             assert isinstance(memory_index, str)
             prefix_context.append(
@@ -566,17 +581,12 @@ class ContextBuilder:
                 )
             )
 
-        # The immutable parent relay is context rather than authority. Insert
-        # its single owned copy after stable workspace context and before
-        # genuine child history on every request.
-        if self._parent_relay_message is not None:
-            prefix_context.append(self._parent_relay_message)
-
-        # The dependency relay is a separate channel from parent context.  Its
-        # canonical copy is owned by the application and replaces any caller-
-        # supplied synthetic message removed above.
-        if self._dag_result_relay_message is not None:
-            prefix_context.append(self._dag_result_relay_message)
+        if not preview:
+            self._stable_instruction_message = stable_instruction_state
+            self._latest_instruction_message = latest_instruction_state
+            self._stable_skill_message = stable_skill_state
+            self._latest_skill_message = latest_skill_state
+            self._project_memory_snapshot = memory_snapshot_state
 
         return (
             *rendered[: system_index + 1],

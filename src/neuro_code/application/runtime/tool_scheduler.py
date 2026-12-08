@@ -26,11 +26,13 @@ ToolRunner = Callable[[ToolCall, bool], Awaitable[T]]
 
 @dataclass(frozen=True, slots=True)
 class ToolBatchExecutionError(Exception):
-    """Preserve the original failure and the calls not yet started."""
+    """Preserve the original failure, completed outcomes, failed calls, and not-started calls."""
 
     index: int
     cause: BaseException
     not_started: tuple[ToolCall, ...]
+    completed: tuple[object, ...] = ()
+    failed_calls: tuple[ToolCall, ...] = ()
 
     def __str__(self) -> str:
         return str(self.cause)
@@ -91,6 +93,8 @@ class ToolScheduler[T]:
                         index,
                         error,
                         normalized[index + 1 :],
+                        completed=tuple(results),
+                        failed_calls=(normalized[index],),
                     ) from error
                 index += 1
                 continue
@@ -106,6 +110,7 @@ class ToolScheduler[T]:
             group = normalized[index:end]
             for start in range(0, len(group), self._max_parallel):
                 chunk = group[start : start + self._max_parallel]
+                remaining = (*group[start + len(chunk) :], *normalized[end:])
 
                 async def run_parallel(call: ToolCall) -> T:
                     return await runner(call, True)
@@ -117,15 +122,46 @@ class ToolScheduler[T]:
                     )
                     for call in chunk
                 ]
-                outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+                outer_cancel: BaseException | None = None
+                try:
+                    outcomes = await asyncio.gather(*tasks, return_exceptions=True)
+                except BaseException as error:
+                    outer_cancel = error
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    # Wait for cancelled child tasks to settle so their cleanup
+                    # finishes before we record terminal state.
+                    settling = asyncio.gather(*tasks, return_exceptions=True)
+                    while True:
+                        try:
+                            outcomes = await asyncio.shield(settling)
+                            break
+                        except asyncio.CancelledError:
+                            continue
+
+                first_error_offset: int | None = None
+                first_error: BaseException | None = None
+                failed_calls: list[ToolCall] = []
                 for offset, outcome in enumerate(outcomes):
                     if isinstance(outcome, BaseException):
-                        raise ToolBatchExecutionError(
-                            index + start + offset,
-                            outcome,
-                            (*group[start + len(chunk) :], *normalized[end:]),
-                        ) from outcome
-                    results.append(outcome)
+                        if first_error is None:
+                            first_error_offset = offset
+                            first_error = outcome
+                        failed_calls.append(chunk[offset])
+                    else:
+                        results.append(outcome)
+                if outer_cancel is not None or first_error is not None:
+                    cause = outer_cancel if outer_cancel is not None else first_error
+                    assert cause is not None
+                    error_offset = first_error_offset if first_error_offset is not None else 0
+                    raise ToolBatchExecutionError(
+                        index + start + error_offset,
+                        cause,
+                        remaining,
+                        completed=tuple(results),
+                        failed_calls=tuple(failed_calls),
+                    ) from cause
             index = end
         return tuple(results)
 

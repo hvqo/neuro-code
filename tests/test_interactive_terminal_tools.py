@@ -633,6 +633,25 @@ class InteractiveTerminalToolTests(unittest.IsolatedAsyncioTestCase):
                     _context(Path(directory), manager),
                 )
 
+    async def test_terminal_output_tool_enforces_context_output_byte_limit(self) -> None:
+        from typing import cast
+
+        with tempfile.TemporaryDirectory() as directory:
+            session = _Session()
+            manager = _Manager(sessions=[session])
+            ctx = ToolContext(
+                Path(directory),
+                interactive_terminals=cast(InteractiveTerminalManager, manager),
+                output_byte_limit=8,
+            )
+            result = await TerminalOutputTool().execute(
+                {"terminal_id": session.session_id, "max_bytes": 1024},
+                ctx,
+            )
+            payload = json.loads(result.content)
+            self.assertEqual(len(payload["data"].encode("utf-8")), 8)
+            self.assertEqual(payload["data"], "ready\nla")
+
 
 def _context_builder() -> ContextBuilder:
     return ContextBuilder(

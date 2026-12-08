@@ -1185,6 +1185,89 @@ class GeminiInteractionsProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("https://docs.example.com/page", completion.response_text or "")
         self.assertEqual(observed[0]["steps"][1]["url"], "https://docs.example.com/page")  # type: ignore[index]
 
+    async def test_terminal_only_function_call_is_emitted_and_call_id_matches_signature(
+        self,
+    ) -> None:
+        provider = _provider(
+            httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200,
+                    text=_sse(
+                        {
+                            "event_type": "interaction.completed",
+                            "interaction": {
+                                "id": "terminal-fn",
+                                "status": "requires_action",
+                                "steps": [
+                                    {
+                                        "type": "function_call",
+                                        "id": "step-fn-1",
+                                        "call_id": "canonical-call-1",
+                                        "name": "read_file",
+                                        "arguments": {"path": "README.md"},
+                                        "signature": "sig-canonical-1",
+                                    }
+                                ],
+                            },
+                        }
+                    ),
+                    headers={"content-type": "text/event-stream"},
+                )
+            )
+        )
+        tool = ToolDefinition(
+            "read_file",
+            "Read",
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"path": {"type": ["string", "null"]}},
+            },
+        )
+        request_body = provider._request_body(ModelContext((Message(Role.USER, "read"),)), (tool,))
+        self.assertEqual(
+            request_body["tools"][0]["parameters"],
+            {"type": "object", "properties": {"path": {"type": "string", "nullable": True}}},
+        )
+
+        events = [
+            event
+            async for event in provider.stream(
+                ModelContext((Message(Role.USER, "read"),)),
+                (tool,),
+            )
+        ]
+        self.assertEqual([type(event) for event in events], [ModelToolCall, ModelCompleted])
+        call = events[0]
+        assert isinstance(call, ModelToolCall)
+        self.assertEqual(call.call.id, "canonical-call-1")
+        self.assertEqual(call.call.arguments, {"path": "README.md"})
+        completion = events[1]
+        assert isinstance(completion, ModelCompleted)
+        self.assertEqual(completion.stop_reason, "tool_calls")
+
+        replay_context = ModelContext(
+            (
+                Message(Role.USER, "read"),
+                completion.context_items[0],
+                Message(Role.ASSISTANT, "", tool_calls=(call.call,)),
+                Message(
+                    Role.TOOL,
+                    "readme contents",
+                    name="read_file",
+                    tool_call_id="canonical-call-1",
+                ),
+            ),
+            source_provider="gemini-profile",
+            source_model="gemini-3.6-flash",
+            source_context_affinity="fixture-affinity",
+        )
+        replay_body = provider._request_body(replay_context, (tool,))
+        function_result = replay_body["input"][-1]
+        self.assertEqual(function_result["type"], "function_result")
+        self.assertEqual(function_result["call_id"], "canonical-call-1")
+        self.assertEqual(function_result["signature"], "sig-canonical-1")
+
 
 if __name__ == "__main__":
     unittest.main()

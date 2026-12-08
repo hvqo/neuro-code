@@ -8,14 +8,6 @@ from neuro_code.application.ports.agent_profiles import (
     EffectiveAgentBinding,
     UnavailableAgentCapability,
 )
-from neuro_code.application.ports.agent_swarm import (
-    AgentSwarmRunClaim,
-    AgentSwarmStore,
-    AgentSwarmStoreError,
-    ProcessLivenessProbe,
-    SwarmRunStore,
-    SwarmRunStoreError,
-)
 from neuro_code.application.ports.approval import PermissionApprover
 from neuro_code.application.ports.background_tasks import (
     BackgroundTaskManager,
@@ -53,11 +45,6 @@ from neuro_code.application.ports.git_inspection import (
     GitStatusProjection,
 )
 from neuro_code.application.ports.http import HttpClientPolicy
-from neuro_code.application.ports.leader import (
-    LeaderAttemptClaim,
-    LeaderStore,
-    LeaderStoreError,
-)
 from neuro_code.application.ports.lsp import (
     LanguageServerProfile,
     LanguageServerService,
@@ -88,10 +75,6 @@ from neuro_code.application.ports.model import (
     ModelToolPolicy,
     resolve_capabilities,
 )
-from neuro_code.application.ports.parent_context_relay import (
-    ParentContextRelayError,
-    ParentContextRelayStore,
-)
 from neuro_code.application.ports.provider_catalog import (
     ProviderCatalog,
     ProviderCatalogError,
@@ -114,19 +97,6 @@ from neuro_code.application.ports.provider_settings import (
     ManagedProviderSettings,
     ManagedProxyPolicy,
     ProviderSettingsStore,
-)
-from neuro_code.application.ports.result_adoption import (
-    RESULT_ADOPTION_POST_APPLY_CONCURRENT_MODIFICATION,
-    ParentWorkspaceProjectionReader,
-    ParentWorkspaceSnapshot,
-    ResultAdoptionError,
-    ResultAdoptionRecord,
-    ResultAdoptionStore,
-    ResultAdoptionTargetRecord,
-    ResultAdoptionWorktreePort,
-    WorkspaceMutationPort,
-    WorkspaceMutationRequest,
-    WorkspaceMutationResult,
 )
 from neuro_code.application.ports.routing import ModelRoute, RuntimeRole
 from neuro_code.application.ports.sandbox import (
@@ -168,21 +138,6 @@ from neuro_code.application.ports.session_history import (
     SessionItemSummary,
 )
 from neuro_code.application.ports.storage import SessionStore
-from neuro_code.application.ports.task_dag import TaskDagError, TaskDagStore
-from neuro_code.application.ports.task_dag_recovery import (
-    TaskDagRecoveryClaimError,
-    TaskDagRecoveryClaimResult,
-    TaskDagRecoveryClaimStore,
-)
-from neuro_code.application.ports.task_dag_replan import (
-    DagReplanAttemptClaim,
-    TaskDagReplanStore,
-    TaskDagReplanStoreError,
-)
-from neuro_code.application.ports.task_dag_result_relay import (
-    TaskDagDependencyResultRelayError,
-    TaskDagDependencyResultRelayStore,
-)
 from neuro_code.application.ports.terminal import (
     InteractiveTerminalManager,
     InteractiveTerminalSession,
@@ -205,13 +160,6 @@ from neuro_code.application.ports.tools import (
     ToolOutputArtifactStore,
 )
 from neuro_code.application.ports.ui_preferences import UiPreferencesStore
-from neuro_code.application.ports.ultracode import (
-    ResultAdoptionFactory,
-    UltracodeExecutionClaim,
-    UltracodeResultAdoption,
-    UltracodeStore,
-    UltracodeStoreError,
-)
 from neuro_code.application.ports.user_interaction import (
     InteractionEventSink,
     InteractionUnavailable,
@@ -337,10 +285,6 @@ from neuro_code.application.ports.worktree import (
     WorktreeError,
     WorktreeFailureKind,
 )
-from neuro_code.application.ports.writable_subagent import (
-    WritableSubagentLeaseError,
-    WritableSubagentLeaseStore,
-)
 
 __all__ = [
     "CONTEXT_ROLLOVER_TOOL_NAME",
@@ -388,15 +332,11 @@ __all__ = [
     "MAX_WORKING_SET_SESSION_ID_BYTES",
     "MAX_WORKING_SET_TOTAL_BYTES",
     "MIN_SESSION_ITEM_READ_BYTES",
-    "RESULT_ADOPTION_POST_APPLY_CONCURRENT_MODIFICATION",
     "TOOL_OUTPUT_ARTIFACT_PRUNE_GRACE_SECONDS",
     "WINDOWS_SANDBOX_SETUP_SCHEMA_VERSION",
     "AdvanceContextRolloverRequest",
     "AgentCapabilityResolution",
     "AgentCapabilityUnavailableReason",
-    "AgentSwarmRunClaim",
-    "AgentSwarmStore",
-    "AgentSwarmStoreError",
     "BackgroundTaskManager",
     "BackgroundTaskSupervisor",
     "CapabilityResolution",
@@ -407,7 +347,6 @@ __all__ = [
     "ContextRolloverController",
     "ContextRolloverState",
     "CredentialStyle",
-    "DagReplanAttemptClaim",
     "EffectiveAgentBinding",
     "FilesystemAccessOperation",
     "FilesystemAccessPlan",
@@ -439,9 +378,6 @@ __all__ = [
     "InteractiveTerminalSession",
     "LanguageServerProfile",
     "LanguageServerService",
-    "LeaderAttemptClaim",
-    "LeaderStore",
-    "LeaderStoreError",
     "ListSessionItemsRequest",
     "LocalProcessCancellationPolicy",
     "LocalProcessEnvironmentPolicy",
@@ -483,12 +419,7 @@ __all__ = [
     "ModelRoute",
     "ModelToolPolicy",
     "OwnedLocalProcess",
-    "ParentContextRelayError",
-    "ParentContextRelayStore",
-    "ParentWorkspaceProjectionReader",
-    "ParentWorkspaceSnapshot",
     "PermissionApprover",
-    "ProcessLivenessProbe",
     "ProtocolSupportStatus",
     "ProviderCatalog",
     "ProviderCatalogError",
@@ -503,12 +434,6 @@ __all__ = [
     "ReadContextRolloverRequest",
     "ReadSessionItemRequest",
     "ReadWorkingSetRequest",
-    "ResultAdoptionError",
-    "ResultAdoptionFactory",
-    "ResultAdoptionRecord",
-    "ResultAdoptionStore",
-    "ResultAdoptionTargetRecord",
-    "ResultAdoptionWorktreePort",
     "RuntimeRole",
     "SandboxedProcessRequest",
     "SearchSessionItemsRequest",
@@ -519,17 +444,6 @@ __all__ = [
     "SessionItemReference",
     "SessionItemSummary",
     "SessionStore",
-    "SwarmRunStore",
-    "SwarmRunStoreError",
-    "TaskDagDependencyResultRelayError",
-    "TaskDagDependencyResultRelayStore",
-    "TaskDagError",
-    "TaskDagRecoveryClaimError",
-    "TaskDagRecoveryClaimResult",
-    "TaskDagRecoveryClaimStore",
-    "TaskDagReplanStore",
-    "TaskDagReplanStoreError",
-    "TaskDagStore",
     "TerminalCreationAuthorization",
     "Tool",
     "ToolCollection",
@@ -542,10 +456,6 @@ __all__ = [
     "ToolOutputArtifactStore",
     "ToolPipelineHook",
     "UiPreferencesStore",
-    "UltracodeExecutionClaim",
-    "UltracodeResultAdoption",
-    "UltracodeStore",
-    "UltracodeStoreError",
     "UnavailableAgentCapability",
     "UnavailableUserInteraction",
     "UpdateWorkingSetRequest",
@@ -606,16 +516,11 @@ __all__ = [
     "WorkspaceFileChange",
     "WorkspaceIdentity",
     "WorkspaceMutationJournalProjection",
-    "WorkspaceMutationPort",
-    "WorkspaceMutationRequest",
-    "WorkspaceMutationResult",
     "WorkspaceMutationTargetProvider",
     "WorkspacePathResolver",
     "WorktreeApplication",
     "WorktreeError",
     "WorktreeFailureKind",
-    "WritableSubagentLeaseError",
-    "WritableSubagentLeaseStore",
     "lifecycle_capability_satisfies",
     "normalize_web_fetch_url",
     "render_web_search_route_trace",

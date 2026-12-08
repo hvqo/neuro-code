@@ -95,7 +95,7 @@ class ProviderDraftMixin(ProviderSettingsScreenMixin):
     def _connection_spec(self) -> tuple[ProviderConnectionSpec, HttpClientPolicy]:
         service = self._service(self._active_preset)
         if service is None:
-            raise ValueError("provider service selection is unavailable")
+            raise ValueError(ui_text(self.language, "provider_settings.service_unavailable"))
         base_url = self.query_one("#provider-settings-base-url", Input).value.strip()
         name = self.query_one("#provider-settings-name", Input).value.strip()
         existing = self.provider_settings.profile(name)

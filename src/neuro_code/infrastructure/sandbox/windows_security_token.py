@@ -19,6 +19,24 @@ import re
 from dataclasses import dataclass
 from typing import Protocol, Self, cast
 
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    CFunction as _CFunction,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    ExplicitAccessW as _ExplicitAccessW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    SidAndAttributes as _SidAndAttributes,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    TokenGroupsOne as _TokenGroupsOne,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    TrusteeW as _TrusteeW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _load_function,
+)
 from neuro_code.infrastructure.sandbox.windows_sandbox_identity import SyntheticWindowsSid
 from neuro_code.shared.errors import SandboxError
 
@@ -194,32 +212,6 @@ class _WindowsSecurityTokenApi(Protocol):
     def close_handle(self, handle: int) -> None: ...
 
 
-class _CFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _load_function(
-    library: object,
-    name: str,
-    argtypes: list[object],
-    restype: object,
-) -> _CFunction:
-    function = cast(_CFunction, getattr(library, name))
-    function.argtypes = argtypes
-    function.restype = restype
-    return function
-
-
-class _SidAndAttributes(ctypes.Structure):
-    _fields_ = [
-        ("Sid", ctypes.c_void_p),
-        ("Attributes", ctypes.c_uint32),
-    ]
-
-
 class _Luid(ctypes.Structure):
     _fields_ = [
         ("LowPart", ctypes.c_uint32),
@@ -234,13 +226,6 @@ class _LuidAndAttributes(ctypes.Structure):
     ]
 
 
-class _TokenGroupsOne(ctypes.Structure):
-    _fields_ = [
-        ("GroupCount", ctypes.c_uint32),
-        ("Groups", _SidAndAttributes * 1),
-    ]
-
-
 class _TokenUserOne(ctypes.Structure):
     _fields_ = [("User", _SidAndAttributes)]
 
@@ -249,25 +234,6 @@ class _TokenPrivilegesOne(ctypes.Structure):
     _fields_ = [
         ("PrivilegeCount", ctypes.c_uint32),
         ("Privileges", _LuidAndAttributes * 1),
-    ]
-
-
-class _TrusteeW(ctypes.Structure):
-    _fields_ = [
-        ("pMultipleTrustee", ctypes.c_void_p),
-        ("MultipleTrusteeOperation", ctypes.c_uint32),
-        ("TrusteeForm", ctypes.c_uint32),
-        ("TrusteeType", ctypes.c_uint32),
-        ("ptstrName", ctypes.c_void_p),
-    ]
-
-
-class _ExplicitAccessW(ctypes.Structure):
-    _fields_ = [
-        ("grfAccessPermissions", ctypes.c_uint32),
-        ("grfAccessMode", ctypes.c_uint32),
-        ("grfInheritance", ctypes.c_uint32),
-        ("Trustee", _TrusteeW),
     ]
 
 

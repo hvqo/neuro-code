@@ -603,6 +603,96 @@ class DeepSeekWebSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(isinstance(result, WebSearchError) for result in results))
         self.assertEqual(calls, ["unavailable"])
 
+    async def test_cooldown_ttl_recovers_after_backoff_and_does_not_blacklist_http_400(
+        self,
+    ) -> None:
+        now = [100.0]
+        calls: list[str] = []
+        fail_primary = [True]
+
+        primary = _StubBackend("DeepSeek Search", calls=calls)
+
+        async def primary_search(
+            request: WebSearchRequest,
+            *,
+            event_sink: HostedWebSearchEventSink | None = None,
+        ) -> WebSearchResult:
+            del request, event_sink
+            calls.append("DeepSeek Search")
+            if fail_primary[0]:
+                raise WebSearchError(
+                    WebSearchErrorCode.SEARCH_UNAVAILABLE,
+                    "temporary 503 outage",
+                    http_status=503,
+                )
+            return primary.result
+
+        primary.search = primary_search  # type: ignore[method-assign]
+        brave = _StubBackend("Brave Search", calls=calls)
+        router = RoutedHostedWebSearchBackend(
+            (primary, brave),
+            clock=lambda: now[0],
+            base_cooldown_seconds=30.0,
+            max_cooldown_seconds=120.0,
+        )
+
+        # First call fails on primary -> falls back to Brave and enters 30s cooldown.
+        first = await router.search(WebSearchRequest("q1"))
+        self.assertEqual(first.provider_profile, "Brave Search")
+        # Within cooldown, primary is skipped.
+        now[0] = 110.0
+        second = await router.search(WebSearchRequest("q2"))
+        self.assertEqual(second.provider_profile, "Brave Search")
+        self.assertEqual(calls, ["DeepSeek Search", "Brave Search", "Brave Search"])
+        # Once cooldown TTL expires, primary is retried and recovers.
+        fail_primary[0] = False
+        now[0] = 135.0
+        third = await router.search(WebSearchRequest("q3"))
+        self.assertEqual(third.provider_profile, "DeepSeek Search")
+
+        # HTTP 400 / 422 must NOT put the backend into cooldown.
+        calls_400: list[str] = []
+        bad_request_primary = _StubBackend(
+            "DeepSeek Search",
+            error=WebSearchError(
+                WebSearchErrorCode.SEARCH_UNSUPPORTED,
+                "bad query",
+                http_status=400,
+            ),
+            calls=calls_400,
+        )
+        fallback = _StubBackend("Brave Search", calls=calls_400)
+        router_400 = RoutedHostedWebSearchBackend(
+            (bad_request_primary, fallback),
+            clock=lambda: now[0],
+        )
+        await router_400.search(WebSearchRequest("q1"))
+        await router_400.search(WebSearchRequest("q2"))
+        self.assertEqual(calls_400.count("DeepSeek Search"), 2)
+
+    def test_hosted_normalize_error_uses_structured_provider_failure_not_substrings(self) -> None:
+        from neuro_code.infrastructure.providers.hosted_web_search import (
+            ResponsesHostedWebSearchBackend,
+        )
+        from neuro_code.shared.errors import ProviderError, ProviderFailureKind
+
+        server_with_400_text = ProviderError.from_http(
+            503,
+            "upstream shard 400 temporarily down",
+        )
+        normalized = ResponsesHostedWebSearchBackend._normalize_error(server_with_400_text)
+        self.assertIs(normalized.code, WebSearchErrorCode.SEARCH_UNAVAILABLE)
+        self.assertEqual(normalized.http_status, 503)
+
+        bad_req = ProviderError.classified(
+            ProviderFailureKind.INVALID_REQUEST,
+            "invalid domain filter",
+            status_code=422,
+        )
+        normalized_bad = ResponsesHostedWebSearchBackend._normalize_error(bad_req)
+        self.assertIs(normalized_bad.code, WebSearchErrorCode.SEARCH_INVALID_REQUEST)
+        self.assertEqual(normalized_bad.http_status, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

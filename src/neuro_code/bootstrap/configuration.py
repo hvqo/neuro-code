@@ -20,8 +20,10 @@ from neuro_code.application.ports.configuration import (
     _is_loopback_url,
 )
 from neuro_code.application.ports.lsp import LanguageServerProfile
+from neuro_code.application.ports.mcp import McpServerProfile
 from neuro_code.application.ports.model import ModelCapabilitySet
 from neuro_code.application.ports.provider_dialects import resolve_legacy_dialect
+from neuro_code.application.ports.provider_services import default_model_limits
 from neuro_code.application.ports.routing import ModelRoute, RuntimeRole
 from neuro_code.application.ports.web_fetch import WebFetchMode
 from neuro_code.application.ports.web_search import WebSearchMode
@@ -236,6 +238,8 @@ def _native_profile(
         else None
     )
     configured_service = _string(raw.get("service_id"), _string(raw.get("service")))
+    model_limits = default_model_limits(model)
+    default_max_output = model_limits[1] if model_limits is not None else 8192
     return ProviderProfile(
         name=name,
         protocol=protocol,
@@ -256,7 +260,9 @@ def _native_profile(
             )
         ),
         max_output_tokens=_integer(
-            raw.get("max_output_tokens"), name="max_output_tokens", default=8192
+            raw.get("max_output_tokens"),
+            name="max_output_tokens",
+            default=default_max_output,
         ),
         builtin_tools=_string_array(raw.get("builtin_tools"), name="builtin_tools"),
         capability_overrides=_capability_overrides(raw.get("capabilities")),
@@ -517,6 +523,113 @@ def _language_servers_from_data(data: Mapping[str, object]) -> dict[str, Languag
     return profiles
 
 
+def _mcp_servers_from_data(data: Mapping[str, Any]) -> dict[str, McpServerProfile]:
+    raw_mcp = data.get("mcp")
+    if raw_mcp is None:
+        return {}
+    if not isinstance(raw_mcp, Mapping):
+        raise ConfigurationError("[mcp] must be a TOML table")
+    raw_servers = raw_mcp.get("servers", {})
+    if not isinstance(raw_servers, Mapping):
+        raise ConfigurationError("[mcp.servers] must be a TOML table")
+    profiles: dict[str, McpServerProfile] = {}
+    for name, raw_profile in raw_servers.items():
+        if not isinstance(name, str) or not name.strip():
+            raise ConfigurationError("[mcp.servers] profile names must be non-empty strings")
+        if not isinstance(raw_profile, Mapping):
+            raise ConfigurationError(f"[mcp.servers.{name}] must be a TOML table")
+        raw_command = raw_profile.get("command")
+        raw_args = raw_profile.get("args")
+        raw_url = raw_profile.get("url")
+        raw_transport = raw_profile.get("transport")
+        if raw_transport is None:
+            transport = "http" if raw_url is not None and raw_command is None else "stdio"
+        elif isinstance(raw_transport, str) and raw_transport in {"stdio", "http", "sse"}:
+            transport = raw_transport
+        else:
+            raise ConfigurationError(
+                f"[mcp.servers.{name}] transport must be 'stdio', 'http', or 'sse'"
+            )
+        command: tuple[str, ...] = ()
+        if raw_command is not None:
+            if isinstance(raw_command, str):
+                if not raw_command.strip():
+                    raise ConfigurationError(f"[mcp.servers.{name}] command must be non-empty")
+                if raw_args is None:
+                    args_list: list[str] = []
+                elif isinstance(raw_args, list) and all(isinstance(part, str) for part in raw_args):
+                    args_list = list(raw_args)
+                else:
+                    raise ConfigurationError(
+                        f"[mcp.servers.{name}] args must be a TOML string array"
+                    )
+                command = (raw_command, *args_list)
+            elif (
+                isinstance(raw_command, list)
+                and raw_command
+                and all(isinstance(part, str) and part for part in raw_command)
+            ):
+                if raw_args is not None:
+                    if not isinstance(raw_args, list) or any(
+                        not isinstance(part, str) for part in raw_args
+                    ):
+                        raise ConfigurationError(
+                            f"[mcp.servers.{name}] args must be a TOML string array"
+                        )
+                    command = (*raw_command, *raw_args)
+                else:
+                    command = tuple(raw_command)
+            else:
+                raise ConfigurationError(
+                    f"[mcp.servers.{name}] command must be a non-empty string or TOML argv array"
+                )
+        elif raw_args is not None:
+            raise ConfigurationError(f"[mcp.servers.{name}] args requires command")
+
+        url: str | None = None
+        if raw_url is not None:
+            if not isinstance(raw_url, str) or not raw_url.strip():
+                raise ConfigurationError(f"[mcp.servers.{name}] url must be a non-empty string")
+            url = raw_url.strip()
+
+        raw_env = raw_profile.get("environment")
+        if raw_env is None:
+            raw_env = raw_profile.get("env", {})
+        if not isinstance(raw_env, Mapping) or any(
+            not isinstance(key, str) or not isinstance(value, str) for key, value in raw_env.items()
+        ):
+            raise ConfigurationError(
+                f"[mcp.servers.{name}] environment must be a string TOML table"
+            )
+        raw_headers = raw_profile.get("headers", {})
+        if not isinstance(raw_headers, Mapping) or any(
+            not isinstance(key, str) or not isinstance(value, str)
+            for key, value in raw_headers.items()
+        ):
+            raise ConfigurationError(f"[mcp.servers.{name}] headers must be a string TOML table")
+        enabled = raw_profile.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise ConfigurationError(f"[mcp.servers.{name}] enabled must be boolean")
+        namespace_tools = raw_profile.get("namespace_tools", True)
+        if not isinstance(namespace_tools, bool):
+            raise ConfigurationError(f"[mcp.servers.{name}] namespace_tools must be boolean")
+        try:
+            profile = McpServerProfile(
+                name=name,
+                transport=transport,  # type: ignore[arg-type]
+                command=command,
+                url=url,
+                environment=dict(raw_env),
+                headers=dict(raw_headers),
+                enabled=enabled,
+                namespace_tools=namespace_tools,
+            )
+        except (TypeError, ValueError) as error:
+            raise ConfigurationError(f"invalid MCP profile {name!r}: {error}") from error
+        profiles[name] = profile
+    return profiles
+
+
 def load_config(
     cwd: Path | None = None,
     *,
@@ -671,6 +784,7 @@ def load_config(
     web_search_mode = _web_search_mode_from_data(data)
     web_fetch_mode = _web_fetch_mode_from_data(data)
     language_servers = _language_servers_from_data(data)
+    mcp_servers = _mcp_servers_from_data(data)
     environment_search_api_key = env.get("BRAVE_SEARCH_API_KEY", "").strip()
 
     return AppConfig(
@@ -689,4 +803,5 @@ def load_config(
         search_api_key=environment_search_api_key or managed.brave_search_api_key,
         web_fetch_mode=web_fetch_mode,
         language_servers=language_servers,
+        mcp_servers=mcp_servers,
     )

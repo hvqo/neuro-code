@@ -23,7 +23,7 @@ from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.messages import ToolCall
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.sandbox import SandboxProfile
-from neuro_code.infrastructure.tools.filesystem import ApplyPatchTool, SearchReplaceTool
+from neuro_code.infrastructure.tools.filesystem_mutation import ApplyPatchTool, SearchReplaceTool
 from neuro_code.infrastructure.tools.registry import ToolRegistry
 from neuro_code.infrastructure.tools.workspace_diff import (
     WorkspaceDiffTool,

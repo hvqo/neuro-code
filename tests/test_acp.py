@@ -1950,6 +1950,38 @@ class AcpAgentTests(unittest.IsolatedAsyncioTestCase):
                     active.binding.runner.compact_now.side_effect = None
             await agent.shutdown()
 
+    async def test_private_turn_recovery_classifies_structured_configuration_error_codes(
+        self,
+    ) -> None:
+        from neuro_code.interfaces.acp.extensions import ACP_TURN_RECOVERY_EXTENSION
+
+        with tempfile.TemporaryDirectory() as directory:
+            runner = RunnerFixture()
+            agent, _, _ = await initialized_agent(Path(directory), [runner])
+            session = await agent.new_session(directory)
+            active = agent._sessions[session.session_id]
+            assert active.binding is not None
+            for code, expected_reason in (
+                ("recovery_not_safe", "recovery_not_safe"),
+                ("recovery_retry_unavailable", "recovery_retry_unavailable"),
+                (None, "recovery_retry_unavailable"),
+            ):
+                with self.subTest(code=code):
+                    active.binding.runner.retry_recovery = AsyncMock(
+                        side_effect=ConfigurationError("opaque message", code=code)
+                    )
+                    with self.assertRaises(RequestError) as raised:
+                        await agent.ext_method(
+                            ACP_TURN_RECOVERY_EXTENSION,
+                            {
+                                "sessionId": session.session_id,
+                                "operation": "retry",
+                                "turnId": "turn-1",
+                            },
+                        )
+                    self.assertEqual(raised.exception.data, {"reason": expected_reason})
+            await agent.shutdown()
+
     async def test_private_mcp_extension_lists_reads_prompts_and_refreshes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             agent, _, _ = await initialized_agent(Path(directory), [RunnerFixture()])
@@ -2024,20 +2056,25 @@ class AcpAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.ext_method.await_args_list[0].args[0], "neuro-code/mcp/sampling")
         self.assertEqual(client.ext_method.await_args_list[1].args[0], "neuro-code/mcp/elicitation")
 
-    async def test_websocket_writer_batches_and_rejects_writes_after_close(self) -> None:
+    async def test_websocket_writer_sends_utf8_text_frames_and_rejects_writes_after_close(
+        self,
+    ) -> None:
         class WebSocket:
             def __init__(self) -> None:
-                self.messages: list[bytes] = []
+                self.messages: list[str] = []
 
-            async def send(self, value: bytes) -> None:
+            async def send(self, value: str) -> None:
                 self.messages.append(value)
 
         websocket = WebSocket()
         writer = acp_module._WebSocketWriter(websocket)
+        writer.write(b'{"id":1}\n{"id":2}\n')
+        await writer.drain()
+        self.assertEqual(websocket.messages, ['{"id":1}', '{"id":2}'])
         writer.write(b"first")
         writer.write(b" second")
         await writer.drain()
-        self.assertEqual(websocket.messages, [b"first second"])
+        self.assertEqual(websocket.messages, ['{"id":1}', '{"id":2}', "first second"])
         writer.close()
         self.assertTrue(writer.is_closing())
         with self.assertRaises(ConnectionError):
@@ -2088,7 +2125,11 @@ class AcpAgentTests(unittest.IsolatedAsyncioTestCase):
                 (
                     "127.0.0.1",
                     8765,
-                    {"max_size": ACP_STDIO_BUFFER_LIMIT_BYTES, "max_queue": 16},
+                    {
+                        "origins": acp_module.ALLOWED_WEBSOCKET_ORIGINS,
+                        "max_size": ACP_STDIO_BUFFER_LIMIT_BYTES,
+                        "max_queue": 16,
+                    },
                 )
             ],
         )

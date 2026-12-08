@@ -305,24 +305,34 @@ class TerminalOutputTool:
             minimum=1,
             maximum=MAX_TERMINAL_READ_BYTES,
         )
+        if context.output_byte_limit <= 0:
+            raise ToolError("output_byte_limit must be positive")
+        effective_max_bytes = min(max_bytes, context.output_byte_limit)
         try:
             chunk = await session.read(
                 after_offset=after_offset,
-                max_bytes=max_bytes,
+                max_bytes=effective_max_bytes,
                 wait_seconds=_wait_seconds(arguments.get("wait_seconds"), default=0.0),
             )
             status, exit_code = await _status(session)
         except TerminalError as error:
             raise _terminal_tool_error(error) from error
-        payload = {
+        raw_data = chunk.data
+        truncated = False
+        if len(raw_data) > context.output_byte_limit:
+            raw_data = raw_data[: context.output_byte_limit]
+            truncated = True
+        payload: dict[str, object] = {
             "terminal_id": session.session_id,
-            "data": chunk.data.decode("utf-8", "replace"),
+            "data": raw_data.decode("utf-8", "replace"),
             "next_offset": chunk.next_offset,
             "dropped_bytes": chunk.dropped_bytes,
             "eof": chunk.eof,
             "status": status,
             "exit_code": exit_code,
         }
+        if truncated:
+            payload["truncated"] = True
         return _result(payload, metadata=_output_metadata(payload))
 
 

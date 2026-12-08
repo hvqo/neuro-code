@@ -3,7 +3,15 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import os
+import threading
 from typing import NoReturn, Protocol, Self, cast
+
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    CFunction as _CFunction,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _load_function,
+)
 
 _DWORD_MAX = (1 << 32) - 1
 _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION = 1
@@ -82,25 +90,6 @@ class _WindowsJobApi(Protocol):
     def close_handle(self, handle: int) -> bool: ...
 
     def get_last_error(self) -> int: ...
-
-
-class _CFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _load_function(
-    library: object,
-    name: str,
-    argtypes: list[object],
-    restype: object,
-) -> _CFunction:
-    function = cast(_CFunction, getattr(library, name))
-    function.argtypes = argtypes
-    function.restype = restype
-    return function
 
 
 class _NativeWindowsJobApi:
@@ -213,6 +202,7 @@ class WindowsJobObject:
     def __init__(self, handle: int, api: _WindowsJobApi) -> None:
         self._handle: int | None = handle
         self._api = api
+        self._lock = threading.RLock()
 
     @classmethod
     def create(cls, *, api: _WindowsJobApi | None = None) -> Self:
@@ -259,14 +249,15 @@ class WindowsJobObject:
 
         返回当前在 Job 中活动的进程数量."""
 
-        accounting = _BasicAccountingInformation()
-        if not self._api.query_information_job_object(
-            self._open_handle(),
-            _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
-            accounting,
-        ):
-            _raise_api_error(self._api, "QueryInformationJobObject")
-        return int(accounting.ActiveProcesses)
+        with self._lock:
+            accounting = _BasicAccountingInformation()
+            if not self._api.query_information_job_object(
+                self._open_handle(),
+                _JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION,
+                accounting,
+            ):
+                _raise_api_error(self._api, "QueryInformationJobObject")
+            return int(accounting.ActiveProcesses)
 
     def terminate(self, exit_code: int = 1) -> None:
         """Terminate every process assigned to the job.
@@ -275,27 +266,30 @@ class WindowsJobObject:
 
         if exit_code < 0 or exit_code > _DWORD_MAX:
             raise ValueError("exit_code must be an unsigned 32-bit integer")
-        if not self._api.terminate_job_object(self._open_handle(), exit_code):
-            _raise_api_error(self._api, "TerminateJobObject")
+        with self._lock:
+            if not self._api.terminate_job_object(self._open_handle(), exit_code):
+                _raise_api_error(self._api, "TerminateJobObject")
 
     def close(self) -> None:
         """Close the owned Job Object handle exactly once.
 
         恰好关闭一次已拥有的 Job Object 句柄."""
 
-        handle = self._handle
-        if handle is None:
-            return
-        # Clear ownership before calling Win32 so a failing CloseHandle cannot
-        # lead to a second close of the same numeric handle.
-        self._handle = None
-        if not self._api.close_handle(handle):
-            _raise_api_error(self._api, "CloseHandle(job)")
+        with self._lock:
+            handle = self._handle
+            if handle is None:
+                return
+            # Clear ownership before calling Win32 so a failing CloseHandle cannot
+            # lead to a second close of the same numeric handle.
+            self._handle = None
+            if not self._api.close_handle(handle):
+                _raise_api_error(self._api, "CloseHandle(job)")
 
     def _open_handle(self) -> int:
-        if self._handle is None:
-            raise RuntimeError("Windows Job Object is closed")
-        return self._handle
+        with self._lock:
+            if self._handle is None:
+                raise RuntimeError("Windows Job Object is closed")
+            return self._handle
 
     def __enter__(self) -> Self:
         self._open_handle()

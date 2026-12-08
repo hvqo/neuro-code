@@ -255,7 +255,7 @@ async def test_save_failure_is_visible_and_pending_prose_uses_preview() -> None:
         await app._syntax_settings_selected(SyntaxTheme.DRACULA, original=SyntaxTheme.AUTO)
         await pilot.pause()
         assert app._syntax_theme is SyntaxTheme.DRACULA
-        assert "could not save" in app.entries[-1].text
+        assert "couldn't save" in app.entries[-1].text
         assert pending.renderable.code_theme is syntax_theme(app)
 
 

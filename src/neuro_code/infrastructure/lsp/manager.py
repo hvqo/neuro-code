@@ -77,8 +77,29 @@ MAX_LSP_STDERR_STATUS_BYTES = 4 * 1024
 MAX_LSP_RESTARTS = 3
 LSP_RESTART_COOLDOWN_SECONDS = 0.5
 
-_HTML_TAG = re.compile(r"<[^>]{0,512}>")
+_HTML_DANGEROUS_BLOCK = re.compile(r"(?is)<(script|style)\b[^>]{0,512}>.*?</\1\s*>|<!--.*?-->")
+_HTML_TAG = re.compile(
+    r"(?i:</?(?:abbr|blockquote|body|br|code|dd|del|details|div|dl|dt|em|embed|form|"
+    r"h[1-6]|head|hr|html|iframe|img|input|ins|kbd|li|link|main|mark|meta|nav|object|ol|"
+    r"pre|samp|script|section|small|span|strong|style|sub|summary|sup|svg|table|"
+    r"tbody|td|tfoot|th|thead|title|tr|ul|var)\b(?:\s[^<>]{0,512})?/?>)"
+    r"|(?i:</?(?:a|b|i|p|q|s|u)\s[^<>]{0,512}/?>)"
+    r"|</?(?:a|b|i|p|q|s|u)/?>"
+)
 _COMMAND_URI = re.compile(r"(?i)(?:command|javascript|data):[^\s)]+")
+_WINDOWS_LSP_ENV_NAMES = frozenset(
+    {
+        "APPDATA",
+        "COMSPEC",
+        "LOCALAPPDATA",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "WINDIR",
+    }
+)
 
 
 def _resolve_executable(command: str) -> str | None:
@@ -213,10 +234,12 @@ class LanguageServerManager(LanguageServerService):
                 column=request.column,
                 encoding=route.client.position_encoding,
             )
-            params = {
+            params: dict[str, object] = {
                 "textDocument": {"uri": document.uri},
                 "position": position,
             }
+            if request.operation is LspOperation.REFERENCES:
+                params["context"] = {"includeDeclaration": True}
             method = {
                 LspOperation.DEFINITION: "textDocument/definition",
                 LspOperation.REFERENCES: "textDocument/references",
@@ -433,6 +456,12 @@ class LanguageServerManager(LanguageServerService):
             "PATH": os.environ.get("PATH", ""),
             "LANG": os.environ.get("LANG", "C.UTF-8"),
         }
+        if os.name == "nt":
+            protected = {name.casefold() for name in self._config.protected_environment_variables}
+            for name, value in os.environ.items():
+                upper = name.upper()
+                if upper in _WINDOWS_LSP_ENV_NAMES and name.casefold() not in protected:
+                    environment[name] = value
         environment.update(route.profile.environment)
         authorized = frozenset(route.profile.environment)
         mode = LocalWorkspaceAccessMode.READ_ONLY
@@ -574,6 +603,7 @@ class LanguageServerManager(LanguageServerService):
         if current is None:
             current = _DocumentState(uri, 1, fingerprint, text)
             route.documents[canonical_path] = current
+            route.client.reset_diagnostics(uri)
             await route.client.notify(
                 "textDocument/didOpen",
                 {
@@ -589,6 +619,7 @@ class LanguageServerManager(LanguageServerService):
             current.version += 1
             current.fingerprint = fingerprint
             current.text = text
+            route.client.reset_diagnostics(uri)
             await route.client.notify(
                 "textDocument/didChange",
                 {
@@ -848,6 +879,7 @@ class LanguageServerManager(LanguageServerService):
                 if rendered:
                     parts.append(rendered)
         rendered = "\n\n".join(parts)
+        rendered = _HTML_DANGEROUS_BLOCK.sub("", rendered)
         rendered = _HTML_TAG.sub("", rendered)
         rendered = _COMMAND_URI.sub("[unsafe URI omitted]", rendered)
         rendered = html.unescape(rendered).replace("\x00", "�")

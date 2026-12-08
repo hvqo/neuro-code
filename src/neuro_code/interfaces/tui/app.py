@@ -822,7 +822,6 @@ class NeuroCodeApp(
             if interaction_mode_controller is not None
             else interaction_mode
         )
-        self._ultracode_decision = None
         self._auto_mode_unrestricted = (
             interaction_mode_controller.auto_mode_unrestricted
             if interaction_mode_controller is not None
@@ -851,6 +850,7 @@ class NeuroCodeApp(
         self._first_token_seen = False
         self._queued_interjections: deque[str] = deque()
         self._active_prompt: str | None = None
+        self._active_prompt_entry_text: str | None = None
         self._pending_attachment_paths: tuple[str, ...] = ()
         self._submitted_attachment_paths: tuple[str, ...] = ()
         self._clipboard_temp_paths: set[Path] = set()

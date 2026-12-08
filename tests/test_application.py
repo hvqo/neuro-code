@@ -1794,6 +1794,85 @@ proxy_mode = "direct"
 
         self.assertEqual(supervisor.shutdown_calls, 1)
 
+    async def test_cli_tui_composition_loads_and_executes_configured_local_stdio_mcp_server(
+        self,
+    ) -> None:
+        import json
+        import sys
+
+        from neuro_code.application.permissions.policy import PermissionEffect
+
+        fixture = Path(__file__).parent / "fixtures" / "mcp_stdio_server.py"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state = root / "state"
+            self._write_config(state)
+            (root / ".neuro-code").mkdir()
+            (root / ".neuro-code" / "config.toml").write_text(
+                f"""
+[mcp.servers.fixture]
+command = {json.dumps(sys.executable)}
+args = [{json.dumps(str(fixture))}]
+environment = {{ MCP_FIXTURE_SECRET = "cli-mcp-secret-999" }}
+""",
+                encoding="utf-8",
+            )
+            with patch.dict(
+                "os.environ",
+                {
+                    "HOME": str(root),
+                    "NEURO_CODE_HOME": str(state),
+                    "FIXTURE_KEY": "fixture-key",
+                },
+                clear=True,
+            ):
+                application = await ApplicationComposition.open(
+                    ApplicationSettings(cwd=root),
+                    provider_factory=lambda config, failover: ApplicationProviderFixture(),
+                )
+                try:
+                    binding = await application.create_binding()
+                    try:
+                        tools = binding.runner._runtime._tools
+                        self.assertIn("fixture__echo", tools.names())
+                        self.assertIn("fixture__configured_secret", tools.names())
+                        # Configured MCP tools must be permission-gated: ASK rule is installed
+                        # and fails closed to DENY in headless mode (when approver is None).
+                        self.assertTrue(
+                            any(
+                                rule.effect is PermissionEffect.ASK
+                                and rule.matches("fixture__echo", {})
+                                for rule in binding.runner._runtime._permissions.rules
+                            )
+                        )
+                        decision = binding.runner._runtime._permissions.decide(
+                            "fixture__echo",
+                            {"text": "hi"},
+                            side_effecting=True,
+                        )
+                        self.assertIs(decision.effect, PermissionEffect.DENY)
+                        echo_tool = tools.get("fixture__echo")
+                        assert echo_tool is not None
+                        echo_result = await echo_tool.execute(
+                            {"text": "hello-from-cli-mcp"},
+                            binding.runner._runtime._tool_context,
+                        )
+                        self.assertFalse(echo_result.is_error)
+                        self.assertEqual(echo_result.content, "hello-from-cli-mcp")
+
+                        secret_tool = tools.get("fixture__configured_secret")
+                        assert secret_tool is not None
+                        secret_result = await secret_tool.execute(
+                            {},
+                            binding.runner._runtime._tool_context,
+                        )
+                        self.assertNotIn("cli-mcp-secret-999", secret_result.content)
+                        self.assertIn("[REDACTED]", secret_result.content)
+                    finally:
+                        await binding.close()
+                finally:
+                    await application.close()
+
 
 if __name__ == "__main__":
     unittest.main()

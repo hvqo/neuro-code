@@ -41,11 +41,11 @@ uv run neuro-code -p "Explain this repository"
 
 ## Core capabilities
 
-- **Coding workflow** — Headless prompts and the Textual TUI share one event-driven runtime. Built-in tools cover bounded file inspection and search, exact replacement edits, Bash, background tasks, and plans.
+- **Coding workflow** — Headless prompts and the Textual TUI share one event-driven runtime. Built-in tools cover bounded file inspection and search, `apply_patch` and exact `search_replace` editing, workspace `/undo` rollback, Bash, background tasks, plans, and model-invocable parallel read-only `subagent` research.
 - **Model providers** — Named profiles use OpenAI Responses, OpenAI-compatible Chat, Anthropic Messages, or Gemini adapters, with provider- and model-specific capability checks.
-- **Tools** — Repository and shell tools are built in; optional web search, public web fetch, and read-only LSP integrations are available for supported configurations.
-- **Sessions** — SQLite-backed sessions support resume, workspace-scoped search, titles, fork, export/import, and durable plan/task metadata.
-- **TUI** — A Textual interface provides streaming conversation, provider and session selectors, approval prompts, slash commands, Markdown rendering, and persisted UI preferences.
+- **Tools** — Repository and shell tools are built in; optional web search, public web fetch, read-only LSP, and local/remote MCP server integrations are available for supported configurations.
+- **Sessions & memory** — SQLite-backed sessions support resume, workspace-scoped search, titles, fork, export/import, durable plan/task metadata, Project Memory extraction/recall, and automatic context compaction.
+- **TUI** — A Textual interface provides streaming conversation, provider and session selectors, approval prompts, slash commands (including `/undo`, `/subagent`, `/trace`, and `/sessions`), Markdown rendering, and persisted UI preferences.
 
 For a local `0.1.0a1` wheel/sdist build and clean-install check, follow the
 [preview release candidate procedure](docs/en/release-candidate.md). No public
@@ -62,7 +62,7 @@ Permissions, workspace identity, and sandbox policy remain separate decisions. S
 ## Integrations
 
 - **Provider integrations** — The current service catalog includes OpenAI, xAI, Anthropic, Gemini, DeepSeek, Kimi, GLM, MiniMax, Volcengine Ark, Baidu Qianfan, Alibaba Model Studio, Tencent TokenHub, and generic OpenAI-compatible endpoints. Actual capability is provider- and model-specific; consult the [compatibility matrix](docs/en/compatibility-matrix.md).
-- **MCP** — Session-owned MCP server connections support stdio, Streamable HTTP, and legacy SSE transports with bounded tool discovery and execution.
+- **MCP** — User/project `[mcp.servers.<name>]` config (CLI & TUI) and ACP session-owned MCP connections support stdio, Streamable HTTP, and legacy SSE transports with bounded tool discovery, permission gating, and single-call error resilience.
 - **ACP** — A partial ACP v1 adapter is available over newline-delimited stdio, with a bounded WebSocket bridge and selected workspace-bound session, permission, filesystem, and terminal capabilities. ACP compatibility is intentionally partial; see the [compatibility matrix](docs/en/compatibility-matrix.md).
 
 ## Project status

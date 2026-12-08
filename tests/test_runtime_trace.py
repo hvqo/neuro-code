@@ -766,6 +766,167 @@ class RuntimeTraceScreenTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(screen.selected_record, screen._filtered[-1])
             await pilot.press("escape")
 
+    def test_agent_binding_metadata_fields_survive_safe_metadata(self) -> None:
+        clock = _Clock()
+        collector = TraceCollector(clock=clock)
+        collector.begin_turn(turn_id="turn-binding")
+        collector.observe(AgentEvent.create(1, AgentEventKind.MODEL_STEP_STARTED, {"step": 1}))
+        collector.observe(
+            AgentEvent.create(
+                2,
+                AgentEventKind.MODEL_REQUEST_SNAPSHOT,
+                {
+                    "request_id": "req-bind",
+                    "step": 1,
+                    "provider": "openai",
+                    "model": "gpt-5",
+                    "message_count": 2,
+                    "tool_count": 3,
+                    "profile_id": "main",
+                    "role": "main",
+                    "effective_capabilities": ("workspace_read", "workspace_write"),
+                    "unavailable_capabilities": (
+                        {"capability": "lsp", "reason": "runtime_unavailable"},
+                    ),
+                    "execution_budget": {"max_model_calls": 20, "max_tool_calls": 40},
+                    "security_constraints": ("sandbox:workspace_write",),
+                },
+            )
+        )
+        snapshot = collector.snapshot()
+        assert snapshot is not None
+        model_record = next(item for item in snapshot.records if item.kind is TraceKind.MODEL)
+        self.assertEqual(
+            model_record.metadata["effective_capabilities"],
+            ("workspace_read", "workspace_write"),
+        )
+        self.assertEqual(
+            model_record.metadata["unavailable_capabilities"],
+            ({"capability": "lsp", "reason": "runtime_unavailable"},),
+        )
+        budget = model_record.metadata["execution_budget"]
+        self.assertIsInstance(budget, dict)
+        assert isinstance(budget, dict)
+        self.assertEqual(budget["max_model_calls"], 20)
+        self.assertEqual(budget["max_tool_calls"], 40)
+        self.assertEqual(
+            model_record.metadata["security_constraints"],
+            ("sandbox:workspace_write",),
+        )
+
+    def test_span_eviction_protects_active_parent_spans(self) -> None:
+        clock = _Clock()
+        collector = TraceCollector(clock=clock, max_records_per_turn=6, max_records=6)
+        collector.begin_turn(turn_id="turn-evict")
+        clock.set(100.1)
+        collector.observe(AgentEvent.create(1, AgentEventKind.MODEL_STEP_STARTED, {"step": 1}))
+        collector.observe(
+            AgentEvent.create(
+                2,
+                AgentEventKind.MODEL_REQUEST_SNAPSHOT,
+                {
+                    "request_id": "req-open",
+                    "step": 1,
+                    "provider": "openai",
+                    "model": "gpt-5",
+                    "message_count": 1,
+                    "tool_count": 1,
+                },
+            )
+        )
+        collector.observe(
+            AgentEvent.create(
+                3,
+                AgentEventKind.CONTEXT_COMPACTION_STARTED,
+                {"safe_point": 1, "decision": "compact"},
+            )
+        )
+        for index in range(10):
+            clock.set(100.2 + index * 0.01)
+            collector.observe(
+                AgentEvent.create(
+                    4 + index,
+                    AgentEventKind.RUNTIME_TRACE_CONTEXT_BUILD,
+                    {"duration_ms": 1, "item_count": index, "estimated_tokens": 100},
+                )
+            )
+        # Completing the active compaction, model request, step, and turn must not crash.
+        clock.set(101.0)
+        collector.observe(
+            AgentEvent.create(
+                20,
+                AgentEventKind.CONTEXT_COMPACTION_COMPLETED,
+                {"safe_point": 1, "summary_tokens": 50},
+            )
+        )
+        collector.observe(
+            AgentEvent.create(
+                21,
+                AgentEventKind.RUNTIME_TRACE_MODEL_REQUEST,
+                {
+                    "request_id": "req-open",
+                    "step": 1,
+                    "provider": "openai",
+                    "model": "gpt-5",
+                    "status": "succeeded",
+                },
+            )
+        )
+        collector.observe(
+            AgentEvent.create(22, AgentEventKind.TURN_COMPLETED, {"turn_id": "turn-evict"})
+        )
+        snapshot = collector.snapshot()
+        assert snapshot is not None
+        self.assertIs(snapshot.status, TraceStatus.SUCCEEDED)
+        self.assertGreater(snapshot.dropped_records, 0)
+
+    def test_batch_overlap_sorts_intervals_before_marking_parallel(self) -> None:
+        clock = _Clock()
+        collector = TraceCollector(clock=clock)
+        collector.begin_turn(turn_id="turn-intervals")
+        clock.set(100.0)
+        collector.observe(AgentEvent.create(1, AgentEventKind.MODEL_STEP_STARTED, {"step": 1}))
+        # Request call-a first, call-b second, but run call-b [100.1, 100.2] BEFORE call-a [100.3, 100.4] (disjoint!).
+        collector.observe(
+            AgentEvent.create(
+                2, AgentEventKind.TOOL_REQUESTED, {"id": "call-a", "name": "read_file"}
+            )
+        )
+        collector.observe(
+            AgentEvent.create(3, AgentEventKind.TOOL_REQUESTED, {"id": "call-b", "name": "grep"})
+        )
+        clock.set(100.1)
+        collector.observe(
+            AgentEvent.create(4, AgentEventKind.TOOL_STARTED, {"id": "call-b", "name": "grep"})
+        )
+        clock.set(100.2)
+        collector.observe(
+            AgentEvent.create(
+                5, AgentEventKind.TOOL_COMPLETED, {"id": "call-b", "name": "grep", "content": "ok"}
+            )
+        )
+        clock.set(100.3)
+        collector.observe(
+            AgentEvent.create(6, AgentEventKind.TOOL_STARTED, {"id": "call-a", "name": "read_file"})
+        )
+        clock.set(100.4)
+        collector.observe(
+            AgentEvent.create(
+                7,
+                AgentEventKind.TOOL_COMPLETED,
+                {"id": "call-a", "name": "read_file", "content": "ok"},
+            )
+        )
+        clock.set(100.5)
+        collector.observe(
+            AgentEvent.create(8, AgentEventKind.TURN_COMPLETED, {"turn_id": "turn-intervals"})
+        )
+        snapshot = collector.snapshot()
+        assert snapshot is not None
+        batch = next(item for item in snapshot.records if item.kind is TraceKind.TOOL_BATCH)
+        self.assertFalse(batch.metadata["parallel"])
+        self.assertTrue(batch.metadata["exclusive"])
+
 
 if __name__ == "__main__":
     unittest.main()

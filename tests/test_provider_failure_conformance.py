@@ -493,6 +493,38 @@ class ProviderOfflineFixtureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.failure.kind, ProviderFailureKind.SERVER)
         self.assertEqual(raised.exception.failure.origin, ProviderFailureOrigin.PROVIDER)
 
+    def test_anthropic_gemini_and_openai_context_overflow_envelopes_are_classified(self) -> None:
+        cases = (
+            (
+                ProviderFailureProtocol.ANTHROPIC,
+                '{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 215432 tokens > 200000 maximum"}}',
+                ProviderFailureKind.CONTEXT_OVERFLOW,
+            ),
+            (
+                ProviderFailureProtocol.ANTHROPIC,
+                '{"type":"error","error":{"type":"invalid_request_error","message":"messages: roles must alternate"}}',
+                ProviderFailureKind.INVALID_REQUEST,
+            ),
+            (
+                ProviderFailureProtocol.GEMINI_GENERATE_CONTENT,
+                '{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"The input token count (1050000) exceeds the maximum number of tokens allowed (1048576)."}}',
+                ProviderFailureKind.CONTEXT_OVERFLOW,
+            ),
+            (
+                ProviderFailureProtocol.GEMINI_INTERACTIONS,
+                '{"error":{"code":"invalid_request","message":"Request exceeds the maximum number of tokens for this model"}}',
+                ProviderFailureKind.CONTEXT_OVERFLOW,
+            ),
+            (
+                ProviderFailureProtocol.OPENAI_COMPATIBLE,
+                '{"error":{"type":"invalid_request_error","message":"This model\'s maximum context length is 128000 tokens."}}',
+                ProviderFailureKind.CONTEXT_OVERFLOW,
+            ),
+        )
+        for protocol, detail, expected in cases:
+            with self.subTest(protocol=protocol, expected=expected):
+                self.assertEqual(classify_provider_failure(protocol, detail), expected)
+
 
 if __name__ == "__main__":
     unittest.main()

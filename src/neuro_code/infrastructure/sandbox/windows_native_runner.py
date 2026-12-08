@@ -24,11 +24,48 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
-from typing import NoReturn, Protocol, cast
+from typing import NoReturn, cast
 
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    CFunction as _CFunction,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    Coord as _Coord,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    ProcessInformation as _ProcessInformation,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    SecurityAttributes as _SecurityAttributes,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    StartupInfoExW as _StartupInfoExW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    StartupInfoW as _StartupInfoW,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    TokenGroupsOne as _TokenGroupsOne,
+)
+from neuro_code.infrastructure.sandbox._win32_ffi import (
+    load_function as _load_function,
+)
 from neuro_code.infrastructure.sandbox.windows_job import WindowsJobObject
+from neuro_code.infrastructure.sandbox.windows_native_runtime_logic import (
+    RunnerLaunch as RunnerLaunch,
+)
+from neuro_code.infrastructure.sandbox.windows_native_runtime_logic import (
+    _handle_control_eof,
+    _valid_console_size,
+    _validated_text,
+    build_windows_child_command,
+    build_windows_child_sid_policy,
+    build_windows_environment_block_text,
+)
+from neuro_code.infrastructure.sandbox.windows_native_runtime_logic import (
+    _WindowsNativeDesktopMode as _WindowsNativeDesktopMode,
+)
 from neuro_code.infrastructure.sandbox.windows_native_runtime_protocol import (
     PROTOCOL_VERSION,
     RuntimeChannel,
@@ -66,6 +103,7 @@ _ERROR_PIPE_CONNECTED = 535
 _ERROR_BROKEN_PIPE = 109
 _ERROR_NO_DATA = 232
 _ERROR_INSUFFICIENT_BUFFER = 122
+_ERROR_OPERATION_ABORTED = 995
 _CREATE_UNICODE_ENVIRONMENT = 0x00000400
 _CREATE_NO_WINDOW = 0x08000000
 _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
@@ -81,16 +119,6 @@ _INFINITE = 0xFFFFFFFF
 _SEM_FAILCRITICALERRORS = 0x0001
 _SEM_NOGPFAULTERRORBOX = 0x0002
 _SEM_NOOPENFILEERRORBOX = 0x8000
-_READ_CONTROL = 0x00020000
-_WRITE_DAC = 0x00040000
-_SE_KERNEL_OBJECT = 6
-_SET_ACCESS = 2
-_TRUSTEE_IS_SID = 0
-_TRUSTEE_IS_UNKNOWN = 0
-_FILE_GENERIC_READ = 0x00120089
-_FILE_GENERIC_WRITE = 0x00120116
-_FILE_GENERIC_EXECUTE = 0x001200A0
-_FILE_GENERIC_READ_WRITE_EXECUTE = _FILE_GENERIC_READ | _FILE_GENERIC_WRITE | _FILE_GENERIC_EXECUTE
 # Do not ask CreateProcessWithLogonW to synchronously load the account
 # profile.  W3 derives private HOME/TMP from the final token and creates those
 # directories inside the runner; loading a fresh W2 profile here can block the
@@ -99,9 +127,7 @@ _LOGON_FLAGS = 0
 _TOKEN_USER = 1
 _TOKEN_LOGON_SID = 28
 _TOKEN_QUERY = 0x0008
-_DACL_SECURITY_INFORMATION = 0x00000004
 _PROFILE_USERNAMES = frozenset({"NeuroSandboxOffline", "NeuroSandboxOnline"})
-_WORLD_SID = "S-1-1-0"
 _HRESULT_FILE_NOT_FOUND = -2_147_024_894  # 0x80070002
 _HRESULT_PATH_NOT_FOUND = -2_147_024_893  # 0x80070003
 _ERROR_ALREADY_EXISTS = 183
@@ -158,120 +184,11 @@ _PIPE_EVENT_WRITE_ACCESS = (
     | _READ_CONTROL
     | _SYNCHRONIZE
 )
-_COORD_MAX = (1 << 15) - 1
-
-
-class _Coord(ctypes.Structure):
-    _fields_ = [("X", ctypes.c_int16), ("Y", ctypes.c_int16)]
-
-
-class _CFunction(Protocol):
-    argtypes: list[object]
-    restype: object
-
-    def __call__(self, *args: object) -> object: ...
-
-
-def _load_function(
-    library: object,
-    name: str,
-    argtypes: list[object],
-    restype: object,
-) -> _CFunction:
-    function = cast(_CFunction, getattr(library, name))
-    function.argtypes = argtypes
-    function.restype = restype
-    return function
 
 
 def _last_error() -> int:
     getter = cast(object, getattr(ctypes, "get_last_error", lambda: 0))
     return cast(int, getter())  # type: ignore[operator]
-
-
-class _SecurityAttributes(ctypes.Structure):
-    _fields_ = [
-        ("nLength", ctypes.c_uint32),
-        ("lpSecurityDescriptor", ctypes.c_void_p),
-        ("bInheritHandle", ctypes.c_int32),
-    ]
-
-
-class _SidAndAttributes(ctypes.Structure):
-    _fields_ = [
-        ("Sid", ctypes.c_void_p),
-        ("Attributes", ctypes.c_uint32),
-    ]
-
-
-class _TokenGroupsOne(ctypes.Structure):
-    """Header plus the first entry returned for ``TokenLogonSid``.
-
-    ``GetTokenInformation(TokenLogonSid)`` returns a ``TOKEN_GROUPS``
-    structure, not a bare ``SID_AND_ATTRIBUTES`` value.  Keeping the header
-    in the ctypes layout is important on 64-bit Windows because the first SID
-    pointer is aligned after the DWORD group count.
-    """
-
-    _fields_ = [
-        ("GroupCount", ctypes.c_uint32),
-        ("Groups", _SidAndAttributes * 1),
-    ]
-
-
-class _StartupInfoW(ctypes.Structure):
-    _fields_ = [
-        ("cb", ctypes.c_uint32),
-        ("lpReserved", ctypes.c_wchar_p),
-        ("lpDesktop", ctypes.c_wchar_p),
-        ("lpTitle", ctypes.c_wchar_p),
-        ("dwX", ctypes.c_uint32),
-        ("dwY", ctypes.c_uint32),
-        ("dwXSize", ctypes.c_uint32),
-        ("dwYSize", ctypes.c_uint32),
-        ("dwXCountChars", ctypes.c_uint32),
-        ("dwYCountChars", ctypes.c_uint32),
-        ("dwFillAttribute", ctypes.c_uint32),
-        ("dwFlags", ctypes.c_uint32),
-        ("wShowWindow", ctypes.c_uint16),
-        ("cbReserved2", ctypes.c_uint16),
-        ("lpReserved2", ctypes.c_void_p),
-        ("hStdInput", ctypes.c_void_p),
-        ("hStdOutput", ctypes.c_void_p),
-        ("hStdError", ctypes.c_void_p),
-    ]
-
-
-class _StartupInfoExW(ctypes.Structure):
-    _fields_ = [("StartupInfo", _StartupInfoW), ("lpAttributeList", ctypes.c_void_p)]
-
-
-class _ProcessInformation(ctypes.Structure):
-    _fields_ = [
-        ("hProcess", ctypes.c_void_p),
-        ("hThread", ctypes.c_void_p),
-        ("dwProcessId", ctypes.c_uint32),
-        ("dwThreadId", ctypes.c_uint32),
-    ]
-
-
-class _TrusteeW(ctypes.Structure):
-    _fields_ = [
-        ("pMultipleTrustee", ctypes.c_void_p),
-        ("MultipleTrusteeOperation", ctypes.c_uint32),
-        ("TrusteeForm", ctypes.c_uint32),
-        ("TrusteeType", ctypes.c_uint32),
-        ("ptstrName", ctypes.c_void_p),
-    ]
-
-
-class _ExplicitAccessW(ctypes.Structure):
-    _fields_ = [
-        ("grfAccessPermissions", ctypes.c_uint32),
-        ("grfAccessMode", ctypes.c_uint32),
-        ("grfInheritance", ctypes.c_uint32),
-        ("Trustee", _TrusteeW),
-    ]
 
 
 class _Guid(ctypes.Structure):
@@ -293,22 +210,6 @@ _FOLDERID_PROFILE = _Guid(
     0x4760,
     (ctypes.c_ubyte * 8)(0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73),
 )
-
-
-@dataclass(frozen=True, slots=True)
-class RunnerLaunch:
-    """Controller-side handle for the trusted runner process."""
-
-    process_handle: int
-    process_id: int
-    thread_handle: int | None = None
-
-
-class _WindowsNativeDesktopMode(enum.StrEnum):
-    """Trusted-runner-only desktop selection used by native diagnostics."""
-
-    PRIVATE_DESKTOP = "private"
-    INHERIT_DESKTOP = "inherit"
 
 
 class _NativePipeApi:
@@ -394,6 +295,12 @@ class _NativePipeApi:
             [ctypes.c_void_p],
             ctypes.c_int32,
         )
+        self.cancel_io_ex = _load_function(
+            kernel32,
+            "CancelIoEx",
+            [ctypes.c_void_p, ctypes.c_void_p],
+            ctypes.c_int32,
+        )
         self.set_handle_information = _load_function(
             kernel32,
             "SetHandleInformation",
@@ -417,6 +324,10 @@ class _NativePipeApi:
     def last_error(self) -> int:
         return cast(int, self._get_last_error())
 
+    def cancel_io(self, handle: int) -> None:
+        if handle:
+            self.cancel_io_ex(handle, None)
+
     def close(self, handle: int) -> None:
         if handle and not self.close_handle(handle):
             raise OSError(self.last_error(), "CloseHandle failed")
@@ -427,7 +338,7 @@ class _NativePipeApi:
         if not self.read_file(handle, buffer, count, ctypes.byref(returned), None):
             error = self.last_error()
             self._last_read_error = error
-            if error in {_ERROR_BROKEN_PIPE, _ERROR_NO_DATA}:
+            if error in {_ERROR_BROKEN_PIPE, _ERROR_NO_DATA, _ERROR_OPERATION_ABORTED}:
                 return b""
             raise OSError(error, f"ReadFile failed with Windows error {error}")
         self._last_read_error = None
@@ -506,16 +417,23 @@ class WindowsNamedPipe:
             raise ValueError("pipe handle must be positive")
         self._api = _NativePipeApi() if api is None else api
         self._handle: int | None = handle
+        self._lock = threading.RLock()
 
     @property
     def handle(self) -> int:
-        if self._handle is None:
-            raise RuntimeError("pipe is closed")
-        return self._handle
+        with self._lock:
+            if self._handle is None:
+                raise RuntimeError("pipe is closed")
+            return self._handle
 
     def close(self) -> None:
-        handle, self._handle = self._handle, None
+        with self._lock:
+            handle, self._handle = self._handle, None
         if handle is not None:
+            cancel_io = getattr(self._api, "cancel_io", None)
+            if callable(cancel_io):
+                with contextlib.suppress(BaseException):
+                    cancel_io(handle)
             with contextlib.suppress(BaseException):
                 self._api.close(handle)
 
@@ -978,19 +896,7 @@ class WindowsNamedPipeClient(WindowsNamedPipe):
 
 
 def _environment_block(environment: Mapping[str, str]) -> ctypes.Array[ctypes.c_wchar]:
-    values = dict(environment)
-    if any("=" in name or "\x00" in name or "\x00" in value for name, value in values.items()):
-        raise ValueError("Windows runner environment contains an invalid value")
-    folded_names = [name.casefold() for name in values]
-    if len(set(folded_names)) != len(folded_names):
-        raise ValueError("Windows runner environment contains duplicate names")
-    block = (
-        "\0".join(
-            f"{name}={value}"
-            for name, value in sorted(values.items(), key=lambda item: item[0].casefold())
-        )
-        + "\0\0"
-    )
+    block = build_windows_environment_block_text(environment)
     return ctypes.create_unicode_buffer(block)
 
 
@@ -1134,23 +1040,6 @@ def observe_process_id(pid: int) -> dict[str, object]:
             close(handle)
 
 
-def _validated_text(value: object, label: str) -> str:
-    if not isinstance(value, str) or not value or "\x00" in value:
-        raise SandboxError(f"Windows runtime {label} is invalid")
-    return value
-
-
-def _valid_console_size(columns: object, rows: object) -> bool:
-    return (
-        isinstance(columns, int)
-        and not isinstance(columns, bool)
-        and isinstance(rows, int)
-        and not isinstance(rows, bool)
-        and 1 <= columns <= _COORD_MAX
-        and 1 <= rows <= _COORD_MAX
-    )
-
-
 class _RunnerChild:
     """Native restricted child and its relay threads, owned by one runner."""
 
@@ -1164,6 +1053,9 @@ class _RunnerChild:
         self.event_pipe = event_pipe
         self._abort_control = abort_control
         self._write_lock = threading.Lock()
+        self._handle_lock = threading.RLock()
+        self._stdin_lock = threading.RLock()
+        self._conpty_lock = threading.RLock()
         self._event_failed = threading.Event()
         self._exit_sent = threading.Event()
         self._direct_child_exited = threading.Event()
@@ -1179,7 +1071,7 @@ class _RunnerChild:
         self._desktop_handle: int | None = None
         self._desktop_name: str | None = None
         self._ephemeral_home: Path | None = None
-        self._output_handles: list[int] = []
+        self._output_handles: set[int] = set()
         self._threads: list[threading.Thread] = []
         self._token_attestation: WindowsTokenInspection | None = None
         self._pty_mode = False
@@ -1192,10 +1084,23 @@ class _RunnerChild:
             self._job.close()
             raise
 
+    def _close_output_handle(self, handle: int) -> None:
+        with self._handle_lock:
+            if handle not in self._output_handles:
+                return
+            self._output_handles.discard(handle)
+        with contextlib.suppress(BaseException):
+            self._api.close_handle(handle)
+
     def _create(self, payload: Mapping[str, object]) -> None:
         write_sid = SyntheticWindowsSid(_validated_text(payload.get("write_sid"), "write SID"))
         runner_sid = current_user_sid()
         runner_logon_sid = current_logon_sid()
+        sid_policy = build_windows_child_sid_policy(
+            write_sid=write_sid,
+            runner_sid=runner_sid,
+            runner_logon_sid=runner_logon_sid,
+        )
         # Match the complete elevated Windows token model: capability SIDs
         # identify filesystem authorities, while the sandbox account, logon
         # session, and World SIDs keep the restricted-token second access check
@@ -1203,18 +1108,15 @@ class _RunnerChild:
         # capability SID is granted write authority by the filesystem ACL plan.
         token_request = WindowsRestrictedTokenRequest(
             (write_sid,),
-            additional_restricting_sids=(runner_sid, runner_logon_sid, _WORLD_SID),
+            additional_restricting_sids=sid_policy.restricting_sids[1:],
         )
         token = WindowsRestrictedToken.create_from_current_process(token_request)
         handles_to_close: list[int] = []
         created: RunnerLaunch | None = None
+        unclosed_thread_handle: int | None = None
+        unowned_process_handle: int | None = None
         try:
-            expected_restricting_sids = (
-                write_sid.value,
-                runner_sid,
-                runner_logon_sid,
-                _WORLD_SID,
-            )
+            expected_restricting_sids = sid_policy.restricting_sids
             if token.inspection.restricted_sids != expected_restricting_sids:
                 raise SandboxError(
                     "Windows restricted token does not contain the expected capability and identity SIDs"
@@ -1223,10 +1125,10 @@ class _RunnerChild:
                 raise SandboxError(
                     "Windows restricted token did not preserve SeChangeNotifyPrivilege"
                 )
-            # These same runtime identities are object-DACL principals for
-            # runner-created IPC and desktop objects.  The capability SID is
-            # still the only managed write principal on workspace roots.
-            token.set_default_dacl((runner_logon_sid, _WORLD_SID, write_sid.value))
+            # Exclude World (S-1-1-0) from TokenDefaultDacl and the private
+            # desktop DACL so an offline sandbox process cannot open or inject
+            # into an online sandbox process (or vice versa).
+            token.set_default_dacl(sid_policy.default_dacl_sids)
             desktop_value = payload.get(
                 "desktop_mode", _WindowsNativeDesktopMode.PRIVATE_DESKTOP.value
             )
@@ -1238,7 +1140,7 @@ class _RunnerChild:
                 raise SandboxError("Windows runtime desktop mode is invalid") from error
             if desktop_mode is _WindowsNativeDesktopMode.PRIVATE_DESKTOP:
                 self._desktop_handle, self._desktop_name = self._api.create_private_desktop(
-                    (runner_sid, runner_logon_sid, write_sid.value, _WORLD_SID)
+                    sid_policy.private_desktop_sids
                 )
             else:
                 # The inherited/default desktop is a diagnostic-only launch
@@ -1310,19 +1212,14 @@ class _RunnerChild:
                 environment["HOMEDRIVE"] = drive
                 environment["HOMEPATH"] = str(private_home_path)[len(drive) :] or "\\"
             environment["WINDIR"] = environment.get("SystemRoot", "")
-            if shell_command is not None:
-                command = _validated_text(shell_command, "shell command")
-                system_root = _validated_text(os.environ.get("SYSTEMROOT"), "SystemRoot")
-                shell = str(Path(system_root) / "System32" / "cmd.exe")
-                application_name = shell
-                command_line = subprocess.list2cmdline([shell, "/d", "/s", "/c", command])
-            else:
-                application_name = _validated_text(executable, "executable")
-                if not isinstance(arguments, list) or any(
-                    not isinstance(argument, str) or "\x00" in argument for argument in arguments
-                ):
-                    raise SandboxError("Windows runtime child arguments are invalid")
-                command_line = subprocess.list2cmdline([application_name, *arguments])
+            application_name, command_line = build_windows_child_command(
+                executable=executable,
+                arguments=arguments,
+                shell_command=shell_command,
+                environment=environment,
+                system_root=os.environ.get("SYSTEMROOT"),
+                cwd=cwd,
+            )
             merge_output = bool(payload.get("merge_output", False))
             pipe_stdin = bool(payload.get("pipe_stdin", False))
             if self._pty_mode:
@@ -1354,6 +1251,8 @@ class _RunnerChild:
                     create_no_window=False,
                     pseudo_console_handle=self._pseudo_console_handle,
                 )
+                unowned_process_handle = created.process_handle
+                unclosed_thread_handle = created.thread_handle
                 # The host-side pipe endpoints remain owned by the runner;
                 # the child-side endpoints were supplied to CreatePseudoConsole
                 # and must be closed after the process is created.
@@ -1393,6 +1292,8 @@ class _RunnerChild:
                     desktop_name=self._desktop_name,
                     create_no_window=create_no_window,
                 )
+                unowned_process_handle = created.process_handle
+                unclosed_thread_handle = created.thread_handle
                 self._api.close_handle(stdin_child)
                 handles_to_close.remove(stdin_child)
                 self._api.close_handle(stdout_write)
@@ -1401,21 +1302,28 @@ class _RunnerChild:
                     self._api.close_handle(stderr_write)
                     assert stderr_write is not None
                     handles_to_close.remove(stderr_write)
-            self._process_handle = created.process_handle
+            with self._handle_lock:
+                self._process_handle = created.process_handle
+                unowned_process_handle = None
             # The primary thread is owned by the process after creation; the
             # runner only needs the process handle for lifecycle ownership.
             if created.thread_handle is None:
                 raise SandboxError("CreateProcessAsUserW returned no primary thread handle")
-            self._api.close_handle(created.thread_handle)
+            thread_to_close = created.thread_handle
+            unclosed_thread_handle = None
+            self._api.close_handle(thread_to_close)
             self._process_id = created.process_id
-            self._stdin_handle = stdin_parent
+            with self._stdin_lock:
+                self._stdin_handle = stdin_parent
             if stdin_parent is not None:
                 handles_to_close.remove(stdin_parent)
-            self._output_handles = [
-                handle for handle in (stdout_read, stderr_read) if handle is not None
-            ]
-            for handle in self._output_handles:
-                handles_to_close.remove(handle)
+            with self._handle_lock:
+                self._output_handles = {
+                    handle for handle in (stdout_read, stderr_read) if handle is not None
+                }
+            for output_handle in (stdout_read, stderr_read):
+                if output_handle is not None:
+                    handles_to_close.remove(output_handle)
             # Attest the actual final child process, not the runner token or a
             # Python-side helper.  This is the last security gate before the
             # controller may observe SpawnReady; any failure tears down the
@@ -1475,22 +1383,31 @@ class _RunnerChild:
                 thread.start()
             handles_to_close.clear()
         except BaseException:
-            if created is not None:
+            if unowned_process_handle is not None:
                 with contextlib.suppress(BaseException):
-                    self._api.close_handle(created.process_handle)
-                if created.thread_handle is not None:
+                    self._api.close_handle(unowned_process_handle)
+            with self._handle_lock:
+                process_handle, self._process_handle = self._process_handle, None
+                owned_handles = list(self._output_handles)
+                self._output_handles.clear()
+            if process_handle is not None:
+                with contextlib.suppress(BaseException):
+                    self._api.close_handle(process_handle)
+            if unclosed_thread_handle is not None:
+                with contextlib.suppress(BaseException):
+                    self._api.close_handle(unclosed_thread_handle)
+            with self._stdin_lock:
+                stdin_handle, self._stdin_handle = self._stdin_handle, None
+            if stdin_handle is not None:
+                owned_handles.append(stdin_handle)
+            with self._conpty_lock:
+                remaining_pseudo_console_handle, self._pseudo_console_handle = (
+                    self._pseudo_console_handle,
+                    None,
+                )
+                if remaining_pseudo_console_handle is not None:
                     with contextlib.suppress(BaseException):
-                        self._api.close_handle(created.thread_handle)
-            owned_handles = list(self._output_handles)
-            if self._stdin_handle is not None:
-                owned_handles.append(self._stdin_handle)
-            self._output_handles.clear()
-            self._stdin_handle = None
-            remaining_pseudo_console_handle = self._pseudo_console_handle
-            self._pseudo_console_handle = None
-            if remaining_pseudo_console_handle is not None:
-                with contextlib.suppress(BaseException):
-                    self._api.close_pseudo_console(remaining_pseudo_console_handle)
+                        self._api.close_pseudo_console(remaining_pseudo_console_handle)
             seen: set[int] = set()
             for handle in (*handles_to_close, *owned_handles):
                 if handle in seen:
@@ -1499,11 +1416,12 @@ class _RunnerChild:
                 with contextlib.suppress(BaseException):
                     self._api.close_handle(handle)
             self._remove_ephemeral_home()
-            if self._desktop_handle is not None:
-                with contextlib.suppress(BaseException):
-                    self._api.close_desktop(self._desktop_handle)
-                self._desktop_handle = None
+            with self._handle_lock:
+                desktop_handle, self._desktop_handle = self._desktop_handle, None
                 self._desktop_name = None
+            if desktop_handle is not None:
+                with contextlib.suppress(BaseException):
+                    self._api.close_desktop(desktop_handle)
             raise
         finally:
             token.close()
@@ -1531,16 +1449,17 @@ class _RunnerChild:
     def observe(self) -> dict[str, object]:
         """Capture only final-child lifecycle facts safe for diagnostics."""
 
-        handle = self._process_handle
-        if handle is None:
-            if self._last_exit_code is None:
-                return {"state": "WAIT_FAILED", "wait_error": "HANDLE_CLOSED"}
-            return {"state": "FINAL_CHILD_EXITED", "exit_code": self._last_exit_code}
-        return self._api.observe_process(
-            handle,
-            active_state="FINAL_CHILD_STILL_ACTIVE",
-            exited_state="FINAL_CHILD_EXITED",
-        )
+        with self._handle_lock:
+            handle = self._process_handle
+            if handle is None:
+                if self._last_exit_code is None:
+                    return {"state": "WAIT_FAILED", "wait_error": "HANDLE_CLOSED"}
+                return {"state": "FINAL_CHILD_EXITED", "exit_code": self._last_exit_code}
+            return self._api.observe_process(
+                handle,
+                active_state="FINAL_CHILD_STILL_ACTIVE",
+                exited_state="FINAL_CHILD_EXITED",
+            )
 
     def _error_payload(self, error: BaseException) -> dict[str, object]:
         return {
@@ -1564,14 +1483,15 @@ class _RunnerChild:
                     self._error_payload(error),
                 )
         finally:
-            with contextlib.suppress(BaseException):
-                self._api.close_handle(handle)
+            self._close_output_handle(handle)
 
     def _wait(self) -> None:
-        assert self._process_handle is not None
+        with self._handle_lock:
+            process_handle = self._process_handle
+        assert process_handle is not None
         try:
-            self._api.wait_process(self._process_handle)
-            code = self._api.get_exit_code(self._process_handle)
+            self._api.wait_process(process_handle)
+            code = self._api.get_exit_code(process_handle)
             self._last_exit_code = code
             self._direct_child_exited.set()
             try:
@@ -1609,13 +1529,16 @@ class _RunnerChild:
             # scope is empty.  A direct-child exit alone is deliberately not
             # enough: a detached descendant may still be alive in the Job.
             self._owned_scope_quiesced.set()
-            if self._pseudo_console_handle is not None:
-                pseudo_console_handle = self._pseudo_console_handle
-                self._pseudo_console_handle = None
-                # ClosePseudoConsole may emit final output.  The PTY relay is
-                # already draining the host output pipe and is joined only
-                # after this call, so final bytes cannot race the Exit frame.
-                self._api.close_pseudo_console(pseudo_console_handle)
+            with self._conpty_lock:
+                pseudo_console_handle, self._pseudo_console_handle = (
+                    self._pseudo_console_handle,
+                    None,
+                )
+                if pseudo_console_handle is not None:
+                    # ClosePseudoConsole may emit final output.  The PTY relay is
+                    # already draining the host output pipe and is joined only
+                    # after this call, so final bytes cannot race the Exit frame.
+                    self._api.close_pseudo_console(pseudo_console_handle)
             # Drain both output relays before publishing Exit.  The event pipe
             # is one-way, so the controller can keep reading while these
             # synchronous relay writes complete; Exit is therefore the final
@@ -1630,15 +1553,23 @@ class _RunnerChild:
             ]
             self._lifecycle_diagnostics["relay_threads_after_join"] = len(remaining)
             if remaining:
-                # A child exit should close every inherited stdout/stderr
-                # writer.  If a relay is nevertheless still blocked, close
-                # our read handles to unblock it rather than publishing Exit
-                # while another thread could still write an event frame.
-                for handle in self._output_handles:
+                # Cancel synchronous ReadFile calls via CancelIoEx first so
+                # relays exit cleanly and close their own handles without a
+                # cross-thread CloseHandle deadlock or double-close.
+                with self._handle_lock:
+                    open_outputs = tuple(self._output_handles)
+                for handle in open_outputs:
                     with contextlib.suppress(BaseException):
-                        self._api.close_handle(handle)
+                        self._api.cancel_io(handle)
                 for thread in remaining:
                     thread.join(timeout=1.0)
+                if any(thread.is_alive() for thread in remaining):
+                    with self._handle_lock:
+                        still_open = tuple(self._output_handles)
+                    for handle in still_open:
+                        self._close_output_handle(handle)
+                    for thread in remaining:
+                        thread.join(timeout=0.5)
                 self._lifecycle_diagnostics["relay_threads_after_force_close"] = sum(
                     thread.is_alive() for thread in remaining
                 )
@@ -1664,22 +1595,31 @@ class _RunnerChild:
                     self._error_payload(error),
                 )
         finally:
-            with contextlib.suppress(BaseException):
-                self._api.close_handle(self._process_handle)
-            self._process_handle = None
-            stdin_handle, self._stdin_handle = self._stdin_handle, None
-            if stdin_handle is not None:
+            with self._handle_lock:
+                handle_to_close, self._process_handle = self._process_handle, None
+            if handle_to_close is not None:
                 with contextlib.suppress(BaseException):
-                    self._api.close_handle(stdin_handle)
+                    self._api.close_handle(handle_to_close)
+            with self._stdin_lock:
+                stdin_handle, self._stdin_handle = self._stdin_handle, None
+                if stdin_handle is not None:
+                    with contextlib.suppress(BaseException):
+                        self._api.cancel_io(stdin_handle)
+                    with contextlib.suppress(BaseException):
+                        self._api.close_handle(stdin_handle)
             with contextlib.suppress(BaseException):
                 self._job.close()
-            remaining_pseudo_console_handle = self._pseudo_console_handle
-            self._pseudo_console_handle = None
-            if remaining_pseudo_console_handle is not None:
-                with contextlib.suppress(BaseException):
-                    self._api.close_pseudo_console(remaining_pseudo_console_handle)
-            desktop_handle, self._desktop_handle = self._desktop_handle, None
-            self._desktop_name = None
+            with self._conpty_lock:
+                remaining_pseudo_console_handle, self._pseudo_console_handle = (
+                    self._pseudo_console_handle,
+                    None,
+                )
+                if remaining_pseudo_console_handle is not None:
+                    with contextlib.suppress(BaseException):
+                        self._api.close_pseudo_console(remaining_pseudo_console_handle)
+            with self._handle_lock:
+                desktop_handle, self._desktop_handle = self._desktop_handle, None
+                self._desktop_name = None
             if desktop_handle is not None:
                 with contextlib.suppress(BaseException):
                     self._api.close_desktop(desktop_handle)
@@ -1687,13 +1627,12 @@ class _RunnerChild:
 
     def handle(self, frame: RuntimeFrame) -> bool:
         if frame.kind is RuntimeFrameType.STDIN:
-            if self._stdin_handle is None:
-                raise SandboxError("Windows runtime stdin is not available")
-            self._api.write_all(self._stdin_handle, frame.payload)
+            with self._stdin_lock:
+                if self._stdin_handle is None:
+                    raise SandboxError("Windows runtime stdin is not available")
+                self._api.write_all(self._stdin_handle, frame.payload)
             return True
         if frame.kind is RuntimeFrameType.RESIZE:
-            if not self._pty_mode or self._pseudo_console_handle is None:
-                raise SandboxError("Windows runtime resize is not available")
             payload = decode_json(frame.payload)
             if (
                 not isinstance(payload, dict)
@@ -1701,16 +1640,22 @@ class _RunnerChild:
                 or not _valid_console_size(payload.get("columns"), payload.get("rows"))
             ):
                 raise SandboxError("Windows runtime resize dimensions are invalid")
-            self._api.resize_pseudo_console(
-                self._pseudo_console_handle,
-                int(payload["columns"]),
-                int(payload["rows"]),
-            )
+            with self._conpty_lock:
+                if not self._pty_mode or self._pseudo_console_handle is None:
+                    raise SandboxError("Windows runtime resize is not available")
+                self._api.resize_pseudo_console(
+                    self._pseudo_console_handle,
+                    int(payload["columns"]),
+                    int(payload["rows"]),
+                )
             return True
         if frame.kind is RuntimeFrameType.CLOSE_STDIN:
-            if self._stdin_handle is not None:
-                self._api.close_handle(self._stdin_handle)
-                self._stdin_handle = None
+            with self._stdin_lock:
+                stdin_handle, self._stdin_handle = self._stdin_handle, None
+                if stdin_handle is not None:
+                    with contextlib.suppress(BaseException):
+                        self._api.cancel_io(stdin_handle)
+                    self._api.close_handle(stdin_handle)
             return True
         if frame.kind is RuntimeFrameType.TERMINATE:
             self._termination_observation = {
@@ -1763,26 +1708,6 @@ class _RunnerChild:
     def fail_closed(self) -> None:
         with contextlib.suppress(BaseException):
             self._job.terminate()
-
-
-def _control_eof_is_harmless(child: _RunnerChild) -> bool:
-    """Classify control EOF from actual runner state, never elapsed time."""
-
-    try:
-        if child.event_failed:
-            return False
-        return child.exit_sent or child.owned_scope_quiesced
-    except BaseException:
-        return False
-
-
-def _handle_control_eof(child: _RunnerChild) -> bool:
-    """Apply the state-based EOF contract and report clean runner shutdown."""
-
-    if _control_eof_is_harmless(child):
-        return True
-    child.fail_closed()
-    return False
 
 
 class _NativeChildApi:
@@ -1890,6 +1815,9 @@ class _NativeChildApi:
         self._close_handle = _load_function(
             kernel32, "CloseHandle", [ctypes.c_void_p], ctypes.c_int32
         )
+        self._cancel_io_ex = _load_function(
+            kernel32, "CancelIoEx", [ctypes.c_void_p, ctypes.c_void_p], ctypes.c_int32
+        )
         self._local_free = _load_function(kernel32, "LocalFree", [ctypes.c_void_p], ctypes.c_void_p)
         self._read_file = _load_function(
             kernel32,
@@ -1967,52 +1895,6 @@ class _NativeChildApi:
                 ctypes.c_void_p,
             ],
             ctypes.c_int32,
-        )
-        self._convert_string_sid = _load_function(
-            advapi32,
-            "ConvertStringSidToSidW",
-            [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_void_p)],
-            ctypes.c_int32,
-        )
-        self._get_security_info = _load_function(
-            advapi32,
-            "GetSecurityInfo",
-            [
-                ctypes.c_void_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-                ctypes.POINTER(ctypes.c_void_p),
-                ctypes.c_void_p,
-                ctypes.POINTER(ctypes.c_void_p),
-            ],
-            ctypes.c_uint32,
-        )
-        self._set_entries_in_acl = _load_function(
-            advapi32,
-            "SetEntriesInAclW",
-            [
-                ctypes.c_uint32,
-                ctypes.POINTER(_ExplicitAccessW),
-                ctypes.c_void_p,
-                ctypes.POINTER(ctypes.c_void_p),
-            ],
-            ctypes.c_uint32,
-        )
-        self._set_security_info = _load_function(
-            advapi32,
-            "SetSecurityInfo",
-            [
-                ctypes.c_void_p,
-                ctypes.c_uint32,
-                ctypes.c_uint32,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-                ctypes.c_void_p,
-            ],
-            ctypes.c_uint32,
         )
         user32 = cast(object, loader("user32.dll", use_last_error=True))
         self._create_desktop = _load_function(
@@ -2116,92 +1998,6 @@ class _NativeChildApi:
             self._error("CreateFileW(NUL)")
         return int(cast(int, value))
 
-    def allow_null_device(self, sid_text: str) -> None:
-        r"""Grant one installation capability SID access to ``\\.\NUL``.
-
-        Windows' ``WRITE_RESTRICTED`` second access check applies to device
-        objects as well as ordinary files.  The capability SID is therefore
-        added to the existing NUL DACL using the same narrow SET_ACCESS
-        operation as the upstream Windows sandbox.  No inherited or broad
-        principal is added, and every Win32 failure aborts child creation.
-        """
-
-        if not isinstance(sid_text, str) or not sid_text or "\x00" in sid_text:
-            raise ValueError("Windows NUL capability SID is invalid")
-        sid_pointer = ctypes.c_void_p()
-        if not self._convert_string_sid(sid_text, ctypes.byref(sid_pointer)):
-            self._error("ConvertStringSidToSidW(NUL capability)")
-        device: int | None = None
-        security_descriptor = ctypes.c_void_p()
-        old_dacl = ctypes.c_void_p()
-        new_dacl = ctypes.c_void_p()
-        try:
-            value = self._create_file(
-                r"\\.\NUL",
-                _READ_CONTROL | _WRITE_DAC,
-                _FILE_SHARE_READ | _FILE_SHARE_WRITE,
-                None,
-                _OPEN_EXISTING,
-                0x80,
-                None,
-            )
-            if value is None or value == 0 or value == _INVALID_HANDLE_VALUE:
-                self._error("CreateFileW(NUL security)")
-            device = int(cast(int, value))
-            result = self._get_security_info(
-                device,
-                _SE_KERNEL_OBJECT,
-                _DACL_SECURITY_INFORMATION,
-                None,
-                None,
-                ctypes.byref(old_dacl),
-                None,
-                ctypes.byref(security_descriptor),
-            )
-            if result != 0:
-                raise OSError(cast(int, result), "GetSecurityInfo(NUL) failed")
-            trustee = _TrusteeW(
-                None,
-                0,
-                _TRUSTEE_IS_SID,
-                _TRUSTEE_IS_UNKNOWN,
-                sid_pointer.value,
-            )
-            explicit = _ExplicitAccessW(
-                _FILE_GENERIC_READ_WRITE_EXECUTE,
-                _SET_ACCESS,
-                0,
-                trustee,
-            )
-            result = self._set_entries_in_acl(
-                1,
-                ctypes.byref(explicit),
-                old_dacl,
-                ctypes.byref(new_dacl),
-            )
-            if result != 0 or not new_dacl.value:
-                raise OSError(cast(int, result), "SetEntriesInAclW(NUL) failed")
-            result = self._set_security_info(
-                device,
-                _SE_KERNEL_OBJECT,
-                _DACL_SECURITY_INFORMATION,
-                None,
-                None,
-                new_dacl,
-                None,
-            )
-            if result != 0:
-                raise OSError(cast(int, result), "SetSecurityInfo(NUL) failed")
-        finally:
-            if new_dacl.value:
-                self._local_free(new_dacl)
-            if security_descriptor.value:
-                self._local_free(security_descriptor)
-            if sid_pointer.value:
-                self._local_free(sid_pointer)
-            if device is not None:
-                self.close_handle(device)
-
     def create_process_as_user(
         self,
         token: int,
@@ -2302,7 +2098,7 @@ class _NativeChildApi:
                 creation_flags |= _CREATE_NO_WINDOW
             created = self._create_process_as_user(
                 token,
-                None,
+                application_name,
                 mutable,
                 None,
                 None,
@@ -2379,10 +2175,14 @@ class _NativeChildApi:
         returned = ctypes.c_uint32()
         if not self._read_file(handle, buffer, count, ctypes.byref(returned), None):
             error = cast(int, self._get_last_error())
-            if error in {_ERROR_BROKEN_PIPE, _ERROR_NO_DATA}:
+            if error in {_ERROR_BROKEN_PIPE, _ERROR_NO_DATA, _ERROR_OPERATION_ABORTED}:
                 return b""
             raise OSError(error, "ReadFile failed")
         return buffer.raw[: returned.value]
+
+    def cancel_io(self, handle: int) -> None:
+        if handle:
+            self._cancel_io_ex(handle, None)
 
     def write_all(self, handle: int, data: bytes) -> None:
         offset = 0

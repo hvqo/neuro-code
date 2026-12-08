@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 import re
-import stat
 import tempfile
 from collections.abc import Mapping
 from contextlib import suppress
@@ -21,15 +20,12 @@ from pathlib import Path
 from typing import Any
 
 from neuro_code.application.ports.client_filesystem import ClientFileSystem
-from neuro_code.application.ports.result_adoption import WorkspaceMutationRequest
 from neuro_code.application.ports.tools import ToolContext
 from neuro_code.application.ports.workspace import (
     FilesystemAccessOperation,
     FilesystemAccessPlan,
     FilesystemTargetRequest,
 )
-from neuro_code.domain.checkpoints import WorkspaceFileEntry
-from neuro_code.domain.result_adoption import ResultAdoptionOperation
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.tools import ToolDefinition, ToolResult
 from neuro_code.infrastructure.tools.filesystem_security import (
@@ -56,7 +52,7 @@ _PATCH_HUNK_HEADER = re.compile(r"^(?:@@|@@(?: -(\d+)(?:,\d+)?)?(?: \+\d+(?:,\d+
 
 @dataclass(frozen=True, slots=True)
 class _PatchHunk:
-    old_start: int
+    old_start: int | None
     lines: tuple[str, ...]
 
 
@@ -76,11 +72,12 @@ def _patch_path(header: str, prefix: str) -> str:
     return path
 
 
-def _parse_patch_hunk_header(header: str) -> int:
+def _parse_patch_hunk_header(header: str) -> int | None:
     match = _PATCH_HUNK_HEADER.match(header)
     if match is None:
         raise ToolError("malformed patch hunk header")
-    return int(match.group(1) or "1")
+    raw_start = match.group(1)
+    return int(raw_start) if raw_start is not None else None
 
 
 def _parse_patch(patch: str) -> tuple[_PatchOperation, ...]:
@@ -168,15 +165,17 @@ def _apply_patch_hunks(original: str, hunks: tuple[_PatchHunk, ...]) -> str:
         old_lines = tuple(line[1:] for line in hunk.lines if line[0] in " -")
         new_lines = tuple(line[1:] for line in hunk.lines if line[0] in " +")
         if not old_lines:
-            # A hunk containing only ``+`` lines is a valid insertion.  The
-            # location is still validated against the bounded old-line index,
-            # but no existing text is required to match.
-            expected = min(max(hunk.old_start, 0), len(current))
-            if expected > len(current):
+            # A hunk containing only ``+`` lines is a valid insertion.  When an
+            # explicit line index is supplied, validate it strictly against the
+            # current file length instead of silently clamping out-of-range
+            # offsets.
+            expected = 0 if hunk.old_start is None else hunk.old_start
+            if expected < 0 or expected > len(current):
                 raise ToolError("patch hunk insertion point is outside the current file")
             current[expected:expected] = new_lines
             continue
-        expected = min(max(hunk.old_start - 1, 0), len(current))
+        anchor = 1 if hunk.old_start is None else hunk.old_start
+        expected = min(max(anchor - 1, 0), len(current))
         candidates = (
             [expected] if current[expected : expected + len(old_lines)] == list(old_lines) else []
         )
@@ -206,7 +205,20 @@ class ApplyPatchTool:
         description=(
             "Apply a structured workspace patch that may add, update, delete, or move files. "
             "Use it for structural, multi-hunk, or multi-file edits; use search_replace only "
-            "for one known exact replacement. Patch content is validated before any write."
+            "for one known exact replacement. Patch content is validated before any write and "
+            "missing parent directories are created automatically for added or moved files.\n"
+            "Required patch format:\n"
+            "*** Begin Patch\n"
+            "*** Add File: path/to/new.py\n"
+            "+line 1\n"
+            "*** Update File: path/to/existing.py\n"
+            "*** Move to: path/to/renamed.py\n"
+            "@@\n"
+            " unchanged context line\n"
+            "-removed line\n"
+            "+added line\n"
+            "*** Delete File: path/to/old.py\n"
+            "*** End Patch"
         ),
         input_schema={
             "type": "object",
@@ -350,8 +362,23 @@ class ApplyPatchTool:
                     raise ToolError(
                         "sandboxed sessions permit only read access to additional workspace directories"
                     )
-                if context.client_file_system is None and not target.parent.is_dir():
-                    raise ToolError(f"patch target parent is not a directory: {target.parent}")
+                if context.client_file_system is None:
+                    allow_missing_parent = operation.kind == "add" or (
+                        destination is not None and target == destination
+                    )
+                    if target.parent.exists():
+                        if not target.parent.is_dir():
+                            raise ToolError(
+                                f"patch target parent is not a directory: {target.parent}"
+                            )
+                    elif not allow_missing_parent:
+                        raise ToolError(f"patch target parent is not a directory: {target.parent}")
+                    else:
+                        ancestor = target.parent
+                        while not ancestor.exists() and ancestor != ancestor.parent:
+                            ancestor = ancestor.parent
+                        if ancestor.exists() and not ancestor.is_dir():
+                            raise ToolError(f"patch target parent is not a directory: {ancestor}")
             if operation.kind == "add":
                 if context.client_file_system is None and source.exists():
                     raise ToolError(f"cannot add existing file: {_display_path(context, source)}")
@@ -507,7 +534,17 @@ class ApplyPatchTool:
             return temporary_path
 
         staged: dict[Path, Path] = {}
+        created_dirs: list[Path] = []
         try:
+            for path in prepared:
+                missing_parents: list[Path] = []
+                parent = path.parent
+                while not parent.exists() and parent != parent.parent:
+                    missing_parents.append(parent)
+                    parent = parent.parent
+                for missing_dir in reversed(missing_parents):
+                    missing_dir.mkdir(exist_ok=True)
+                    created_dirs.append(missing_dir)
             for path, (content, mode) in prepared.items():
                 staged[path] = stage(path, content, mode)
             for path, temporary in staged.items():
@@ -516,6 +553,7 @@ class ApplyPatchTool:
                 if operation.kind == "delete" or destination is not None:
                     source.unlink()
         except BaseException as error:
+            rollback_failed: list[str] = []
             for path in affected:
                 original_bytes_for_restore = originals.get(path)
                 try:
@@ -530,7 +568,15 @@ class ApplyPatchTool:
                         )
                         os.replace(restore, path)
                 except OSError:
-                    pass
+                    rollback_failed.append(_display_path(context, path))
+            for created_dir in reversed(created_dirs):
+                with suppress(OSError):
+                    created_dir.rmdir()
+            if rollback_failed:
+                failed_list = ", ".join(sorted(set(rollback_failed)))
+                raise ToolError(
+                    f"patch transaction failed and rollback was incomplete for: {failed_list}"
+                ) from error
             raise ToolError("patch transaction failed and was rolled back") from error
         finally:
             for temporary in temporary_paths:
@@ -548,164 +594,6 @@ class ApplyPatchTool:
                 "client_delegated": False,
             },
         )
-
-
-class ExactWorkspaceMutationTool:
-    """Execute one exact regular-file mutation inside the normal file boundary.
-
-    This tool is intentionally not registered in the model tool collection.
-    Result Adoption calls it only through ``ToolExecutor`` so canonical target
-    resolution, permission policy, approval memory, instruction preflight, and
-    sandbox/profile checks remain the same effective path as ordinary edits.
-    """
-
-    definition = ToolDefinition(
-        name="apply_patch",
-        description="Apply one internal exact workspace mutation.",
-        input_schema={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "operation": {"type": "string"},
-            },
-            "required": ["path", "operation"],
-            "additionalProperties": False,
-        },
-    )
-    side_effecting = True
-
-    def prepare_filesystem_targets(
-        self,
-        arguments: Mapping[str, Any],
-        context: ToolContext,
-        /,
-    ) -> FilesystemAccessPlan | None:
-        request = arguments.get("_workspace_mutation_request")
-        if not isinstance(request, WorkspaceMutationRequest):
-            raise ToolError("internal workspace mutation request is missing")
-        operation = {
-            ResultAdoptionOperation.CREATE: FilesystemAccessOperation.CREATE,
-            ResultAdoptionOperation.UPDATE: FilesystemAccessOperation.UPDATE,
-            ResultAdoptionOperation.DELETE: FilesystemAccessOperation.DELETE,
-        }[request.operation]
-        return _prepare_local_targets(
-            self.definition.name,
-            context,
-            (
-                FilesystemTargetRequest(
-                    request.path,
-                    operation,
-                    must_exist=operation is not FilesystemAccessOperation.CREATE,
-                ),
-            ),
-        )
-
-    def workspace_target_paths(self, arguments: Mapping[str, Any]) -> tuple[str, ...]:
-        path = arguments.get("path")
-        return (path,) if isinstance(path, str) and path else ()
-
-    async def execute(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
-        request = arguments.get("_workspace_mutation_request")
-        if not isinstance(request, WorkspaceMutationRequest):
-            raise ToolError("internal workspace mutation request is missing")
-        if context.client_file_system is not None:
-            raise ToolError("result adoption requires the local parent filesystem")
-        if not context.sandbox_profile.workspace_writable:
-            raise ToolError(
-                f"sandbox profile {context.sandbox_profile.value!r} prohibits workspace edits"
-            )
-        plan = self.prepare_filesystem_targets(arguments, context)
-        if plan is None:
-            raise ToolError("internal workspace mutation has no canonical target plan")
-        target = plan.target_at(0)
-        path = target.canonical_path
-        if context.instruction_tracker is not None:
-            discovered = context.instruction_tracker.check_path_for_write(path)
-            if discovered is not None:
-                raise ToolError("project instructions require review before result adoption")
-        _assert_exact_regular_image(path, request.expected)
-        if request.operation is ResultAdoptionOperation.DELETE:
-            if request.desired is not None:
-                raise ToolError("delete mutation cannot carry a desired image")
-            try:
-                path.unlink()
-            except OSError as error:
-                raise ToolError("result adoption delete failed") from error
-        else:
-            desired = request.desired
-            if desired is None or desired.content is None:
-                raise ToolError("result adoption write requires regular-file content")
-            if desired.kind.value != "regular":
-                raise ToolError("result adoption supports regular files only")
-            _write_exact_regular(path, request.expected, desired.content, desired.mode)
-        return ToolResult(
-            f"adopted {request.operation.value} {request.path}",
-            metadata={
-                "changed_files": [request.path],
-                "operation": request.operation.value,
-                "internal_result_adoption": True,
-            },
-        )
-
-
-def _assert_exact_regular_image(path: Path, expected: object) -> None:
-    """Compare one target immediately before execution without following links."""
-
-    try:
-        metadata = path.lstat()
-    except FileNotFoundError:
-        if expected is None:
-            return
-        raise ToolError("workspace target changed before result adoption") from None
-    except OSError as error:
-        raise ToolError("workspace target could not be inspected safely") from error
-    if expected is None:
-        raise ToolError("workspace target changed before result adoption")
-    if not isinstance(expected, WorkspaceFileEntry) or expected.kind.value != "regular":
-        raise ToolError("result adoption expected image is unsupported")
-    if not stat.S_ISREG(metadata.st_mode):
-        raise ToolError("workspace target is link-like or not a regular file")
-    try:
-        content = path.read_bytes()
-    except OSError as error:
-        raise ToolError("workspace target could not be read safely") from error
-    mode = 0o100755 if metadata.st_mode & 0o111 else 0o100644
-    if content != expected.content or mode != expected.mode:
-        raise ToolError("workspace target changed before result adoption")
-
-
-def _write_exact_regular(
-    path: Path,
-    expected: WorkspaceFileEntry | None,
-    content: bytes,
-    mode: int,
-) -> None:
-    """Stage an exact regular-file image and recheck before replacement."""
-
-    if mode not in {0o100644, 0o100755}:
-        raise ToolError("result adoption file mode is unsupported")
-    temporary_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".adoption.tmp",
-            delete=False,
-        ) as temporary:
-            temporary.write(content)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-            temporary_path = Path(temporary.name)
-        os.chmod(temporary_path, mode)
-        _assert_exact_regular_image(path, expected)
-        os.replace(temporary_path, path)
-    except OSError as error:
-        raise ToolError("result adoption write failed") from error
-    finally:
-        if temporary_path is not None:
-            with suppress(OSError):
-                temporary_path.unlink()
 
 
 class SearchReplaceTool:
@@ -853,6 +741,5 @@ class SearchReplaceTool:
 
 __all__ = [
     "ApplyPatchTool",
-    "ExactWorkspaceMutationTool",
     "SearchReplaceTool",
 ]

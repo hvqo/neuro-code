@@ -56,54 +56,8 @@ from neuro_code.infrastructure.persistence.sqlite_session_constants import (
     SCHEMA_VERSION,
 )
 from neuro_code.infrastructure.persistence.sqlite_session_schema import (
-    _ensure_agent_swarm_schema,
-    _ensure_base_schema,
-    _ensure_leader_schema,
-    _ensure_model_planning_schema,
-    _ensure_parent_context_relay_schema,
-    _ensure_result_adoption_schema,
-    _ensure_search_schema,
-    _ensure_session_alias_schema,
-    _ensure_session_background_wake_schema,
-    _ensure_session_compaction_schema,
-    _ensure_session_context_generation_boundary_schema,
-    _ensure_session_context_generation_schema,
-    _ensure_session_execution_record_schema,
-    _ensure_session_plan_comment_schema,
-    _ensure_session_plan_schema,
-    _ensure_session_project_schema,
-    _ensure_session_task_schema,
-    _ensure_session_turn_attempt_schema,
-    _ensure_session_working_set_schema,
-    _ensure_subagent_link_schema,
-    _ensure_task_dag_dependency_result_relay_schema,
-    _ensure_task_dag_recovery_claim_schema,
-    _ensure_task_dag_replan_schema,
-    _ensure_task_dag_schema,
-    _ensure_ultracode_budget_schema,
-    _ensure_ultracode_schema,
-    _ensure_ultracode_verification_schema,
-    _ensure_workflow_activity_schema,
-    _ensure_workflow_adoption_execution_schema,
-    _ensure_workflow_interpreter_schema,
-    _ensure_workflow_projection_schema,
-    _ensure_workflow_publication_schema,
-    _ensure_workflow_repair_schema,
-    _ensure_workflow_state_schema,
-    _ensure_workflow_verification_schema,
-    _ensure_writable_subagent_lease_schema,
-    _migrate_agent_swarm_schema,
-    _migrate_leader_parallel_decision_schema,
-    _migrate_model_planning_schema,
-    _migrate_result_adoption_schema,
-    _migrate_task_dag_execution_owner_schema,
-    _migrate_task_dag_parallelism_schema,
-    _migrate_task_dag_replan_schema,
-    _migrate_ultracode_budget_schema,
-    _migrate_ultracode_schema,
-    _migrate_ultracode_verification_schema,
-    _migrate_workflow_activity_schema,
-    _migrate_writable_subagent_lease_schema,
+    _EXPECTED_SESSIONS_V1_COLUMNS,
+    _ensure_v1_schema,
 )
 from neuro_code.shared.async_utils import run_blocking
 from neuro_code.shared.errors import SessionError
@@ -116,313 +70,42 @@ class CoreMixin(_SqliteSessionPersistenceContext):
         def initialize_sync() -> None:
             self._database_path.parent.mkdir(parents=True, exist_ok=True)
             with closing(self._connect()) as connection:
+                self._enable_wal(connection)
                 try:
-                    # Serialise schema inspection and migration across store instances and
+                    # Serialise schema inspection and creation across store instances and
                     # processes. ``executescript`` is deliberately avoided because it
                     # commits an open transaction before executing its script.
                     connection.execute("BEGIN IMMEDIATE")
-                    _ensure_base_schema(connection)
-                    version = connection.execute(
-                        "SELECT version FROM schema_meta WHERE singleton = 1"
+                    meta_table = connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'"
                     ).fetchone()
-                    if version is not None and version[0] == 1:
-                        columns = {
-                            str(row[1])
-                            for row in connection.execute("PRAGMA table_info(sessions)").fetchall()
-                        }
-                        if "context_affinity" not in columns:
-                            connection.execute(
-                                "ALTER TABLE sessions ADD COLUMN context_affinity TEXT"
+                    if meta_table is not None:
+                        version = connection.execute(
+                            "SELECT version FROM schema_meta WHERE singleton = 1"
+                        ).fetchone()
+                        if version is None or version[0] != SCHEMA_VERSION:
+                            raise SessionError(
+                                "unsupported session schema version: "
+                                f"{version[0] if version else 'missing'} "
+                                f"(expected {SCHEMA_VERSION}); back up or reset the pre-alpha "
+                                "session database"
                             )
-                        connection.execute("UPDATE schema_meta SET version = 2 WHERE singleton = 1")
-                        version = (2,)
-                    if version is not None and version[0] == 2:
-                        columns = {
-                            str(row[1])
-                            for row in connection.execute("PRAGMA table_info(sessions)").fetchall()
-                        }
-                        if "sandbox_profile" not in columns:
-                            connection.execute(
-                                "ALTER TABLE sessions ADD COLUMN sandbox_profile TEXT"
-                            )
-                        connection.execute("UPDATE schema_meta SET version = 3 WHERE singleton = 1")
-                        version = (3,)
-                    if version is not None and version[0] == 3:
-                        columns = {
-                            str(row[1])
-                            for row in connection.execute("PRAGMA table_info(sessions)").fetchall()
-                        }
-                        if "title" not in columns:
-                            connection.execute(
-                                "ALTER TABLE sessions ADD COLUMN title TEXT NOT NULL DEFAULT ''"
-                            )
-                        _ensure_search_schema(connection)
-                        _backfill_search_documents(connection)
-                        connection.execute("UPDATE schema_meta SET version = 4 WHERE singleton = 1")
-                        version = (4,)
-                    if version is not None and version[0] == 4:
-                        _ensure_session_alias_schema(connection)
-                        connection.execute("UPDATE schema_meta SET version = 5 WHERE singleton = 1")
-                        version = (5,)
-                    if version is not None and version[0] == 5:
-                        _ensure_session_plan_schema(connection)
-                        connection.execute("UPDATE schema_meta SET version = 6 WHERE singleton = 1")
-                        version = (6,)
-                    if version is not None and version[0] == 6:
-                        _ensure_session_task_schema(connection)
-                        connection.execute("UPDATE schema_meta SET version = 7 WHERE singleton = 1")
-                        version = (7,)
-                    if version is not None and version[0] == 7:
-                        _ensure_session_plan_comment_schema(connection)
-                        connection.execute("UPDATE schema_meta SET version = 8 WHERE singleton = 1")
-                        version = (8,)
-                    if version is not None and version[0] == 8:
-                        _ensure_session_task_schema(connection)
-                        connection.execute("UPDATE schema_meta SET version = 9 WHERE singleton = 1")
-                        version = (9,)
-                    if version is not None and version[0] == 9:
-                        _ensure_session_execution_record_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 10 WHERE singleton = 1"
-                        )
-                        version = (10,)
-                    if version is not None and version[0] == 10:
-                        _ensure_session_background_wake_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 11 WHERE singleton = 1"
-                        )
-                        version = (11,)
-                    if version is not None and version[0] == 11:
-                        _ensure_subagent_link_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 12 WHERE singleton = 1"
-                        )
-                        version = (12,)
-                    if version is not None and version[0] == 12:
-                        _ensure_session_compaction_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 13 WHERE singleton = 1"
-                        )
-                        version = (13,)
-                    if version is not None and version[0] == 13:
-                        _ensure_session_turn_attempt_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 14 WHERE singleton = 1"
-                        )
-                        version = (14,)
-                    if version is not None and version[0] == 14:
-                        _ensure_writable_subagent_lease_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 15 WHERE singleton = 1"
-                        )
-                        version = (15,)
-                    if version is not None and version[0] == 15:
-                        _migrate_writable_subagent_lease_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 16 WHERE singleton = 1"
-                        )
-                        version = (16,)
-                    if version is not None and version[0] == 16:
-                        _ensure_parent_context_relay_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 17 WHERE singleton = 1"
-                        )
-                        version = (17,)
-                    if version is not None and version[0] == 17:
-                        _ensure_task_dag_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 18 WHERE singleton = 1"
-                        )
-                        version = (18,)
-                    if version is not None and version[0] == 18:
-                        _ensure_leader_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 19 WHERE singleton = 1"
-                        )
-                        version = (19,)
-                    if version is not None and version[0] == 19:
-                        _ensure_task_dag_dependency_result_relay_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 20 WHERE singleton = 1"
-                        )
-                        version = (20,)
-                    if version is not None and version[0] == 20:
-                        _ensure_task_dag_recovery_claim_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 21 WHERE singleton = 1"
-                        )
-                        version = (21,)
-                    if version is not None and version[0] == 21:
-                        _migrate_task_dag_parallelism_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 22 WHERE singleton = 1"
-                        )
-                        version = (22,)
-                    if version is not None and version[0] == 22:
-                        _migrate_task_dag_execution_owner_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 23 WHERE singleton = 1"
-                        )
-                        version = (23,)
-                    if version is not None and version[0] == 23:
-                        _migrate_leader_parallel_decision_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 24 WHERE singleton = 1"
-                        )
-                        version = (24,)
-                    if version is not None and version[0] == 24:
-                        _migrate_model_planning_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 25 WHERE singleton = 1"
-                        )
-                        version = (25,)
-                    if version is not None and version[0] == 25:
-                        _migrate_task_dag_replan_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 26 WHERE singleton = 1"
-                        )
-                        version = (26,)
-                    if version is not None and version[0] == 26:
-                        _migrate_agent_swarm_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 27 WHERE singleton = 1"
-                        )
-                        version = (27,)
-                    if version is not None and version[0] == 27:
-                        _migrate_ultracode_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 28 WHERE singleton = 1"
-                        )
-                        version = (28,)
-                    if version is not None and version[0] == 28:
-                        _migrate_result_adoption_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 29 WHERE singleton = 1"
-                        )
-                        version = (29,)
-                    if version is not None and version[0] == 29:
-                        _migrate_ultracode_verification_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 30 WHERE singleton = 1"
-                        )
-                        version = (30,)
-                    if version is not None and version[0] == 30:
-                        _ensure_session_working_set_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 31 WHERE singleton = 1"
-                        )
-                        version = (31,)
-                    if version is not None and version[0] == 31:
-                        _ensure_session_context_generation_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 32 WHERE singleton = 1"
-                        )
-                        version = (32,)
-                    if version is not None and version[0] == 32:
-                        _ensure_session_context_generation_boundary_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 33 WHERE singleton = 1"
-                        )
-                        version = (33,)
-                    if version is not None and version[0] == 33:
-                        _migrate_ultracode_budget_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 34 WHERE singleton = 1"
-                        )
-                        version = (34,)
-                    if version is not None and version[0] == 34:
-                        _ensure_session_project_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 35 WHERE singleton = 1"
-                        )
-                        version = (35,)
-                    if version is not None and version[0] == 35:
-                        _ensure_workflow_state_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 36 WHERE singleton = 1"
-                        )
-                        version = (36,)
-                    if version is not None and version[0] == 36:
-                        _ensure_workflow_publication_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 37 WHERE singleton = 1"
-                        )
-                        version = (37,)
-                    if version is not None and version[0] == 37:
-                        _ensure_workflow_projection_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 38 WHERE singleton = 1"
-                        )
-                        version = (38,)
-                    if version is not None and version[0] == 38:
-                        _ensure_workflow_interpreter_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 39 WHERE singleton = 1"
-                        )
-                        version = (39,)
-                    if version is not None and version[0] == 39:
-                        _migrate_workflow_activity_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 40 WHERE singleton = 1"
-                        )
-                        version = (40,)
-                    if version is not None and version[0] == 40:
-                        _ensure_workflow_adoption_execution_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 41 WHERE singleton = 1"
-                        )
-                        version = (41,)
-                    if version is not None and version[0] == 41:
-                        _ensure_workflow_verification_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 42 WHERE singleton = 1"
-                        )
-                        version = (42,)
-                    if version is not None and version[0] == 42:
-                        _ensure_workflow_repair_schema(connection)
-                        connection.execute(
-                            "UPDATE schema_meta SET version = 43 WHERE singleton = 1"
-                        )
-                        version = (43,)
-                    if version is None or version[0] != SCHEMA_VERSION:
-                        raise SessionError(
-                            "unsupported session schema version: "
-                            f"{version[0] if version else 'missing'}"
-                        )
-                    _ensure_search_schema(connection)
-                    _ensure_session_alias_schema(connection)
-                    _ensure_session_plan_schema(connection)
-                    _ensure_session_task_schema(connection)
-                    _ensure_session_plan_comment_schema(connection)
-                    _ensure_session_execution_record_schema(connection)
-                    _ensure_session_background_wake_schema(connection)
-                    _ensure_subagent_link_schema(connection)
-                    _ensure_session_compaction_schema(connection)
-                    _ensure_session_context_generation_schema(connection)
-                    _ensure_session_context_generation_boundary_schema(connection)
-                    _ensure_session_turn_attempt_schema(connection)
-                    _ensure_session_working_set_schema(connection)
-                    _ensure_writable_subagent_lease_schema(connection)
-                    _ensure_parent_context_relay_schema(connection)
-                    _ensure_task_dag_schema(connection)
-                    _ensure_leader_schema(connection)
-                    _ensure_task_dag_dependency_result_relay_schema(connection)
-                    _ensure_task_dag_recovery_claim_schema(connection)
-                    _ensure_ultracode_schema(connection)
-                    _ensure_ultracode_verification_schema(connection)
-                    _ensure_ultracode_budget_schema(connection)
-                    _ensure_model_planning_schema(connection)
-                    _ensure_task_dag_replan_schema(connection)
-                    _ensure_agent_swarm_schema(connection)
-                    _ensure_result_adoption_schema(connection)
-                    _ensure_session_project_schema(connection)
-                    _ensure_workflow_state_schema(connection)
-                    _ensure_workflow_publication_schema(connection)
-                    _ensure_workflow_projection_schema(connection)
-                    _ensure_workflow_activity_schema(connection)
-                    _ensure_workflow_adoption_execution_schema(connection)
-                    _ensure_workflow_verification_schema(connection)
-                    _ensure_workflow_repair_schema(connection)
+                        sessions_table = connection.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'"
+                        ).fetchone()
+                        if sessions_table is not None:
+                            columns = {
+                                str(row[1])
+                                for row in connection.execute(
+                                    "PRAGMA table_info(sessions)"
+                                ).fetchall()
+                            }
+                            if not _EXPECTED_SESSIONS_V1_COLUMNS.issubset(columns):
+                                raise SessionError(
+                                    "incompatible legacy pre-alpha session database; "
+                                    "back up or reset the session database"
+                                )
+                    _ensure_v1_schema(connection)
                     _backfill_search_documents(connection, missing_only=True)
                     connection.commit()
                 except BaseException:
@@ -702,28 +385,6 @@ class CoreMixin(_SqliteSessionPersistenceContext):
 
                 if session_id not in seen:
                     raise SessionError(f"unknown session: {session_id}")
-                if seen:
-                    parameters = tuple(seen)
-                    placeholders = ", ".join("?" for _ in parameters)
-                    lease = connection.execute(
-                        f"""
-                        SELECT 1
-                        FROM writable_subagent_leases
-                        WHERE parent_session_id IN ({placeholders})
-                           OR child_session_id IN ({placeholders})
-                        LIMIT 1
-                        """,
-                        (*parameters, *parameters),
-                    ).fetchone()
-                    if lease is not None:
-                        raise SessionError("session has preserved writable workspace resources")
-                    try:
-                        _purge_owned_session_records(connection, parameters)
-                    except sqlite3.IntegrityError as error:
-                        raise SessionError(
-                            "session has retained orchestration records that cannot be "
-                            "removed automatically"
-                        ) from error
 
                 for current in seen:
                     connection.execute("DELETE FROM sessions WHERE id = ?", (current,))
@@ -1965,100 +1626,6 @@ def _content_part_from_dict(raw: object) -> ContentPart:
             raise TypeError("blob content part requires url")
         return ContentPart.from_blob(url, data, mime_type)
     raise TypeError("unsupported content part kind")
-
-
-def _purge_owned_session_records(
-    connection: sqlite3.Connection,
-    session_ids: tuple[str, ...],
-) -> None:
-    """Remove durable orchestration bookkeeping owned by deleted sessions.
-
-    Ultracode, Agent Swarm, Leader, task-DAG, replan, and result-adoption rows
-    reference their parent session with ``ON DELETE RESTRICT``, so they must be
-    removed child-first before the session row itself.  Deletion stays scoped to
-    the session subtree: dag-scoped tables are filtered by the DAGs the subtree
-    owns.  Writable subagent leases are deliberately *not* removed here; the
-    caller refuses those sessions because they own on-disk workspace resources.
-
-    Ultracode、Agent Swarm、Leader、任务 DAG、重规划与结果采纳等记录都以
-    ``ON DELETE RESTRICT`` 引用父会话,因此必须在删除会话行之前按子到父的顺序移除.
-    删除范围限定在该会话子树内:按 DAG 归属过滤相关表.可写子代理租约故意不在此移除,
-    调用方会拒绝删除拥有磁盘工作区资源的会话.
-    """
-
-    ids = ", ".join("?" for _ in session_ids)
-    dag_rows = connection.execute(
-        f"SELECT dag_id FROM task_dags WHERE parent_session_id IN ({ids})",
-        session_ids,
-    ).fetchall()
-    dag_ids = tuple(str(row[0]) for row in dag_rows)
-    dags = ", ".join("?" for _ in dag_ids)
-
-    # Result-adoption targets first: they restrict their adoption row.
-    connection.execute(
-        f"""
-        DELETE FROM result_adoption_targets
-        WHERE adoption_id IN (
-            SELECT adoption_id FROM result_adoptions
-            WHERE parent_session_id IN ({ids})
-        )
-        """,
-        session_ids,
-    )
-    connection.execute(
-        f"DELETE FROM leader_decisions WHERE leader_session_id IN ({ids})",
-        session_ids,
-    )
-    connection.execute(
-        f"DELETE FROM orchestration_dag_replan_proposals WHERE parent_session_id IN ({ids})",
-        session_ids,
-    )
-    connection.execute(
-        f"DELETE FROM orchestration_plan_proposals WHERE parent_session_id IN ({ids})",
-        session_ids,
-    )
-    connection.execute(
-        f"DELETE FROM task_dag_recovery_claims WHERE parent_session_id IN ({ids})",
-        session_ids,
-    )
-    connection.execute(
-        f"DELETE FROM leader_attempts WHERE leader_session_id IN ({ids})",
-        session_ids,
-    )
-    connection.execute(
-        f"DELETE FROM orchestration_dag_replan_attempts "
-        f"WHERE parent_session_id IN ({ids}) OR planner_session_id IN ({ids})",
-        (*session_ids, *session_ids),
-    )
-    connection.execute(
-        f"DELETE FROM orchestration_planning_attempts "
-        f"WHERE parent_session_id IN ({ids}) OR planner_session_id IN ({ids})",
-        (*session_ids, *session_ids),
-    )
-    connection.execute(
-        f"DELETE FROM orchestration_swarm_runs "
-        f"WHERE parent_session_id IN ({ids}) OR planner_session_id IN ({ids})",
-        (*session_ids, *session_ids),
-    )
-    connection.execute(
-        f"DELETE FROM orchestration_ultracode_executions WHERE parent_session_id IN ({ids})",
-        session_ids,
-    )
-    connection.execute(
-        f"DELETE FROM result_adoptions WHERE parent_session_id IN ({ids})",
-        session_ids,
-    )
-    connection.execute(
-        f"DELETE FROM parent_context_relays "
-        f"WHERE parent_session_id IN ({ids}) OR child_session_id IN ({ids})",
-        (*session_ids, *session_ids),
-    )
-    if not dag_ids:
-        return
-    # DAG-owned children next, then the DAGs themselves.
-    connection.execute(f"DELETE FROM task_dag_dependency_relays WHERE dag_id IN ({dags})", dag_ids)
-    connection.execute(f"DELETE FROM task_dag_nodes WHERE dag_id IN ({dags})", dag_ids)
-    connection.execute(f"DELETE FROM task_dags WHERE parent_session_id IN ({ids})", session_ids)
 
 
 def _project_from_row(row: tuple[Any, ...]) -> SessionProject:

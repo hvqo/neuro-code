@@ -1307,3 +1307,90 @@ def test_context_summary_generation_result_rejects_invalid_invariants() -> None:
         ContextSummaryGenerationResult(**{**valid, "stop_reason": "x" * 129})
     with pytest.raises(TypeError, match="summary_truncated"):
         ContextSummaryGenerationResult(**{**valid, "summary_truncated": 1})  # type: ignore[arg-type]
+
+
+def test_summary_input_and_prompt_preserve_newest_items_and_safe_tool_targets() -> None:
+    items = [Message(Role.SYSTEM, "system")]
+    for index in range(150):
+        items.append(Message(Role.USER, f"turn-{index:03d} payload"))
+    items.append(
+        Message(
+            Role.ASSISTANT,
+            "checked file",
+            tool_calls=(
+                ToolCall(
+                    id="call-target",
+                    name="read_file",
+                    arguments={"path": "src/app.py", "secret": "leak-me"},
+                ),
+                ToolCall(
+                    id="call-cmd",
+                    name="bash",
+                    arguments={"command": "pytest tests/test_app.py"},
+                ),
+            ),
+        )
+    )
+    items.append(Message(Role.USER, "recent tail"))
+    context = ModelContext(tuple(items))
+    request = _summary_request(
+        source_item_count=len(context.items),
+        capacity_tokens=200_000,
+        protected_item_count=1,
+        recent_item_count=1,
+    )
+
+    summary_input = ContextSummaryInputBuilder(
+        redaction_values=("leak-me",),
+        token_estimator=len,
+    ).build(context, request)
+
+    # Exceeds 128 items -> keeps the newest 128 items in chronological order.
+    assert len(summary_input.items) == 128
+    assert summary_input.items[0].source_index == len(context.items) - 1 - 128
+    assert summary_input.items[-1].source_index == len(context.items) - 2
+    assert "read_file(src/app.py)" in summary_input.items[-1].text
+    assert "bash(pytest tests/test_app.py)" in summary_input.items[-1].text
+    assert "leak-me" not in summary_input.items[-1].text
+    assert "arguments omitted" in summary_input.items[-1].text
+
+    # Exceeds prompt byte limit -> keeps newest lines in chronological order.
+    provider = ScriptedSummaryProvider(((ModelCompleted("stop", response_text="compact"),),))
+    generator = ProviderContextSummaryGenerator(provider, max_prompt_bytes=1_024)
+    prompt = generator._prompt(summary_input)
+    assert len(prompt.encode("utf-8")) <= 1_024
+    assert "read_file(src/app.py)" in prompt
+    assert "earlier items omitted" in prompt
+    assert "turn-023" not in prompt
+
+
+def test_force_plan_compacts_below_soft_threshold_while_keeping_safety_bounds() -> None:
+    planner = ContextCompactionPlanner(ContextCompactionPolicy(minimum_recent_items=4))
+    low_usage = CompactionContextUsage(used_tokens=15, capacity_tokens=100, estimated=True)
+
+    normal = planner.plan(_items(20), low_usage, protected_item_count=1)
+    assert normal.decision is ContextCompactionDecision.NOT_NEEDED
+    assert normal.candidate_range is None
+
+    forced = planner.plan(_items(20), low_usage, protected_item_count=1, force=True)
+    assert forced.decision is ContextCompactionDecision.RECOMMENDED
+    assert forced.candidate_range == (1, 16)
+    assert forced.protected_item_count == 1
+    assert forced.recent_item_count == 4
+    assert forced.target_tokens == 80
+
+    unknown_capacity = planner.plan(
+        _items(20),
+        CompactionContextUsage(used_tokens=15, capacity_tokens=None, estimated=True),
+        protected_item_count=1,
+        force=True,
+    )
+    assert unknown_capacity.decision is ContextCompactionDecision.UNAVAILABLE
+    assert unknown_capacity.candidate_range is None
+
+    too_few = planner.plan(_items(5), low_usage, protected_item_count=1, force=True)
+    assert too_few.decision is ContextCompactionDecision.RECOMMENDED
+    assert too_few.candidate_range is None
+
+    with pytest.raises(TypeError, match="force must be a bool"):
+        planner.plan(_items(20), low_usage, force="yes")  # type: ignore[arg-type]

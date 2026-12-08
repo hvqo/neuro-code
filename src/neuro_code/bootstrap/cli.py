@@ -26,15 +26,14 @@ from neuro_code.application.ports.agent_preferences import (
 )
 from neuro_code.application.ports.configuration import AppConfig, override_provider
 from neuro_code.application.ports.git_inspection import GitInspectionApplication
+from neuro_code.application.ports.sandbox import SandboxAdminAction, SandboxAdminReport
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.web_search import WebSearchMode
 from neuro_code.application.providers.contracts import ProviderOption
-from neuro_code.application.runtime.agent import AgentRunResult, EventSink
 from neuro_code.application.sessions.binding import ConversationBinding
 from neuro_code.application.sessions.lifecycle import RenameSessionRequest
 from neuro_code.application.sessions.profile_conversation import ProfileConversationController
 from neuro_code.application.sessions.service import ResumeSessionRequest, SessionApplicationService
-from neuro_code.application.sessions.turns import RunTurnRequest
 from neuro_code.application.settings import ApplicationSettings
 from neuro_code.application.tools.service import SessionToolOutputArtifactApplicationService
 from neuro_code.application.workflows.subagent_capabilities import SubagentCapabilitySet
@@ -93,6 +92,22 @@ class BootstrapCliServices:
 
     def discover_skills(self, cwd: Path) -> SkillDiscoveryResult:
         return ApplicationComposition.default_skill_discovery().discover(cwd)
+
+    def run_sandbox_admin(
+        self,
+        config: AppConfig,
+        *,
+        action: SandboxAdminAction,
+        read_only: bool = False,
+    ) -> SandboxAdminReport:
+        from neuro_code.infrastructure.sandbox.admin import run_sandbox_admin
+
+        return run_sandbox_admin(
+            action=action,
+            workspace=config.cwd,
+            state_dir=config.state_dir,
+            read_only=read_only,
+        )
 
     async def create_session_store(self, config: AppConfig) -> SessionStore:
         store = SqliteSessionStore(config.state_dir / "sessions.db")
@@ -171,10 +186,23 @@ class BootstrapCliServices:
         try:
             service = self.create_acp_service(application)
             if getattr(args, "transport", "stdio") == "websocket":
+
+                def _announce_listening(bound_host: str, bound_port: int) -> None:
+                    formatted_host = (
+                        f"[{bound_host}]"
+                        if ":" in bound_host and not bound_host.startswith("[")
+                        else bound_host
+                    )
+                    print(
+                        f"ACP WebSocket server listening on ws://{formatted_host}:{bound_port}",
+                        flush=True,
+                    )
+
                 await serve_acp_websocket(
                     service,
                     host=getattr(args, "host", "127.0.0.1"),
                     port=getattr(args, "port", 0),
+                    on_listening=_announce_listening,
                 )
             else:
                 await serve_acp(service)
@@ -457,25 +485,7 @@ class BootstrapCliServices:
                     controller
                 )
 
-                async def ultracode_delegate(
-                    request: RunTurnRequest,
-                    sink: EventSink | None,
-                    application_: ApplicationComposition = application,
-                    controller_: ProfileConversationController = controller,
-                ) -> AgentRunResult:
-                    service = await application_.create_ultracode_delegation_service(
-                        parent_binding=controller_.binding,
-                    )
-                    return await service.run_turn(request, sink=sink)
-
-                # Keep the application-level delegation entry dormant until the
-                # long-lived controller reports ULTRACODE for a user turn.  The
-                # controller may change effort after this binding is created;
-                # rebuilding the turn service would leave a stale entry seam.
-                turn_service = application.session_service.bind_runner(
-                    controller,
-                    ultracode_delegate=ultracode_delegate,
-                )
+                turn_service = application.session_service.bind_runner(controller)
                 tool_output_artifact_service = application.create_tool_output_artifact_service(
                     config=config
                 )

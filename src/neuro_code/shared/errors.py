@@ -201,6 +201,10 @@ class NeuroCodeError(Exception):
 class ConfigurationError(NeuroCodeError):
     """Configuration is missing, invalid, or contradictory."""
 
+    def __init__(self, *args: object, code: str | None = None) -> None:
+        self.code = code
+        super().__init__(*args)
+
 
 class ProviderError(NeuroCodeError):
     """A model provider failed or returned an invalid stream."""

@@ -42,6 +42,7 @@ _MAIN_CAPABILITIES = frozenset(
         *_COMMON_READ,
         AgentCapability.WORKSPACE_WRITE,
         AgentCapability.SHELL_EXECUTE,
+        AgentCapability.SUBAGENT_SPAWN,
         AgentCapability.TASK_PLAN,
         AgentCapability.USER_INTERACT,
         AgentCapability.WORKING_SET_MANAGE,
@@ -66,6 +67,7 @@ MAIN_AGENT_PROFILE = AgentProfile(
     capability_policy=_MAIN_CAPABILITIES,
     memory_policy=AgentMemoryPolicy(read_project_memory=True),
     context_policy=AgentContextPolicy(include_project_memory_snapshot=True),
+    subagent_policy=AgentSubagentPolicy(allow_spawn=True, max_children=8, max_depth=1),
     workspace_policy=AgentWorkspacePolicy(read=True, write_mode=WorkspaceWriteMode.SCOPED),
     verification_policy=AgentVerificationPolicy(),
 )

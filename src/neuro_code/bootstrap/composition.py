@@ -30,7 +30,6 @@ from neuro_code.bootstrap.composition_discovery import CompositionDiscoveryMixin
 from neuro_code.bootstrap.composition_lifecycle import CompositionLifecycleMixin
 from neuro_code.bootstrap.composition_services import CompositionServicesMixin
 from neuro_code.bootstrap.composition_subagents import CompositionSubagentMixin
-from neuro_code.bootstrap.composition_workflows import CompositionWorkflowMixin
 from neuro_code.bootstrap.factories import (
     BackgroundSupervisorFactory,
     InstructionDiscoveryFactory,
@@ -53,7 +52,6 @@ class ApplicationComposition(
     CompositionBindingMixin,
     CompositionServicesMixin,
     CompositionSubagentMixin,
-    CompositionWorkflowMixin,
     CompositionDiscoveryMixin,
     CompositionLifecycleMixin,
 ):

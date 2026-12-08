@@ -14,9 +14,7 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-from typing import cast
 
-from neuro_code.application.runtime.agent import AgentRunResult, EventSink
 from neuro_code.application.sessions.attachments import (
     AttachmentError,
     build_attachments,
@@ -25,7 +23,6 @@ from neuro_code.application.sessions.attachments import (
 from neuro_code.application.sessions.service import ResumeSessionRequest
 from neuro_code.application.sessions.turns import RunTurnRequest
 from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
-from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.interfaces.cli.contracts import CliServices
 from neuro_code.interfaces.cli.interaction import CliUserInteraction
 from neuro_code.interfaces.cli.serialization import serialize_execution_outcome
@@ -41,6 +38,7 @@ _EPHEMERAL_TRACE_EVENTS = frozenset(
         AgentEventKind.RUNTIME_TRACE_VERIFICATION,
         AgentEventKind.RUNTIME_TRACE_FINALIZER,
         AgentEventKind.RUNTIME_TRACE_SUBAGENT,
+        AgentEventKind.TOOL_PROGRESS,
     }
 )
 
@@ -99,22 +97,7 @@ async def run_agent(args: argparse.Namespace, services: CliServices) -> int:
                 if _is_cli_json_event(event):
                     print(json.dumps(event.to_dict(), ensure_ascii=False), flush=True)
 
-        async def ultracode_delegate(
-            request: RunTurnRequest,
-            sink: EventSink | None,
-        ) -> AgentRunResult:
-            service = await application.create_ultracode_delegation_service(
-                parent_binding=binding,
-            )
-            return cast(AgentRunResult, await service.run_turn(request, sink=sink))
-
-        if getattr(binding.runner, "reasoning_effort", None) is ReasoningEffort.ULTRACODE:
-            turn_service = application.session_service.bind_runner(
-                binding.runner,
-                ultracode_delegate=ultracode_delegate,
-            )
-        else:
-            turn_service = application.session_service.bind_runner(binding.runner)
+        turn_service = application.session_service.bind_runner(binding.runner)
         try:
             attachments = build_attachments(
                 args.attach or (),

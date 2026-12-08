@@ -386,6 +386,45 @@ class SqliteWorkspaceCheckpointStore(WorkspaceCheckpointStore):
         async with self._write_lock:
             return await run_blocking(transition)
 
+    async def delete_checkpoint(self, checkpoint_id: CheckpointId, /) -> bool:
+        if not isinstance(checkpoint_id, CheckpointId):
+            raise TypeError("checkpoint id must be canonical")
+
+        def delete_sync() -> bool:
+            try:
+                with closing(self._connect()) as connection, connection:
+                    active = connection.execute(
+                        """
+                        SELECT 1 FROM rollback_attempts
+                        WHERE checkpoint_id = ? AND state IN (?, ?)
+                        LIMIT 1
+                        """,
+                        (
+                            checkpoint_id.value,
+                            RollbackState.STARTED.value,
+                            RollbackState.INDETERMINATE.value,
+                        ),
+                    ).fetchone()
+                    if active is not None:
+                        return False
+                    connection.execute(
+                        "DELETE FROM rollback_attempts WHERE checkpoint_id = ?",
+                        (checkpoint_id.value,),
+                    )
+                    cursor = connection.execute(
+                        "DELETE FROM checkpoints WHERE checkpoint_id = ?",
+                        (checkpoint_id.value,),
+                    )
+                    return cursor.rowcount == 1
+            except sqlite3.Error as error:
+                raise WorkspaceCheckpointError(
+                    "checkpoint cleanup could not be persisted",
+                    kind=CheckpointFailureKind.COMMAND_FAILED,
+                ) from error
+
+        async with self._write_lock:
+            return await run_blocking(delete_sync)
+
 
 def _ensure_schema(connection: sqlite3.Connection) -> None:
     connection.execute(

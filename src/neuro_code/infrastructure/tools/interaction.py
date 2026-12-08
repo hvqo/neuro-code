@@ -85,22 +85,28 @@ class AskUserTool:
         response = await interaction.request(request)
         if response.request_id != request.request_id:
             raise InteractionUnavailable("user interaction response did not match the request")
-        option_ids = {option.id for option in request.options}
-        if response.selected_option is not None and response.selected_option not in option_ids:
+        option_labels = {option.id: option.label for option in request.options}
+        if response.selected_option is not None and response.selected_option not in option_labels:
             raise InteractionUnavailable("user interaction response selected an invalid option")
         if response.text is not None and not request.allow_free_text:
             raise InteractionUnavailable("free-text input is unavailable for this request")
+        selected_label = (
+            option_labels[response.selected_option]
+            if response.selected_option is not None
+            else None
+        )
         if sink is not None:
             await sink(
                 AgentEventKind.USER_INPUT_RESOLVED,
                 {
                     "request_id": request.request_id,
                     "selected_option": response.selected_option,
+                    "selected_option_label": selected_label,
                     "has_text": response.text is not None,
                 },
             )
-        if response.selected_option is not None:
-            answer = f"User selected: {response.selected_option}"
+        if selected_label is not None:
+            answer = f"User selected: {selected_label}"
         else:
             answer = f"User answered: {response.text}"
         return ToolResult(
@@ -108,6 +114,7 @@ class AskUserTool:
             metadata={
                 "interaction_request_id": request.request_id,
                 "selected_option": response.selected_option,
+                **({"selected_option_label": selected_label} if selected_label is not None else {}),
             },
         )
 

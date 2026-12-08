@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from neuro_code.application.ports.git_inspection import GitInspectionApplication
+from neuro_code.application.ports.sandbox import SandboxAdminAction, SandboxAdminReport
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.settings import ApplicationSettings
 from neuro_code.application.tools.service import (
@@ -81,6 +82,14 @@ class CliServices(Protocol):
     def discover_instructions(self, cwd: Path) -> InstructionDiscoveryResult: ...
 
     def discover_skills(self, cwd: Path) -> SkillDiscoveryResult: ...
+
+    def run_sandbox_admin(
+        self,
+        config: AppConfig,
+        *,
+        action: SandboxAdminAction,
+        read_only: bool = False,
+    ) -> SandboxAdminReport: ...
 
     async def create_session_store(self, config: AppConfig) -> SessionStore: ...
 

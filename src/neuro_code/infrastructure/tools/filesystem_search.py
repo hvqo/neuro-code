@@ -39,6 +39,7 @@ MAX_GREP_RESULTS_PER_QUERY = 200
 MAX_GREP_TOTAL_RESULTS = 1000
 MAX_GREP_SCANNED_FILES = 20_000
 MAX_GREP_CONTEXT_LINES = 20
+MAX_GREP_FILE_BYTES = 4 * 1024 * 1024
 
 
 def _optional_globs(value: object, field_name: str) -> tuple[str, ...]:
@@ -178,6 +179,8 @@ class GrepTool:
             files_matched = 0
             for path in selection.files:
                 try:
+                    if path.stat().st_size > MAX_GREP_FILE_BYTES:
+                        continue
                     lines = path.read_text(encoding="utf-8").splitlines()
                 except (OSError, UnicodeError):
                     continue
@@ -360,16 +363,22 @@ class GrepManyTool:
 
         def search() -> tuple[list[list[str]], int, int, bool, bool, Path | None]:
             matches: list[list[str]] = [[] for _query in queries]
+            matched_files_per_query: list[set[Path]] = [set() for _query in queries]
             total_matches = 0
             unreadable_files = 0
             total_limited = False
             last_matched_path: Path | None = None
             for path in selection.files:
                 try:
+                    if path.stat().st_size > MAX_GREP_FILE_BYTES:
+                        unreadable_files += 1
+                        continue
                     lines = path.read_text(encoding="utf-8").splitlines()
                     for line_number, line in enumerate(lines, start=1):
                         for query_index, pattern in enumerate(compiled):
                             if len(matches[query_index]) >= max_results_per_query:
+                                continue
+                            if names_only and path in matched_files_per_query[query_index]:
                                 continue
                             if pattern is None:
                                 matched = (
@@ -386,6 +395,8 @@ class GrepManyTool:
                             if not matched:
                                 continue
                             display_path = _display_path(context, path)
+                            if names_only:
+                                matched_files_per_query[query_index].add(path)
                             matches[query_index].append(
                                 display_path
                                 if names_only

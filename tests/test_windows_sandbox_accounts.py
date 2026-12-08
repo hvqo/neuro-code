@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ctypes
+import os
 import unittest
 
 from neuro_code.infrastructure.sandbox.windows_sandbox_accounts import (
@@ -10,6 +12,7 @@ from neuro_code.infrastructure.sandbox.windows_sandbox_accounts import (
     InMemoryWindowsSandboxAccountApi,
     WindowsAccountSid,
     WindowsSandboxAccountError,
+    _NativeWindowsSandboxAccountApi,
     generate_windows_account_password,
 )
 
@@ -148,6 +151,17 @@ class WindowsSandboxAccountContractTests(unittest.TestCase):
             )
         with self.assertRaises(ValueError):
             generate_windows_account_password(19)
+
+    @unittest.skipUnless(os.name == "nt", "native netapi32 requires Windows")
+    def test_native_net_user_set_info_declares_five_abi_arguments(self) -> None:
+        api = _NativeWindowsSandboxAccountApi()
+        argtypes = list(api._net_user_set_info.argtypes)
+        self.assertEqual(len(argtypes), 5)
+        self.assertIs(argtypes[0], ctypes.c_wchar_p)
+        self.assertIs(argtypes[1], ctypes.c_wchar_p)
+        self.assertIs(argtypes[2], ctypes.c_uint32)
+        self.assertIs(argtypes[3], ctypes.c_void_p)
+        self.assertEqual(argtypes[4], ctypes.POINTER(ctypes.c_uint32))
 
 
 if __name__ == "__main__":

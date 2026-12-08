@@ -9,7 +9,7 @@ runtime object or a generic service locator.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from neuro_code.application.memory.project_memory_extraction import (
         ProjectMemoryExtractionManager,
     )
+    from neuro_code.application.permissions.policy import PermissionRule
     from neuro_code.application.ports.approval import PermissionApprover
     from neuro_code.application.ports.background_tasks import (
         BackgroundTaskManager,
@@ -45,19 +46,11 @@ if TYPE_CHECKING:
     )
     from neuro_code.application.sessions.summary import SessionSummaryQueryService
     from neuro_code.application.settings import ApplicationSettings
-    from neuro_code.application.workflows.agent_swarm import AgentSwarmApplicationService
-    from neuro_code.application.workflows.leader import LeaderApplicationService
-    from neuro_code.application.workflows.model_planning import ModelDagPlanningApplicationService
-    from neuro_code.application.workflows.result_adoption import ResultAdoptionApplicationService
     from neuro_code.application.workflows.subagent import (
         IsolatedSubagentExecutionService,
+        ReadOnlySubagentApplicationService,
     )
     from neuro_code.application.workflows.subagent_capabilities import SubagentCapabilitySet
-    from neuro_code.application.workflows.task_dag import TaskDagApplicationService
-    from neuro_code.application.workflows.task_dag_replan import TaskDagReplanApplicationService
-    from neuro_code.application.workflows.writable_subagent import (
-        WritableSubagentApplicationService,
-    )
     from neuro_code.application.worktrees import WorktreeApplicationService
     from neuro_code.bootstrap.factories import (
         LocalProcessSandboxFactory,
@@ -66,8 +59,6 @@ if TYPE_CHECKING:
     )
     from neuro_code.domain.agents.profile import AgentCapability, AgentProfile, AgentProfileOverride
     from neuro_code.domain.conversation.reasoning import ReasoningEffort
-    from neuro_code.domain.parent_context_relay import ParentContextRelay
-    from neuro_code.domain.task_dag_result_relay import TaskDagDependencyResultRelay
     from neuro_code.infrastructure.lsp.manager import LanguageServerManager
 
 
@@ -118,11 +109,11 @@ class CompositionRootMixin:
             agent_profile_override: AgentProfileOverride | None = None,
             agent_application_capabilities: Collection[AgentCapability] = (),
             user_interaction: UserInteractionPort | None = None,
-            parent_context_relay: ParentContextRelay | None = None,
-            dag_result_relay: TaskDagDependencyResultRelay | None = None,
             final_output_gate_enabled: bool = True,
             normal_requirements_enabled: bool = True,
             enable_local_attached_terminals: bool = False,
+            enable_configured_mcp: bool = True,
+            inherited_permission_rules: Sequence[PermissionRule] = (),
         ) -> ConversationBinding: ...
 
         def create_worktree_service(self) -> WorktreeApplicationService: ...
@@ -148,61 +139,24 @@ class CompositionRootMixin:
             interactive_terminals: InteractiveTerminalManager | None = None,
         ) -> TurnWorkspaceCheckpointCoordinator: ...
 
-        def create_result_adoption_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-        ) -> ResultAdoptionApplicationService: ...
-
         def subagent_global_policy(self) -> SubagentCapabilitySet: ...
 
         def create_read_only_subagent_service(
             self,
             *,
             timeout_seconds: float = 120.0,
+            max_concurrent: int = 4,
+            inherited_permission_rules: Callable[[], Sequence[PermissionRule]] | None = None,
         ) -> IsolatedSubagentExecutionService: ...
 
-        def create_writable_subagent_service(
+        def create_read_only_subagent_application_service(
             self,
             *,
-            parent_binding: ConversationBinding,
             timeout_seconds: float = 120.0,
-        ) -> WritableSubagentApplicationService: ...
-
-        def create_task_dag_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> TaskDagApplicationService: ...
-
-        async def create_leader_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> LeaderApplicationService: ...
-
-        async def create_model_planning_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> ModelDagPlanningApplicationService: ...
-
-        async def create_task_dag_replan_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> TaskDagReplanApplicationService: ...
-
-        async def create_agent_swarm_service(
-            self,
-            *,
-            parent_binding: ConversationBinding,
-            timeout_seconds: float = 120.0,
-        ) -> AgentSwarmApplicationService: ...
+            max_result_bytes: int = 32 * 1024,
+            max_concurrent: int = 4,
+            inherited_permission_rules: Callable[[], Sequence[PermissionRule]] | None = None,
+        ) -> ReadOnlySubagentApplicationService: ...
 
 
 __all__ = ["CompositionRootMixin"]

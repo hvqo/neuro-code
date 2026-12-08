@@ -238,6 +238,18 @@ class LspClient:
             }
         )
 
+    def reset_diagnostics(self, uri: str) -> None:
+        """Clear diagnostic readiness for one document before publishing edits.
+
+        在向语言服务器发送文档打开或变更通知前重置该 URI 的诊断等待事件,避免复用旧结果.
+        """
+
+        event = self._diagnostic_events.get(uri)
+        if event is not None:
+            event.clear()
+        else:
+            self._diagnostic_events[uri] = asyncio.Event()
+
     async def wait_for_diagnostics(self, uri: str, *, budget_seconds: float) -> None:
         event = self._diagnostic_events.setdefault(uri, asyncio.Event())
         with contextlib.suppress(TimeoutError):

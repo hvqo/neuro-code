@@ -157,26 +157,70 @@ def _path_is_within(path: Path, root: Path) -> bool:
         return False
 
 
-def _contains_link_like_component(candidate: Path, roots: tuple[Path, ...]) -> bool:
-    """Inspect the lexical path so an alias cannot hide a link-like component."""
+def _match_root_alias(candidate: Path, roots: tuple[Path, ...]) -> tuple[Path, Path] | None:
+    """Locate the lexical prefix of *candidate* corresponding to an allowed root.
 
+    Returns ``(matched_root_prefix, relative_subpath)`` when *candidate* falls
+    under one of *roots* (either lexically or through a parent-level symlink
+    alias such as ``/var`` -> ``/private/var`` on macOS).  Returns ``None``
+    when no ancestor of *candidate* resolves to any allowed root.
+    """
+
+    candidate_abs = Path(os.path.abspath(os.fspath(candidate)))
+    candidate_norm = os.path.normcase(os.fspath(candidate_abs))
+    resolved_roots: list[tuple[Path, str]] = []
     for root in roots:
+        root_abs = Path(os.path.abspath(os.fspath(root)))
+        root_norm = os.path.normcase(os.fspath(root_abs))
         try:
-            candidate_text = os.path.normcase(os.path.abspath(os.fspath(candidate)))
-            root_text = os.path.normcase(os.path.abspath(os.fspath(root)))
-            if os.path.commonpath((candidate_text, root_text)) != root_text:
-                continue
-            relative = Path(os.path.relpath(candidate_text, root_text))
+            if os.path.commonpath((candidate_norm, root_norm)) == root_norm:
+                return root_abs, Path(os.path.relpath(candidate_abs, root_abs))
         except (OSError, ValueError):
+            pass
+        try:
+            resolved = root_abs.resolve(strict=False)
+            resolved_roots.append((resolved, os.path.normcase(os.fspath(resolved))))
+        except (OSError, RuntimeError):
             continue
-        current = root
-        for part in relative.parts:
-            if part in {"", "."}:
-                continue
-            current /= part
-            if _is_link_like(current):
-                return True
-        return False
+
+    # Walk lexical ancestors of candidate (shallowest to deepest or deepest to
+    # shallowest) to find the exact lexical ancestor that resolves to an allowed
+    # root.  Inspecting components BELOW that ancestor catches any symlink or
+    # junction inside the workspace even when accessed via an OS root alias.
+    ancestors = (candidate_abs, *candidate_abs.parents)
+    for ancestor in ancestors:
+        try:
+            ancestor_resolved = ancestor.resolve(strict=False)
+        except (OSError, RuntimeError):
+            continue
+        ancestor_norm = os.path.normcase(os.fspath(ancestor_resolved))
+        for _resolved_root, resolved_norm in resolved_roots:
+            if ancestor_norm == resolved_norm:
+                try:
+                    return ancestor, candidate_abs.relative_to(ancestor)
+                except ValueError:
+                    continue
+    return None
+
+
+def _contains_link_like_component(candidate: Path, roots: tuple[Path, ...]) -> bool:
+    """Inspect the lexical path so an alias cannot hide a link-like component.
+
+    Fails closed (returns ``True``) if *candidate* cannot be matched to any
+    allowed workspace root.
+    """
+
+    matched = _match_root_alias(candidate, roots)
+    if matched is None:
+        return True
+    matched_root, relative = matched
+    current = matched_root
+    for part in relative.parts:
+        if part in {"", "."}:
+            continue
+        current /= part
+        if _is_link_like(current):
+            return True
     return False
 
 
@@ -291,6 +335,7 @@ def resolve_workspace_path(
 ) -> Path:
     if not requested or "\x00" in requested:
         raise ToolError("path must be a non-empty filesystem path")
+    _reject_ambiguous_windows_path(requested)
     roots = _resolved_workspace_roots(cwd, additional_workspace_roots)
     root = roots[0]
     candidate = Path(requested).expanduser()

@@ -23,7 +23,7 @@ from neuro_code.domain.conversation.messages import Message, Role
 from neuro_code.infrastructure.providers.binding import resolve_provider_binding
 from neuro_code.infrastructure.providers.failover import FailoverModelProvider, ProviderCandidate
 from neuro_code.infrastructure.providers.provider_catalog import HttpProviderCatalog
-from neuro_code.infrastructure.tools.filesystem import ReadFileTool
+from neuro_code.infrastructure.tools.filesystem_read import ReadFileTool
 from neuro_code.infrastructure.tools.registry import ToolRegistry
 from neuro_code.shared.errors import ConfigurationError
 

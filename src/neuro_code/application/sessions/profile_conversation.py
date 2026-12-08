@@ -57,7 +57,6 @@ from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.session_tasks import SessionTask
 from neuro_code.domain.sessions import SessionSummary
 from neuro_code.domain.sessions.search import SessionSearchHit
-from neuro_code.domain.ultracode import UltracodeDelegationDecision
 from neuro_code.domain.workspace_undo import WorkspaceUndoResult
 from neuro_code.shared.errors import ConfigurationError
 
@@ -197,6 +196,11 @@ class ProfileConversationController:
         return self._binding.runner.items
 
     @property
+    def active_context_tokens_estimate(self) -> int | None:
+        estimate = getattr(self._binding.runner, "active_context_tokens_estimate", None)
+        return estimate if isinstance(estimate, int) and not isinstance(estimate, bool) else None
+
+    @property
     def plan(self) -> SessionPlan | None:
         return self._binding.runner.plan
 
@@ -213,7 +217,6 @@ class ProfileConversationController:
         cancellation_policy: TurnCancellationPolicy = TurnCancellationPolicy.RETAIN,
         turn_source: TurnSource = TurnSource.USER,
         turn_id: str | None = None,
-        ultracode_execution_id: str | None = None,
         verification_requirements: VerificationRequirementsSnapshot | None = None,
         verification_workspace_mutation_id: str | None = None,
         resume_existing_attempt: bool = False,
@@ -222,8 +225,6 @@ class ProfileConversationController:
             identity_kwargs: dict[str, Any] = {}
             if turn_id is not None:
                 identity_kwargs["turn_id"] = turn_id
-            if ultracode_execution_id is not None:
-                identity_kwargs["ultracode_execution_id"] = ultracode_execution_id
             if verification_requirements is not None:
                 identity_kwargs["verification_requirements"] = verification_requirements
             if verification_workspace_mutation_id is not None:
@@ -261,58 +262,6 @@ class ProfileConversationController:
     async def ensure_persisted_session(self) -> str:
         async with self._turn_lock:
             return await self._binding.runner.ensure_persisted_session()
-
-    async def commit_external_turn(
-        self,
-        prompt: str,
-        *,
-        response: str,
-        turn_id: str,
-        execution_id: str,
-        decision: UltracodeDelegationDecision,
-        content_parts: Sequence[ContentPart] = (),
-        sink: EventSink | None = None,
-    ) -> AgentRunResult:
-        async with self._turn_lock:
-            return await self._binding.runner.commit_external_turn(
-                prompt,
-                response=response,
-                turn_id=turn_id,
-                execution_id=execution_id,
-                decision=decision,
-                content_parts=content_parts,
-                sink=sink,
-            )
-
-    async def commit_deterministic_turn(
-        self,
-        prompt: str,
-        *,
-        turn_id: str,
-        execution_id: str,
-        decision: UltracodeDelegationDecision,
-        content_parts: Sequence[ContentPart] = (),
-        verification_requirements: VerificationRequirementsSnapshot | None = None,
-        verification_workspace_mutation_id: str | None = None,
-        workspace_changes: Sequence[str] = (),
-        unverified_items: Sequence[str] = (),
-        blocker: str | None = None,
-        sink: EventSink | None = None,
-    ) -> AgentRunResult:
-        async with self._turn_lock:
-            return await self._binding.runner.commit_deterministic_turn(
-                prompt,
-                turn_id=turn_id,
-                execution_id=execution_id,
-                decision=decision,
-                content_parts=content_parts,
-                verification_requirements=verification_requirements,
-                verification_workspace_mutation_id=verification_workspace_mutation_id,
-                workspace_changes=workspace_changes,
-                unverified_items=unverified_items,
-                blocker=blocker,
-                sink=sink,
-            )
 
     async def run_background_wake(self, *, sink: EventSink | None = None) -> AgentRunResult:
         async with self._turn_lock:
@@ -432,7 +381,6 @@ class ProfileConversationController:
                 requested=effort,
                 effective=effort.effective,
                 changed=changed,
-                workflow_orchestration_active=effort.requires_workflow_orchestration,
             )
 
     async def set_interaction_mode(

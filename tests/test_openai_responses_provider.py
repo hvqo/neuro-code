@@ -5,15 +5,20 @@ import unittest
 
 import httpx
 
-from neuro_code.application.ports.model import ModelToolPolicy
+from neuro_code.application.ports.model import (
+    ModelCapability,
+    ModelCapabilitySet,
+    ModelToolPolicy,
+)
 from neuro_code.domain.conversation.context import ModelContext
-from neuro_code.domain.conversation.events import ModelCompleted, ModelTextDelta
+from neuro_code.domain.conversation.events import ModelCompleted, ModelTextDelta, ModelToolCall
 from neuro_code.domain.conversation.messages import (
     ContextItemKind,
     Message,
     PreservedContextItem,
     Role,
 )
+from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.tools import ToolDefinition
 from neuro_code.infrastructure.providers.openai_responses import OpenAIResponsesProvider
 from neuro_code.shared.errors import ConfigurationError
@@ -342,6 +347,157 @@ class OpenAIResponsesProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("tool_choice", captured[1])
         self.assertNotIn("parallel_tool_calls", captured[1])
         self.assertEqual(tools[0].name, "read_file")
+
+    def test_reasoning_fields_are_gated_to_reasoning_models_and_map_effort(self) -> None:
+        non_reasoning = OpenAIResponsesProvider(
+            model="gpt-4.1",
+            base_url="https://api.openai.com/v1",
+            api_key="fixture",
+            provider_name="openai",
+            context_affinity="profile-v1:openai",
+        )
+        non_reasoning_body = non_reasoning._request_body(
+            ModelContext((Message(Role.USER, "hi"),), reasoning_effort=ReasoningEffort.HIGH),
+            (),
+        )
+        self.assertNotIn("reasoning", non_reasoning_body)
+        self.assertNotIn("include", non_reasoning_body)
+
+        o3_provider = OpenAIResponsesProvider(
+            model="o3",
+            base_url="https://api.openai.com/v1",
+            api_key="fixture",
+            provider_name="openai",
+            context_affinity="profile-v1:openai",
+        )
+        o3_low = o3_provider._request_body(
+            ModelContext((Message(Role.USER, "hi"),), reasoning_effort=ReasoningEffort.LOW),
+            (),
+        )
+        self.assertEqual(o3_low["reasoning"], {"summary": "concise", "effort": "low"})
+        self.assertEqual(o3_low["include"], ["reasoning.encrypted_content"])
+        o3_xhigh = o3_provider._request_body(
+            ModelContext((Message(Role.USER, "hi"),), reasoning_effort=ReasoningEffort.XHIGH),
+            (),
+        )
+        self.assertEqual(o3_xhigh["reasoning"], {"summary": "concise", "effort": "high"})
+
+        gpt5_provider = OpenAIResponsesProvider(
+            model="gpt-5.4",
+            base_url="https://api.openai.com/v1",
+            api_key="fixture",
+            provider_name="openai",
+        )
+        gpt5_xhigh = gpt5_provider._request_body(
+            ModelContext((Message(Role.USER, "hi"),), reasoning_effort=ReasoningEffort.XHIGH),
+            (),
+        )
+        self.assertEqual(gpt5_xhigh["reasoning"], {"summary": "concise", "effort": "xhigh"})
+
+        explicitly_disabled = OpenAIResponsesProvider(
+            model="o3",
+            base_url="https://api.openai.com/v1",
+            api_key="fixture",
+            capabilities=ModelCapabilitySet(unsupported=frozenset({ModelCapability.REASONING})),
+        )
+        self.assertNotIn(
+            "reasoning",
+            explicitly_disabled._request_body(ModelContext((Message(Role.USER, "hi"),)), ()),
+        )
+
+    def test_native_affinity_blocks_cross_model_encrypted_reasoning_replay(self) -> None:
+        provider = OpenAIResponsesProvider(
+            model="gpt-5.4",
+            base_url="https://api.openai.com/v1",
+            api_key="fixture",
+            provider_name="openai",
+            context_affinity="profile-v1:openai",
+        )
+        items = (Message(Role.USER, "hello"), _reasoning())
+        cross_model_inputs = provider._input_items(
+            ModelContext(
+                items,
+                source_provider="openai",
+                source_model="o3",
+                source_context_affinity="profile-v1:openai",
+            )
+        )
+        self.assertEqual([item["type"] for item in cross_model_inputs], ["message"])
+        self.assertNotIn("opaque-provider-state", json.dumps(cross_model_inputs))
+
+    async def test_incomplete_response_tolerates_omitted_output_and_truncated_tool_call(
+        self,
+    ) -> None:
+        omitted_output = "\n\n".join(
+            (
+                "data: "
+                + json.dumps({"type": "response.output_text.delta", "delta": "partial text"}),
+                "data: "
+                + json.dumps(
+                    {
+                        "type": "response.incomplete",
+                        "response": {
+                            "status": "incomplete",
+                            "incomplete_details": {"reason": "max_output_tokens"},
+                        },
+                    }
+                ),
+                "data: [DONE]",
+                "",
+            )
+        )
+        provider = OpenAIResponsesProvider(
+            model="gpt-4.1",
+            base_url="https://api.openai.com/v1",
+            api_key="fixture",
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, text=omitted_output)),
+        )
+        events = [
+            event async for event in provider.stream(ModelContext((Message(Role.USER, "hi"),)), ())
+        ]
+        completed = events[-1]
+        assert isinstance(completed, ModelCompleted)
+        self.assertEqual(completed.stop_reason, "max_output_tokens")
+        self.assertEqual(completed.response_text, "partial text")
+
+        truncated_call = "\n\n".join(
+            (
+                "data: "
+                + json.dumps(
+                    {
+                        "type": "response.incomplete",
+                        "response": {
+                            "status": "incomplete",
+                            "incomplete_details": {"reason": "max_output_tokens"},
+                            "output": [
+                                {
+                                    "type": "function_call",
+                                    "call_id": "call-truncated",
+                                    "name": "write_file",
+                                    "arguments": '{"path": "a.py", "content": "unterminated',
+                                }
+                            ],
+                        },
+                    }
+                ),
+                "data: [DONE]",
+                "",
+            )
+        )
+        truncated_provider = OpenAIResponsesProvider(
+            model="gpt-4.1",
+            base_url="https://api.openai.com/v1",
+            api_key="fixture",
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, text=truncated_call)),
+        )
+        truncated_events = [
+            event
+            async for event in truncated_provider.stream(
+                ModelContext((Message(Role.USER, "write"),)), ()
+            )
+        ]
+        self.assertFalse(any(isinstance(event, ModelToolCall) for event in truncated_events))
+        self.assertEqual(truncated_events[-1].stop_reason, "max_output_tokens")
 
 
 if __name__ == "__main__":

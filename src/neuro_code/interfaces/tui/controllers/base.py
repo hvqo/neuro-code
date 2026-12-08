@@ -17,10 +17,12 @@ _WidgetType = TypeVar("_WidgetType", bound=Widget)
 
 if TYPE_CHECKING:
     from collections import deque
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
     from pathlib import Path
 
+    from rich.console import RenderableType
     from rich.text import Text
+    from textual.app import App
     from textual.worker import Worker
 
     from neuro_code.application.ports.agent_preferences import (
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
         ProviderSettingsStore,
     )
     from neuro_code.application.ports.ui_preferences import UiPreferencesStore
+    from neuro_code.application.runtime.agent import AgentRunResult
     from neuro_code.application.sessions.attachments import Attachment
     from neuro_code.application.sessions.selection import (
         SessionSelectionService,
@@ -47,6 +50,7 @@ if TYPE_CHECKING:
     from neuro_code.application.tools.service import (
         SessionToolOutputArtifactApplicationService,
     )
+    from neuro_code.application.trace.collector import TraceCollector
     from neuro_code.application.workflows.plan_execution import (
         PlanExecutionService,
     )
@@ -63,21 +67,24 @@ if TYPE_CHECKING:
         SubagentCapabilitySet,
     )
     from neuro_code.domain.background_tasks.models import (
+        BackgroundTaskSnapshot,
         BackgroundTaskWakePolicy,
         BackgroundWakeLimits,
         BackgroundWakeState,
     )
+    from neuro_code.domain.conversation.events import AgentEvent
     from neuro_code.domain.conversation.interaction_mode import InteractionMode
     from neuro_code.domain.conversation.messages import SessionItem
     from neuro_code.domain.conversation.reasoning import ReasoningEffort
     from neuro_code.domain.execution import SessionExecutionRecord, SupervisorReasonCode
     from neuro_code.domain.plans import PlanComment, SessionPlan
-    from neuro_code.domain.ultracode import UltracodeDelegationDecision
+    from neuro_code.domain.session_tasks import SessionTask
     from neuro_code.interfaces.tui.clipboard import (
         ClipboardImageReader,
         ClipboardWriter,
         ClipboardWriteResult,
     )
+    from neuro_code.interfaces.tui.commands import SlashCompletion
     from neuro_code.interfaces.tui.contracts import (
         ApprovalController,
         ConversationRunner,
@@ -99,20 +106,29 @@ if TYPE_CHECKING:
         TranscriptEntry,
         _ActiveToolInspector,
     )
-    from neuro_code.interfaces.tui.widgets import ConversationMessage
+    from neuro_code.interfaces.tui.tool_activity.models import ToolInspectorPresentation
+    from neuro_code.interfaces.tui.widgets import ConversationMessage, ToolFeedbackMessage
     from neuro_code.shared.syntax_theme import SyntaxTheme
     from neuro_code.shared.ui_language import UiLanguage
 
+    class _TuiAppMixinBase(App[None]):
+        pass
+else:
 
-class TuiAppControllerMixin:
+    class _TuiAppMixinBase:
+        pass
+
+
+class TuiAppControllerMixin(_TuiAppMixinBase):
     """Type-checking surface for methods mixed into ``NeuroCodeApp``."""
 
-    # These declarations describe state owned by the concrete app.  They make
-    # controller mixins statically composable without moving live state into a
-    # second object or weakening the strict mypy configuration.
+    # These declarations describe state and cross-mixin contracts owned by the
+    # concrete app.  They make controller mixins statically composable under
+    # strict mypy without moving live state into a second object.
     if TYPE_CHECKING:
         theme: str
         _runner: ConversationRunner
+        _trace_collector: TraceCollector
         _attached_terminal_session_ids: tuple[str, ...]
         _attached_terminal_selected_id: str | None
         _attached_terminal_offsets: dict[str, int]
@@ -159,7 +175,6 @@ class TuiAppControllerMixin:
         _reasoning_effort: ReasoningEffort
         _effective_reasoning_effort: ReasoningEffort
         _interaction_mode: InteractionMode
-        _ultracode_decision: UltracodeDelegationDecision | None
         _auto_mode_unrestricted: bool
         _cwd: Path
         _context_window_tokens: int | None
@@ -185,6 +200,7 @@ class TuiAppControllerMixin:
         _queued_interjections: deque[str]
         _active_prompt: str | None
         _active_prompt_entry_index: int | None
+        _active_prompt_entry_text: str | None
         _pending_attachment_paths: tuple[str, ...]
         _pending_attachments: tuple[Attachment, ...]
         _submitted_attachment_paths: tuple[str, ...]
@@ -238,9 +254,230 @@ class TuiAppControllerMixin:
             comments: tuple[PlanComment, ...],
         ) -> Text: ...
 
-    if TYPE_CHECKING:
+        def copy_text_to_clipboard(self, text: str) -> ClipboardWriteResult: ...
 
-        def __getattr__(self, name: str) -> Any: ...
+        def _refresh_header(self) -> None: ...
+
+        async def _add_attachments(self, paths: Sequence[str]) -> bool: ...
+
+        async def _add_plan_comment(self, arguments: str) -> None: ...
+
+        async def _announce_recovery_state(self, *, verbose: bool = False) -> None: ...
+
+        async def _apply_interaction_mode(
+            self,
+            mode: InteractionMode,
+            *,
+            unrestricted_auto: bool = False,
+        ) -> None: ...
+
+        async def _apply_session_selection(self, session_id: str) -> None: ...
+
+        def _begin_pending_assistant(self) -> None: ...
+
+        async def _complete_background_wake(self) -> None: ...
+
+        def _configure_tool_feedback_widget(
+            self,
+            widget: ToolFeedbackMessage,
+            state: ToolFeedbackState,
+        ) -> None: ...
+
+        def _context_usage_summary(self) -> str: ...
+
+        async def _discard_pending_assistant(self) -> None: ...
+
+        async def _dispatch_slash_command(self, raw: str) -> None: ...
+
+        async def _ensure_background_wake_state(self) -> None: ...
+
+        @classmethod
+        def _event_duration(cls, data: Mapping[str, Any]) -> str: ...
+
+        @staticmethod
+        def _event_duration_seconds(data: Mapping[str, Any]) -> float | None: ...
+
+        async def _execute_plan(self) -> None: ...
+
+        def _field(self, data: Mapping[str, Any], name: str) -> str: ...
+
+        def _finish_streamed_assistant_response(
+            self,
+            result: AgentRunResult,
+            *,
+            fallback: str,
+        ) -> None: ...
+
+        async def _handle_event(self, event: AgentEvent) -> None: ...
+
+        def _handle_tool_feedback_event(self, event: AgentEvent) -> None: ...
+
+        def _interaction_mode_summary(self) -> str: ...
+
+        async def _open_session_library(
+            self,
+            *,
+            query: str | None = None,
+            view: str = "sessions",
+        ) -> None: ...
+
+        def _open_tool_inspector(self, group: ToolActivityGroupState) -> None: ...
+
+        async def _persist_background_wake_state(self) -> None: ...
+
+        async def _poll_background_tasks(self) -> None: ...
+
+        @staticmethod
+        def _positive_int(value: object, *, fallback: int) -> int: ...
+
+        def _reasoning_effort_summary(self) -> str: ...
+
+        def _rebuild_tool_activity_indexes(self) -> None: ...
+
+        def _refresh_active_tool_inspector(self, state: ToolFeedbackState) -> None: ...
+
+        def _refresh_active_tool_inspector_group(self, group: ToolActivityGroupState) -> None: ...
+
+        def _refresh_command_hints(self, value: str) -> None: ...
+
+        def _refresh_localized_interface(self) -> None: ...
+
+        def _refresh_runtime_bar(self) -> None: ...
+
+        def _refresh_tool_activity_group(self, group: ToolActivityGroupState) -> None: ...
+
+        def _refresh_tool_feedback(self, state: ToolFeedbackState) -> None: ...
+
+        def _refresh_turn_activity(self) -> None: ...
+
+        async def _remove_transcript_entry(self, index: int) -> None: ...
+
+        async def _rename_session(self, title: str) -> None: ...
+
+        def _render_entry(
+            self,
+            category: str,
+            content: str,
+            *,
+            ui_key: str | None = None,
+            ui_values: tuple[tuple[str, object], ...] = (),
+        ) -> RenderableType: ...
+
+        def _render_tool_activity_group(self, group: ToolActivityGroupState) -> RenderableType: ...
+
+        def _render_tool_feedback(
+            self,
+            state: ToolFeedbackState,
+            *,
+            body: Text | None = None,
+        ) -> RenderableType: ...
+
+        def _replace_transcript(self, items: Sequence[SessionItem]) -> None: ...
+
+        def _reset_background_task_tracking(self) -> None: ...
+
+        async def _run_agent_turn(
+            self,
+            run: Callable[[], Awaitable[AgentRunResult]],
+        ) -> None: ...
+
+        async def _run_background_wake(self) -> None: ...
+
+        async def _run_plan_execution(self) -> None: ...
+
+        async def _run_queued_plan(self, task_id: str) -> None: ...
+
+        async def _run_queued_task(self, task_id: str) -> None: ...
+
+        async def _run_subagent_relationship_action(self, arguments: str) -> None: ...
+
+        @staticmethod
+        def _safe_tool_text(value: str) -> str: ...
+
+        async def _schedule_plan(self) -> None: ...
+
+        def _seal_pending_assistant(self) -> bool: ...
+
+        async def _select_provider(self, requested: str | None) -> None: ...
+
+        async def _select_reasoning_effort(
+            self,
+            requested: ReasoningEffort | None,
+            *,
+            return_to_settings: bool = False,
+        ) -> None: ...
+
+        async def _select_session(
+            self,
+            requested: str | None,
+            *,
+            query: str | None = None,
+        ) -> None: ...
+
+        def _session_execution_record(self) -> SessionExecutionRecord | None: ...
+
+        def _session_selection_owner(self) -> SessionController | None: ...
+
+        def _session_task_summary(self, task: SessionTask) -> str: ...
+
+        async def _show_plan(self) -> None: ...
+
+        async def _show_session_task(self, task_id: str) -> None: ...
+
+        async def _show_subagent_relationships(self) -> None: ...
+
+        async def _show_tasks(self) -> None: ...
+
+        def _slash_completions(self, value: str) -> tuple[SlashCompletion, ...]: ...
+
+        def _start_model_loading(self) -> None: ...
+
+        def _stop_model_loading(self) -> None: ...
+
+        def _stopped_task_note(self, count: int) -> str: ...
+
+        def _submit_prompt(self, prompt: str) -> None: ...
+
+        def _task_summary(self, snapshot: BackgroundTaskSnapshot) -> str: ...
+
+        def _tool_activity_text(self, group: ToolActivityGroupState) -> str: ...
+
+        def _tool_inspector_presentation(
+            self,
+            state: ToolFeedbackState,
+            group: ToolActivityGroupState,
+        ) -> ToolInspectorPresentation: ...
+
+        def _tool_summary_line(self, state: ToolFeedbackState) -> str: ...
+
+        def _update_pending_assistant(self, content: str) -> None: ...
+
+        def _append_pending_assistant_delta(self, delta: str) -> None: ...
+
+        def _upsert_plan_entry(
+            self,
+            plan: SessionPlan,
+            comments: Sequence[PlanComment] = (),
+        ) -> None: ...
+
+        def _write_entry(
+            self,
+            category: str,
+            content: str,
+            *,
+            ui_key: str | None = None,
+            ui_values: tuple[tuple[str, object], ...] = (),
+            tool_state: ToolFeedbackState | None = None,
+        ) -> None: ...
+
+        def _write_recoverable_resume_notice(
+            self,
+            record: SessionExecutionRecord | None,
+        ) -> None: ...
+
+        def _write_ui_entry(self, category: str, key: str, **values: object) -> None: ...
+
+        async def action_open_settings(self) -> None: ...
 
 
 __all__ = ["TuiAppControllerMixin"]

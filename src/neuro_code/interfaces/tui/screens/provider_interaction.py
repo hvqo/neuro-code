@@ -113,7 +113,12 @@ class ProviderInteractionMixin(ProviderSettingsScreenMixin):
         status = self._model_protocol_status(service, protocol)
         if status is ProtocolSupportStatus.UNSUPPORTED:
             self._show_provider_error(
-                f"{service.display_name} does not document {protocol} for the selected model"
+                ui_text(
+                    self.language,
+                    "provider_settings.protocol.unsupported",
+                    service=service.display_name,
+                    protocol=protocol,
+                )
             )
             return
         self._active_protocol = protocol

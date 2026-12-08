@@ -81,8 +81,8 @@ async def test_settings_opens_the_agent_preferences_form_and_saves_values() -> N
 
 async def test_execution_budget_settings_open_in_both_supported_languages() -> None:
     for language, placeholder in (
-        (UiLanguage.SIMPLIFIED_CHINESE, "当前有效值"),
-        (UiLanguage.ENGLISH, "Current effective value"),
+        (UiLanguage.SIMPLIFIED_CHINESE, "留空则使用默认设置"),
+        (UiLanguage.ENGLISH, "Leave blank for default"),
     ):
         store = UiPreferencesFixture()
         app = NeuroCodeApp(
@@ -401,7 +401,7 @@ async def test_unavailable_search_shows_fail_closed_status_and_provider_entry() 
         assert "unavailable" in str(
             screen.query_one("#agent-preferences-web-status", Static).renderable
         )
-        assert "No executable Search backend" in str(
+        assert "No working web search provider" in str(
             screen.query_one("#agent-preferences-no-search-provider", Static).renderable
         )
         assert screen.query_one("#agent-preferences-manage-providers", Button)
@@ -444,7 +444,7 @@ async def test_search_api_status_does_not_claim_a_hosted_model_provider() -> Non
         await pilot.pause()
         status = str(screen.query_one("#agent-preferences-web-status", Static).renderable)
         assert "Brave Search API" in status
-        assert "active as the final fallback" in str(
+        assert "active as the fallback" in str(
             screen.query_one("#agent-preferences-no-search-provider", Static).renderable
         )
 
@@ -520,3 +520,51 @@ async def test_search_permission_blocker_does_not_suggest_provider_changes() -> 
         blocker = str(screen.query_one("#agent-preferences-no-search-provider", Static).renderable)
         assert "tool policy" in blocker
         assert not list(screen.query("#agent-preferences-manage-providers"))
+
+
+async def test_settings_summaries_render_human_readable_values() -> None:
+    from neuro_code.interfaces.tui.screens.settings import SettingsScreen
+
+    for language, expected_execution, expected_failover, expected_overview in (
+        (UiLanguage.SIMPLIFIED_CHINESE, "标准 · 每轮 24 次", "开启 · 默认", "查看"),
+        (UiLanguage.ENGLISH, "Normal · 24 calls/turn", "Enabled · Default", "View"),
+    ):
+        screen = SettingsScreen(
+            language,
+            language=language,
+            provider_settings_available=True,
+        )
+        entries = screen._entries()
+        assert entries["execution"][1] == expected_execution
+        assert entries["model-requests"][1] == expected_failover
+        assert entries["preferences-overview"][1] == expected_overview
+
+
+async def test_brave_search_api_key_empty_save_renders_localized_error(tmp_path: Path) -> None:
+    from neuro_code.application.ports.provider_settings import ManagedProviderSettings
+    from neuro_code.infrastructure.providers.provider_settings import JsonProviderSettingsStore
+    from neuro_code.interfaces.tui.screens.settings import BraveSearchApiKeySettingsScreen
+    from neuro_code.interfaces.tui.text import ui_text
+
+    app = NeuroCodeApp(
+        TuiConversation(),
+        language=UiLanguage.SIMPLIFIED_CHINESE,
+        provider_name="fixture",
+        model_name="fixture-model",
+        cwd=tmp_path,
+    )
+    screen = BraveSearchApiKeySettingsScreen(
+        language=UiLanguage.SIMPLIFIED_CHINESE,
+        provider_settings=ManagedProviderSettings(),
+        provider_settings_store=JsonProviderSettingsStore(tmp_path / "state"),
+    )
+
+    async with app.run_test(size=(120, 44)) as pilot:
+        app.push_screen(screen)
+        await pilot.pause()
+        await pilot.click("#search-api-key-save")
+        await pilot.pause()
+
+        rendered = str(screen.query_one("#search-api-key-error", Static).renderable)
+        assert "search_api_key.error.required" not in rendered
+        assert ui_text(UiLanguage.SIMPLIFIED_CHINESE, "search_api_key.error.required") in rendered

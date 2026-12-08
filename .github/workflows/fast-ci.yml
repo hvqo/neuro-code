@@ -26,11 +26,14 @@ jobs:
           python-version: ${{ matrix.python }}
           enable-cache: true
       - run: uv sync --extra dev --locked
-      # Core architecture, permissions, sandbox, provider-failure and memory
-      # regressions stay on every PR; Full CI runs the complete suite.
+      # Core architecture, permissions, sandbox, provider-failure, memory,
+      # compaction, MCP, undo, subagent, and daily E2E regressions stay on every
+      # PR; Full CI runs the complete suite.
       - name: Run focused cross-platform tests
         run: >-
           uv run pytest
+          -n auto
+          --dist worksteal
           tests/architecture
           tests/test_permissions.py
           tests/test_application_permissions.py
@@ -40,6 +43,13 @@ jobs:
           tests/test_provider_failure_conformance.py
           tests/test_redaction.py
           tests/test_project_memory.py
+          tests/test_context_compaction.py
+          tests/test_context_compaction_trigger.py
+          tests/test_mcp_stdio.py
+          tests/test_workspace_undo.py
+          tests/test_subagent_tool.py
+          tests/test_phase6_refactors.py
+          tests/test_daily_workflows_e2e.py
           tests/test_tui_markdown.py
           tests/test_tui_fence_cache.py
           tests/test_tui_fence_presentation.py
@@ -115,6 +125,14 @@ jobs:
               "neuro_code.providers.openai_compatible",
               "neuro_code.providers.openai_responses",
               "neuro_code.providers.xai_responses",
+              "neuro_code.bootstrap.composition_workflows",
+              "neuro_code.application.workflows.ultracode",
+              "neuro_code.application.workflows.agent_swarm",
+              "neuro_code.application.workflows.task_dag",
+              "neuro_code.application.workflows.leader",
+              "neuro_code.application.workflows.planner",
+              "neuro_code.application.workflows.result_adoption",
+              "neuro_code.application.workflows.writable_subagent",
           )
 
           def exists(name: str) -> bool:

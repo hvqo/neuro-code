@@ -8,6 +8,7 @@ from textual.dom import NoScreen
 from textual.screen import ModalScreen
 from textual.widgets import TextArea
 
+from neuro_code.application.memory.compaction_runtime import ContextCompactionCommandStatus
 from neuro_code.application.ports.runtime_capabilities import (
     WebSearchAvailability,
     WebSearchUnavailableReason,
@@ -28,18 +29,11 @@ from neuro_code.domain.execution import (
 )
 from neuro_code.domain.session_tasks import SessionTaskStatus
 from neuro_code.domain.workspace_undo import WorkspaceUndoReason
+from neuro_code.interfaces.tui.commands import canonical_slash_command
 from neuro_code.interfaces.tui.contracts import SessionController
 from neuro_code.interfaces.tui.controllers.base import TuiAppControllerMixin
 from neuro_code.interfaces.tui.screens import (
-    BackgroundWakeSettingsScreen,
-    LanguageSettingsScreen,
-    NetworkProxySettingsScreen,
     PermissionApprovalScreen,
-    ProviderSelectionScreen,
-    ProviderSettingsScreen,
-    ReasoningEffortScreen,
-    SessionSelectionScreen,
-    SettingsScreen,
     TraceScreen,
     TranscriptCopyScreen,
 )
@@ -139,7 +133,11 @@ class CommandControllerMixin(TuiAppControllerMixin):
     async def _dispatch_slash_command(self, raw: str) -> None:
         command, _, arguments = raw[1:].partition(" ")
         command = command.casefold()
-        if command == "trace":
+        canonical = canonical_slash_command(command)
+        if canonical is None:
+            self._write_ui_entry("error", "command.unknown", command=command)
+            return
+        if canonical == "trace":
             tokens = arguments.split()
             if not tokens:
                 self.push_screen(TraceScreen(self._trace_collector, language=self._language))
@@ -158,34 +156,34 @@ class CommandControllerMixin(TuiAppControllerMixin):
                 return
             self._write_ui_entry("error", "trace.usage")
             return
-        if command == "plan":
+        if canonical == "plan":
             description = arguments.strip()
             await self._apply_interaction_mode(InteractionMode.PLAN)
             if description and self._interaction_mode is InteractionMode.PLAN:
                 self._submit_prompt(description)
             return
-        if command in {"view-plan", "show-plan"}:
+        if canonical == "view-plan":
             if arguments.strip():
                 self._write_ui_entry("error", "command.arguments", command=command)
                 return
             await self._show_plan()
             return
-        if command in {"comment-plan", "plan-comment"}:
+        if canonical == "comment-plan":
             await self._add_plan_comment(arguments)
             return
-        if command in {"execute-plan", "run-plan"}:
+        if canonical == "execute-plan":
             if arguments.strip():
                 self._write_ui_entry("error", "command.arguments", command=command)
                 return
             await self._execute_plan()
             return
-        if command in {"schedule-plan", "queue-plan"}:
+        if canonical == "schedule-plan":
             if arguments.strip():
                 self._write_ui_entry("error", "command.arguments", command=command)
                 return
             await self._schedule_plan()
             return
-        if command == "mode":
+        if canonical == "mode":
             mode_value = arguments.strip()
             if not mode_value:
                 self._write_ui_entry(
@@ -207,7 +205,7 @@ class CommandControllerMixin(TuiAppControllerMixin):
                 return
             await self._apply_interaction_mode(mode)
             return
-        if command in {"effort", "reasoning"}:
+        if canonical == "effort":
             effort_value = arguments.strip()
             if not effort_value:
                 await self._select_reasoning_effort(None)
@@ -224,64 +222,64 @@ class CommandControllerMixin(TuiAppControllerMixin):
                 return
             await self._select_reasoning_effort(effort)
             return
-        if command in {"model", "provider"}:
+        if canonical == "model":
             await self._select_provider(arguments.strip() or None)
             return
-        if command == "sessions":
+        if canonical == "sessions":
             await self._open_session_library(query=arguments.strip() or None)
             return
-        if command == "resume":
+        if canonical == "resume":
             await self._select_session(arguments.strip() or None)
             return
-        if command == "attach":
+        if canonical == "attach":
             paths = arguments.split()
             if not paths:
                 self._write_ui_entry("error", "attachment.usage")
                 return
             await self._add_attachments(paths)
             return
-        if command == "recover":
+        if canonical == "recover":
             await self._dispatch_recovery_command(arguments)
             return
-        if command == "undo":
+        if canonical == "undo":
             if arguments.strip():
                 self._write_ui_entry("error", "command.arguments", command=command)
                 return
             await self._undo_workspace()
             return
-        if command in {"rename", "title"}:
+        if canonical == "rename":
             await self._rename_session(arguments)
             return
-        if command == "tasks":
+        if canonical == "tasks":
             if arguments.strip():
                 self._write_ui_entry("error", "command.tasks_arguments")
                 return
             await self._show_tasks()
             return
-        if command == "subagents":
+        if canonical == "subagents":
             normalized_arguments = arguments.strip()
             if not normalized_arguments:
                 await self._show_subagent_relationships()
             else:
                 await self._run_subagent_relationship_action(normalized_arguments)
             return
-        if command in {"auto-wake", "autowake"}:
+        if canonical == "auto-wake":
             await self._apply_background_task_wake_policy(arguments)
             return
-        if command == "view-task":
+        if canonical == "view-task":
             await self._show_session_task(arguments.strip())
             return
-        if command == "run-task":
+        if canonical == "run-task":
             task_id = arguments.strip()
             if not task_id or " " in task_id:
                 self._write_ui_entry("error", "tasks.run.usage")
                 return
             await self._run_queued_task(task_id)
             return
-        if command == "subagent":
+        if canonical == "subagent":
             await self._run_read_only_subagent(arguments)
             return
-        if command in {"setting", "settings"}:
+        if canonical == "settings":
             if arguments.strip():
                 self._write_ui_entry("error", "command.arguments", command=command)
                 return
@@ -290,15 +288,15 @@ class CommandControllerMixin(TuiAppControllerMixin):
         if arguments.strip():
             self._write_ui_entry("error", "command.arguments", command=command)
             return
-        if command in {"quit", "exit"}:
+        if canonical == "quit":
             self.exit()
-        elif command == "cancel":
+        elif canonical == "cancel":
             self.action_cancel_turn()
-        elif command == "clear":
+        elif canonical == "clear":
             self.action_clear_transcript()
-        elif command == "help":
+        elif canonical == "help":
             self.action_show_help()
-        elif command == "status":
+        elif canonical == "status":
             session_id = self._runner.session_id or ui_text(self._language, "command.not_created")
             profile = (
                 ui_text(
@@ -324,10 +322,8 @@ class CommandControllerMixin(TuiAppControllerMixin):
                 web_search=web_search,
                 web_fetch=web_fetch,
             )
-        elif command in {"compact", "context"}:
+        elif canonical == "compact":
             await self._run_context_compaction()
-        else:
-            self._write_ui_entry("error", "command.unknown", command=command)
 
     async def _dispatch_recovery_command(self, arguments: str) -> None:
         tokens = arguments.split()
@@ -453,9 +449,21 @@ class CommandControllerMixin(TuiAppControllerMixin):
                 error=self._safe_tool_text(str(error)),
             )
             return
-        self._context_used_tokens = estimate_context_tokens(self._runner.items)
-        self._context_usage_estimated = True
-        self._refresh_runtime_bar()
+        if result.triggered:
+            compacted_estimate = getattr(self._runner, "active_context_tokens_estimate", None)
+            self._context_used_tokens = (
+                compacted_estimate
+                if isinstance(compacted_estimate, int) and not isinstance(compacted_estimate, bool)
+                else estimate_context_tokens(self._runner.items)
+            )
+            self._context_usage_estimated = True
+            self._refresh_runtime_bar()
+        if result.status is ContextCompactionCommandStatus.NOT_NEEDED:
+            self._write_ui_entry("status", "context.compaction_not_needed")
+            return
+        if result.status is ContextCompactionCommandStatus.BUDGET_LIMITED:
+            self._write_ui_entry("status", "context.compaction_budget_limited")
+            return
         self._write_ui_entry(
             "status",
             "context.compaction_result",
@@ -739,26 +747,14 @@ class CommandControllerMixin(TuiAppControllerMixin):
         if isinstance(self.screen, PermissionApprovalScreen):
             self.screen.action_deny()
             return
-        if isinstance(self.screen, ProviderSelectionScreen):
-            self.screen.action_cancel()
-            return
-        if isinstance(self.screen, ReasoningEffortScreen):
-            self.screen.action_cancel()
-            return
-        if isinstance(self.screen, SessionSelectionScreen):
-            self.screen.action_cancel()
-            return
-        if isinstance(
-            self.screen,
-            (
-                SettingsScreen,
-                LanguageSettingsScreen,
-                NetworkProxySettingsScreen,
-                BackgroundWakeSettingsScreen,
-                ProviderSettingsScreen,
-            ),
-        ):
-            self.screen.action_cancel()
+        if isinstance(self.screen, ModalScreen):
+            cancel_action = getattr(self.screen, "action_cancel", None) or getattr(
+                self.screen, "action_close", None
+            )
+            if callable(cancel_action):
+                cancel_action()
+            else:
+                self.screen.dismiss(None)
             return
         prompt = self._main_screen_query_one("#prompt", PromptInput)
         if prompt.has_focus and prompt.selected_text:

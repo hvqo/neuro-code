@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import select
 import signal
 import struct
 import subprocess
@@ -122,6 +123,7 @@ class PosixPtySession:
                 stdout=slave_fd,
                 stderr=slave_fd,
                 start_new_session=True,
+                preexec_fn=_attach_controlling_terminal,
                 close_fds=True,
             )
             if process.pid <= 1 or process.pid == os.getpgrp():
@@ -212,21 +214,19 @@ class PosixPtySession:
         with self._lock:
             if self._closed:
                 raise RuntimeError("POSIX pseudoterminal is closed")
-            self._signal_group(native)
+            self._signal_boundary(native)
 
     def poll_exit(self) -> int | None:
         return self._process.poll()
 
     def close(self) -> None:
+        errors: list[BaseException] = []
         with self._lock:
             if self._closed:
                 return
             self._closed = True
             self._closing.set()
-            master_fd = self._master_fd
-            self._master_fd = None
 
-            errors: list[BaseException] = []
             try:
                 self._close_process_boundary()
             except BaseException as error:
@@ -235,11 +235,6 @@ class PosixPtySession:
                 self._process.wait(timeout=_PTY_FORCE_WAIT_SECONDS)
             except BaseException as error:
                 errors.append(error)
-            if master_fd is not None:
-                try:
-                    os.close(master_fd)
-                except OSError as error:
-                    errors.append(error)
             if self._boundary_pidfd is not None:
                 try:
                     os.close(self._boundary_pidfd)
@@ -248,8 +243,17 @@ class PosixPtySession:
                 finally:
                     self._boundary_pidfd = None
 
+        # Join the drain thread BEFORE closing master_fd so os.read() can never
+        # race against fd closure and OS file-descriptor reuse.
         self._reader.join(timeout=5)
         self._waiter.join(timeout=5)
+        with self._lock:
+            master_fd, self._master_fd = self._master_fd, None
+            if master_fd is not None:
+                try:
+                    os.close(master_fd)
+                except OSError as error:
+                    errors.append(error)
         if self._reader.is_alive() or self._waiter.is_alive():
             errors.append(TimeoutError("POSIX pseudoterminal threads did not stop"))
         if errors:
@@ -345,13 +349,30 @@ class PosixPtySession:
 
     def _drain_output(self) -> None:
         while True:
+            if self._closing.is_set():
+                self._notify_eof()
+                return
             with self._lock:
                 master_fd = self._master_fd
             if master_fd is None:
                 self._notify_eof()
                 return
             try:
-                chunk = os.read(master_fd, 65_536)
+                readable, _, _ = select.select((master_fd,), (), (), 0.05)
+            except OSError as error:
+                if error.errno in {errno.EBADF, errno.EIO} or self._closing.is_set():
+                    self._notify_eof()
+                else:
+                    self._notify_error(error)
+                return
+            if not readable:
+                continue
+            try:
+                with self._lock:
+                    if self._master_fd != master_fd:
+                        self._notify_eof()
+                        return
+                    chunk = os.read(master_fd, 65_536)
             except OSError as error:
                 if error.errno == errno.EIO or self._closing.is_set():
                     self._notify_eof()
@@ -432,6 +453,15 @@ class PosixPtyPlatform:
             pidfd_ops=self._pidfd_ops,
             lifecycle_capability=self._lifecycle_capability,
         )
+
+
+def _attach_controlling_terminal() -> None:
+    """Attach stdin (the PTY slave) as the child's controlling terminal."""
+
+    import fcntl
+    import termios
+
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
 
 
 def _validated_arguments(executable: str, arguments: Sequence[str]) -> tuple[str, ...]:

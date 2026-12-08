@@ -16,11 +16,12 @@ class _SqliteSessionPersistenceContext:
 
     _database_path: Path
     _write_lock: asyncio.Lock
-    _workflow_adoption_meter_scopes: dict[str, object]
 
     if TYPE_CHECKING:
 
         def _connect(self) -> sqlite3.Connection: ...
+
+        def _enable_wal(self, connection: sqlite3.Connection) -> None: ...
 
 
 class SqliteSessionConnectionMixin(_SqliteSessionPersistenceContext):
@@ -29,7 +30,6 @@ class SqliteSessionConnectionMixin(_SqliteSessionPersistenceContext):
     def __init__(self, database_path: Path) -> None:
         self._database_path = database_path
         self._write_lock = asyncio.Lock()
-        self._workflow_adoption_meter_scopes = {}
 
     @property
     def database_path(self) -> Path:
@@ -40,15 +40,20 @@ class SqliteSessionConnectionMixin(_SqliteSessionPersistenceContext):
         try:
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute(f"PRAGMA busy_timeout = {int(_SQLITE_TIMEOUT_SECONDS * 1_000)}")
-            deadline = time.monotonic() + _SQLITE_TIMEOUT_SECONDS
-            while True:
-                try:
-                    connection.execute("PRAGMA journal_mode = WAL")
-                    return connection
-                except sqlite3.OperationalError as error:
-                    if "locked" not in str(error).casefold() or time.monotonic() >= deadline:
-                        raise
-                    time.sleep(0.01)
+            return connection
         except BaseException:
             connection.close()
             raise
+
+    def _enable_wal(self, connection: sqlite3.Connection) -> None:
+        """Enable persistent WAL journal mode once during store initialization."""
+
+        deadline = time.monotonic() + _SQLITE_TIMEOUT_SECONDS
+        while True:
+            try:
+                connection.execute("PRAGMA journal_mode = WAL")
+                return
+            except sqlite3.OperationalError as error:
+                if "locked" not in str(error).casefold() or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)

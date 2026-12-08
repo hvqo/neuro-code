@@ -370,6 +370,7 @@ class ModelStepProcessor:
                     selected_provider.model if selected_provider is not None else None
                 )
                 provider_attempts = [
+                    *provider_attempt_failures,
                     {
                         "attempt_index": len(provider_attempt_failures),
                         "provider": provider or "unknown",
@@ -384,7 +385,7 @@ class ModelStepProcessor:
                         "failover": selected_provider.failover
                         if selected_provider is not None
                         else False,
-                    }
+                    },
                 ]
                 await emit_trace(
                     {

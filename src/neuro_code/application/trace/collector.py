@@ -473,7 +473,10 @@ class TraceCollector:
             request_id = _safe_label(data.get("request_id"), fallback="")
             request_span_id = turn.request_spans.get(request_id)
             if request_span_id is not None:
-                metadata = self._find(turn, request_span_id).metadata
+                found = self._find_or_none(turn, request_span_id)
+                if found is None:
+                    return
+                metadata = found.metadata
                 self._update(
                     turn,
                     request_span_id,
@@ -629,13 +632,26 @@ class TraceCollector:
                 },
             )
             if pending_span_id is not None:
-                self._update(
-                    turn,
-                    pending_span_id,
-                    status=TraceStatus.SUCCEEDED,
-                    duration_ms=(now - self._find(turn, pending_span_id).started_monotonic) * 1000,
-                    metadata=metadata,
-                )
+                pending_record = self._find_or_none(turn, pending_span_id)
+                if pending_record is not None:
+                    self._update(
+                        turn,
+                        pending_span_id,
+                        status=TraceStatus.SUCCEEDED,
+                        duration_ms=(now - pending_record.started_monotonic) * 1000,
+                        metadata=metadata,
+                    )
+                else:
+                    self._append(
+                        turn,
+                        TraceKind.CONTEXT,
+                        "Full Compaction",
+                        parent_span_id=turn.active_step_id or turn.turn_span_id,
+                        step=turn.active_step_number,
+                        status=TraceStatus.SUCCEEDED,
+                        metadata=metadata,
+                        now=now,
+                    )
                 turn.pending_compaction_id = None
             else:
                 self._append(
@@ -852,7 +868,8 @@ class TraceCollector:
     def _record_model_trace(self, turn: _Turn, data: Mapping[str, Any], *, now: float) -> None:
         request_id = _safe_label(data.get("request_id"))
         span_id = turn.request_spans.get(request_id)
-        if span_id is None:
+        current = self._find_or_none(turn, span_id) if span_id is not None else None
+        if current is None:
             request_duration_ms = _duration_ms(data)
             request_duration_seconds = (request_duration_ms or 0.0) / 1000
             request_started_monotonic = now - request_duration_seconds
@@ -868,7 +885,7 @@ class TraceCollector:
             )
             if request_id != "unknown":
                 turn.request_spans[request_id] = span_id
-        current = self._find(turn, span_id)
+            current = self._find(turn, span_id)
         metadata = dict(current.metadata)
         trace_metadata = _safe_metadata(
             data,
@@ -911,7 +928,7 @@ class TraceCollector:
         metadata.update(trace_metadata)
         self._update(
             turn,
-            span_id,
+            current.span_id,
             status=_status_value(data.get("status")),
             duration_ms=max(0.0, (now - current.started_monotonic) * 1000),
             ttft_ms=(_float_value(data, "ttft_ms") if "ttft_ms" in data else current.ttft_ms),
@@ -992,7 +1009,11 @@ class TraceCollector:
             or turn.turn_span_id
         )
         duration_ms = _duration_ms(data)
-        parent_record = self._find(turn, parent)
+        parent_record = self._find_or_none(turn, parent) or self._find_or_none(
+            turn, turn.turn_span_id
+        )
+        if parent_record is None:
+            return
         attempt_started_monotonic, attempt_started_at, effective_duration_ms = (
             _reconstruct_child_start(
                 parent_record,
@@ -1131,8 +1152,8 @@ class TraceCollector:
         if turn.active_batch_id is not None:
             self._finish_batch(turn, now=now)
         if turn.active_step_id is not None:
-            record = self._find(turn, turn.active_step_id)
-            if record.status is TraceStatus.RUNNING:
+            record = self._find_or_none(turn, turn.active_step_id)
+            if record is not None and record.status is TraceStatus.RUNNING:
                 self._update(
                     turn,
                     record.span_id,
@@ -1150,17 +1171,15 @@ class TraceCollector:
             for record in turn.records
             if record.parent_span_id == batch_id and record.kind is TraceKind.TOOL
         ]
-        intervals = [
+        intervals = sorted(
             (timing.started_at, timing.completed_at)
             for timing in turn.tool_timings.values()
             if timing.started_at is not None
             and timing.completed_at is not None
             and any(record.span_id == timing.span_id for record in records)
-        ]
+        )
         has_overlap = any(
-            left[1] is not None and right[0] is not None and left[1] > right[0]
-            for index, left in enumerate(intervals)
-            for right in intervals[index + 1 :]
+            intervals[index][1] > intervals[index + 1][0] for index in range(len(intervals) - 1)
         )
         wall_ms = max(0.0, (now - (turn.batch_started_at or now)) * 1000)
         sum_child_ms = sum(
@@ -1268,15 +1287,45 @@ class TraceCollector:
         )
         self._total_records += 1
         if len(turn.records) > self._max_per_turn:
-            turn.records.pop(1 if len(turn.records) > 1 else 0)
-            self._total_records -= 1
-            turn.dropped_records += 1
+            self._evict_record(turn)
         if self._total_records > self._max_records:
             self._trim()
         return identifier
 
     def _find(self, turn: _Turn, span_id: str) -> TraceRecord:
         return next(record for record in turn.records if record.span_id == span_id)
+
+    @staticmethod
+    def _find_or_none(turn: _Turn, span_id: str) -> TraceRecord | None:
+        return next((record for record in turn.records if record.span_id == span_id), None)
+
+    @staticmethod
+    def _protected_span_ids(turn: _Turn) -> set[str]:
+        protected = {turn.turn_span_id}
+        for span_id in (
+            turn.active_step_id,
+            turn.active_batch_id,
+            turn.pending_compaction_id,
+        ):
+            if span_id is not None:
+                protected.add(span_id)
+        if turn.status is TraceStatus.RUNNING:
+            for record in turn.records:
+                if record.status is TraceStatus.RUNNING:
+                    protected.add(record.span_id)
+        return protected
+
+    def _evict_record(self, turn: _Turn) -> None:
+        if not turn.records:
+            return
+        protected = self._protected_span_ids(turn)
+        evict_index = next(
+            (index for index, record in enumerate(turn.records) if record.span_id not in protected),
+            1 if len(turn.records) > 1 else 0,
+        )
+        turn.records.pop(evict_index)
+        self._total_records -= 1
+        turn.dropped_records += 1
 
     @staticmethod
     def _synchronize_turn_identity(turn: _Turn) -> None:
@@ -1308,9 +1357,7 @@ class TraceCollector:
                 turn = next((item for item in self._turns if item.records), None)
             if turn is None:
                 break
-            turn.records.pop(1 if len(turn.records) > 1 else 0)
-            self._total_records -= 1
-            turn.dropped_records += 1
+            self._evict_record(turn)
 
 
 def _safe_metadata(data: Mapping[str, Any], *, allow: set[str]) -> dict[str, object]:
@@ -1339,6 +1386,37 @@ def _safe_metadata(data: Mapping[str, Any], *, allow: set[str]) -> dict[str, obj
                 )
                 for item in value[:8]
                 if isinstance(item, Mapping)
+            )
+        elif isinstance(value, tuple | list) and key in {
+            "effective_capabilities",
+            "security_constraints",
+        }:
+            limit = 32 if key == "effective_capabilities" else 16
+            result[key] = tuple(
+                _safe_label(item, fallback="") for item in value[:limit] if isinstance(item, str)
+            )
+        elif isinstance(value, tuple | list) and key == "unavailable_capabilities":
+            result[key] = tuple(
+                {
+                    "capability": _safe_label(item.get("capability"), fallback="unknown"),
+                    "reason": _safe_label(item.get("reason"), fallback="unknown"),
+                }
+                for item in value[:32]
+                if isinstance(item, Mapping)
+            )
+        elif isinstance(value, Mapping) and key == "execution_budget":
+            result[key] = _safe_metadata(
+                value,
+                allow={
+                    "max_model_calls",
+                    "max_tool_rounds",
+                    "max_tool_calls",
+                    "max_calls_per_tool",
+                    "max_wall_seconds",
+                    "max_input_tokens",
+                    "max_output_tokens",
+                    "max_total_tokens",
+                },
             )
         elif isinstance(value, Mapping) and key == "microcompaction":
             result[key] = _safe_metadata(

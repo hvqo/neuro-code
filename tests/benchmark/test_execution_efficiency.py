@@ -11,6 +11,7 @@ from tests.benchmark.execution_efficiency_fixture import (
     write_repository_review_fixture,
 )
 
+from neuro_code.application.runtime.supervision import AgentExecutionStatus
 from neuro_code.application.trace.collector import TraceKind
 from neuro_code.domain.conversation.messages import Message, Role, SyntheticReason
 
@@ -27,8 +28,8 @@ class ExecutionEfficiencyBenchmarkTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(baseline.response, REPOSITORY_REVIEW_FINDING)
         self.assertEqual(optimized.response, REPOSITORY_REVIEW_FINDING)
-        self.assertIsNone(baseline.execution_status)
-        self.assertIsNone(optimized.execution_status)
+        self.assertEqual(baseline.execution_status, AgentExecutionStatus.COMPLETED)
+        self.assertEqual(optimized.execution_status, AgentExecutionStatus.COMPLETED)
         self.assertEqual(baseline.tool_paths_read, frozenset(REPOSITORY_REVIEW_FILES))
         self.assertEqual(optimized.tool_paths_read, frozenset(REPOSITORY_REVIEW_FILES))
 

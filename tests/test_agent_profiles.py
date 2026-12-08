@@ -8,7 +8,6 @@ from typing import Any
 
 from neuro_code.application.agents.binding import (
     ALL_AGENT_CAPABILITIES,
-    apply_reasoning_policy,
     provider_available_capabilities,
     resolve_agent_binding,
 )
@@ -315,12 +314,6 @@ class CapabilityResolutionTests(unittest.TestCase):
                 provider_tool_names=("web_search",),
                 provider_capabilities=ModelCapabilitySet.all_unknown(),
             ),
-        )
-
-    def test_profile_reasoning_policy_preserves_ultracode_application_strategy(self) -> None:
-        self.assertIs(
-            apply_reasoning_policy(ReasoningEffort.ULTRACODE, MAIN_AGENT_PROFILE),
-            ReasoningEffort.ULTRACODE,
         )
 
     def test_override_only_narrows_budget_and_binding_fingerprint_is_deterministic(self) -> None:

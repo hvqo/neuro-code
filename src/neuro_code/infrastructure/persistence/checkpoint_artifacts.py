@@ -31,17 +31,13 @@ from neuro_code.domain.checkpoints import (
 )
 from neuro_code.domain.worktree import WorktreeHandle
 from neuro_code.shared.async_utils import run_blocking
+from neuro_code.shared.primitives import canonical_json
 
 _FORMAT_VERSION = 1
 
 
 def _canonical_json(value: object) -> bytes:
-    return json.dumps(
-        value,
-        ensure_ascii=True,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
+    return canonical_json(value, ensure_ascii=True).encode("utf-8")
 
 
 def _hash_files(files: Mapping[str, bytes]) -> str:
@@ -502,6 +498,29 @@ class LocalCheckpointArtifactStore(CheckpointArtifactStore):
                         kind=CheckpointFailureKind.CHECKPOINT_CORRUPT,
                     )
                 shutil.rmtree(candidate)
+
+    async def remove_artifact(self, checkpoint_id: CheckpointId, /) -> None:
+        if not isinstance(checkpoint_id, CheckpointId):
+            raise TypeError("checkpoint id must be canonical")
+        await run_blocking(self._remove_artifact_sync, checkpoint_id)
+
+    def _remove_artifact_sync(self, checkpoint_id: CheckpointId) -> None:
+        self._initialize_sync()
+        final_path = self._final_path(checkpoint_id)
+        if final_path.is_symlink():
+            raise WorkspaceCheckpointError(
+                "checkpoint artifact directory is unsafe",
+                kind=CheckpointFailureKind.CHECKPOINT_CORRUPT,
+            )
+        if final_path.exists():
+            if not final_path.is_dir():
+                raise WorkspaceCheckpointError(
+                    "checkpoint artifact path is not a regular directory",
+                    kind=CheckpointFailureKind.CHECKPOINT_CORRUPT,
+                )
+            shutil.rmtree(final_path)
+            _fsync_directory(self._root)
+        self._remove_temporary_sync(checkpoint_id)
 
 
 __all__ = ["LocalCheckpointArtifactStore"]

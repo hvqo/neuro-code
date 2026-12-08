@@ -158,10 +158,21 @@ class _LinuxBubblewrapOwnedLocalProcess(ProcessTreeOwnedLocalProcess):
                 finally:
                     self._close_pidfd()
         # The pidfd is the kernel-owned proof that the Bubblewrap boundary has
-        # exited. asyncio's subprocess waiter may remain pending while pipe
-        # transports finish closing, so it is deliberately not the security
-        # boundary and must not delay cancellation/shutdown completion.
+        # exited. Reap the direct child process with a bounded wait so killed
+        # Bubblewrap supervisors never linger as zombies, without letting slow
+        # pipe transport teardown stall cancellation indefinitely.
+        with contextlib.suppress(TimeoutError, ProcessLookupError, ChildProcessError, OSError):
+            await asyncio.wait_for(
+                self._tree.wait(),
+                timeout=min(1.0, self._request.lifecycle.force_wait_seconds),
+            )
+        self._reap_nonblocking()
         await asyncio.sleep(0)
+
+    def _reap_nonblocking(self) -> None:
+        if self._tree.process.returncode is None and os.name == "posix":
+            with contextlib.suppress(ChildProcessError, OSError):
+                os.waitpid(self._tree.process.pid, os.WNOHANG)
 
     def _close_pidfd(self) -> None:
         if self._boundary_pidfd >= 0:
@@ -238,10 +249,17 @@ class LinuxBubblewrapLocalProcessSandbox(LocalProcessSandbox):
         self._validate_request(request)
         if request.stdio_mode is LocalProcessStdioMode.PTY:
             raise SandboxError("PTY process creation requires spawn_terminal")
+        readonly_overlays = await self._workspace_inode_audit.ensure_async(
+            request.filesystem_policy
+        )
         status_reader, status_writer = os.pipe()
         tree: ProcessTree | None = None
         try:
-            launch = self.build_launch_argv(request, status_fd=status_writer)
+            launch = self.build_launch_argv(
+                request,
+                status_fd=status_writer,
+                readonly_overlay_dirs=readonly_overlays,
+            )
             tree = await ProcessTree.spawn_exec(
                 str(self._bubblewrap),
                 tuple(launch[1:]),
@@ -342,6 +360,7 @@ class LinuxBubblewrapLocalProcessSandbox(LocalProcessSandbox):
         request: SandboxedProcessRequest,
         *,
         status_fd: int | None = None,
+        readonly_overlay_dirs: tuple[Path, ...] | None = None,
     ) -> list[str]:
         """Build the complete trusted Bubblewrap argv for one validated child.
 
@@ -349,7 +368,11 @@ class LinuxBubblewrapLocalProcessSandbox(LocalProcessSandbox):
         """
 
         self._validate_request(request)
-        self._workspace_inode_audit.ensure(request.filesystem_policy)
+        overlays = (
+            readonly_overlay_dirs
+            if readonly_overlay_dirs is not None
+            else self._workspace_inode_audit.ensure(request.filesystem_policy)
+        )
         args = [
             str(self._bubblewrap),
             "--die-with-parent",
@@ -390,6 +413,9 @@ class LinuxBubblewrapLocalProcessSandbox(LocalProcessSandbox):
                 "--ro-bind" if root.mode is LocalWorkspaceAccessMode.READ_ONLY else "--bind"
             )
             args.extend((mount_flag, str(destination), str(destination)))
+        for overlay_dir in overlays:
+            self._append_destination_directories(args, overlay_dir, created_directories)
+            args.extend(("--ro-bind", str(overlay_dir), str(overlay_dir)))
         args.extend(("--remount-ro", "/"))
 
         args.append("--clearenv")

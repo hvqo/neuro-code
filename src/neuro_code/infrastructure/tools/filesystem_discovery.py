@@ -119,24 +119,44 @@ def _glob_pattern_matches(relative: str, pattern: str, *, case_sensitive: bool) 
         normalized_pattern = normalized_pattern[2:]
 
     def matches_segments(path_parts: tuple[str, ...], pattern_parts: tuple[str, ...]) -> bool:
-        if not pattern_parts:
-            return not path_parts
-        if pattern_parts[0] == "**":
-            return matches_segments(path_parts, pattern_parts[1:]) or bool(
-                path_parts and matches_segments(path_parts[1:], pattern_parts)
-            )
-        return bool(
-            path_parts
-            and fnmatch.fnmatchcase(path_parts[0], pattern_parts[0])
-            and matches_segments(path_parts[1:], pattern_parts[1:])
-        )
+        memo: dict[tuple[int, int], bool] = {}
+
+        def dp(pi: int, qi: int) -> bool:
+            key = (pi, qi)
+            cached = memo.get(key)
+            if cached is not None:
+                return cached
+            if qi == len(pattern_parts):
+                result = pi == len(path_parts)
+            elif pattern_parts[qi] == "**":
+                result = dp(pi, qi + 1) or (pi < len(path_parts) and dp(pi + 1, qi))
+            else:
+                result = (
+                    pi < len(path_parts)
+                    and fnmatch.fnmatchcase(path_parts[pi], pattern_parts[qi])
+                    and dp(pi + 1, qi + 1)
+                )
+            memo[key] = result
+            return result
+
+        return dp(0, 0)
 
     if not case_sensitive:
         normalized_path = normalized_path.casefold()
         normalized_pattern = normalized_pattern.casefold()
     path_parts = tuple(part for part in normalized_path.split("/") if part)
-    pattern_parts = tuple(part for part in normalized_pattern.split("/") if part)
-    candidates = (path_parts, (path_parts[-1],)) if "/" not in normalized_pattern else (path_parts,)
+    raw_pattern_parts = [part for part in normalized_pattern.split("/") if part]
+    collapsed: list[str] = []
+    for part in raw_pattern_parts:
+        if part == "**" and collapsed and collapsed[-1] == "**":
+            continue
+        collapsed.append(part)
+    pattern_parts = tuple(collapsed)
+    candidates = (
+        (path_parts, (path_parts[-1],))
+        if "/" not in normalized_pattern and path_parts
+        else (path_parts,)
+    )
     return any(matches_segments(candidate, pattern_parts) for candidate in candidates)
 
 

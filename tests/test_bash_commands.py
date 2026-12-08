@@ -140,10 +140,60 @@ class BashCommandAnalysisTests(unittest.TestCase):
             "python -c 'pytest'",
             "uv run python -m pytest --rootdir=/tmp/outside",
             "set -o pipefail; pytest -q",
+            "pytest -p evil_plugin",
+            "pytest -pevil_plugin",
+            "pytest -c evil.ini",
+            "pytest -o addopts=--capture=no",
+            "pytest --junit-xml=report.xml",
+            "pytest C:\\Windows\\System32",
+            "pytest \\\\server\\share\\tests",
+            "mypy --config-file evil.ini src",
+            "mypy --html-report out src",
+            "mypy --plugins evil.py src",
+            "ruff check --add-noqa src",
+            "ruff check -c evil.toml src",
+            "ruff check -o out.txt src",
         )
         for command in commands:
             with self.subTest(command=command):
                 self.assertIsNone(classify_bash_command_family(command))
+
+    def test_cmd_shell_tokenizer_handles_single_quotes_and_expansions_conservatively(self) -> None:
+        self.assertFalse(analyze_bash_command("echo 'a & evil'", shell="cmd").complete)
+        self.assertFalse(analyze_bash_command("echo %SECRET%", shell="cmd").complete)
+        self.assertFalse(analyze_bash_command("echo !SECRET!", shell="cmd").complete)
+        self.assertFalse(analyze_bash_command("echo a^&evil", shell="cmd").complete)
+        split = analyze_bash_command("echo 'a && evil'", shell="cmd")
+        self.assertTrue(split.complete)
+        self.assertEqual(len(split.segments), 2)
+        self.assertEqual(split.segments[1].forms, ("evil'",))
+
+    def test_sensitive_env_and_new_wrappers_fail_closed_or_unwrap_for_deny(self) -> None:
+        for blocked in (
+            "env -S 'evil' pytest",
+            "env --split-string='evil' pytest",
+            "env PYTHONSTARTUP=evil.py pytest",
+            "env GIT_SSH_COMMAND=evil git status",
+            "env PROMPT_COMMAND=evil git status",
+            "BASH_FUNC_foo=evil git status",
+            "xargs rm -rf",
+            "strace rm -rf",
+            "time -o out.txt pytest",
+        ):
+            with self.subTest(blocked=blocked):
+                self.assertFalse(analyze_bash_command(blocked).complete)
+
+        for wrapped in (
+            "sudo rm -rf generated",
+            "nohup rm -rf generated",
+            "exec rm -rf generated",
+            "command rm -rf generated",
+            "time rm -rf generated",
+        ):
+            with self.subTest(wrapped=wrapped):
+                analysis = analyze_bash_command(wrapped)
+                self.assertTrue(analysis.complete)
+                self.assertEqual(analysis.segments[0].forms[-1], "rm -rf generated")
 
 
 if __name__ == "__main__":

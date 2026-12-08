@@ -238,14 +238,15 @@ class PreferencesControllerMixin(TuiAppControllerMixin):
             )
 
     def _apply_agent_preferences_to_ui(self) -> None:
-        if not self.is_mounted:
+        if not self.is_running:
             return
         with suppress(Exception):
             from neuro_code.interfaces.tui.widgets import PromptInput
 
-            prompt = self.query_one("#prompt", PromptInput)
-            prompt.enter_behavior = self._agent_preferences.enter_behavior or "send"
-            prompt.soft_wrap = self._agent_preferences.prompt_soft_wrap is not False
+            prompt = self._main_screen_query_optional("#prompt", PromptInput)
+            if prompt is not None:
+                prompt.enter_behavior = self._agent_preferences.enter_behavior or "send"
+                prompt.soft_wrap = self._agent_preferences.prompt_soft_wrap is not False
             if self._agent_preferences.text_arrival_animation is False:
                 pending = self._pending_assistant
                 if isinstance(pending, AssistantMessage):
@@ -506,35 +507,22 @@ class PreferencesControllerMixin(TuiAppControllerMixin):
 
         self._reasoning_effort = result.requested
         self._effective_reasoning_effort = result.effective
-        if result.changed:
-            self._ultracode_decision = None
         self._refresh_runtime_bar()
         if not result.changed:
             self._write_ui_entry(
                 "status",
-                (
-                    "effort.already_selected_ultracode"
-                    if result.requested is ReasoningEffort.ULTRACODE
-                    else "effort.already_selected"
-                ),
+                "effort.already_selected",
                 glyph=result.requested.glyph,
                 effort=result.requested.value,
                 requested=result.requested.value,
             )
             return
-        if result.requested is ReasoningEffort.ULTRACODE:
-            self._write_ui_entry(
-                "status",
-                "effort.changed_ultracode",
-                requested=result.requested.value,
-            )
-        else:
-            self._write_ui_entry(
-                "status",
-                "effort.changed",
-                glyph=result.requested.glyph,
-                effort=result.requested.value,
-            )
+        self._write_ui_entry(
+            "status",
+            "effort.changed",
+            glyph=result.requested.glyph,
+            effort=result.requested.value,
+        )
         if self._ui_preferences is not None:
             try:
                 await self._ui_preferences.save_reasoning_effort(result.requested)

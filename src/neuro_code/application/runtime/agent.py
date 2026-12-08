@@ -24,7 +24,6 @@ from neuro_code.application.ports.agent_profiles import EffectiveAgentBinding
 from neuro_code.application.ports.approval import PermissionApprover
 from neuro_code.application.ports.context_rollover import ContextRolloverController
 from neuro_code.application.ports.model import ModelProvider
-from neuro_code.application.ports.result_adoption import WorkspaceMutationPort
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.ports.tool_pipeline import ToolPipelineHook
 from neuro_code.application.ports.tools import Tool, ToolCollection, ToolContext
@@ -44,6 +43,7 @@ from neuro_code.application.runtime.profile_tools import ProfileBoundToolCollect
 from neuro_code.application.runtime.supervision import (
     AgentExecutionSupervisor,
     ExecutionControlMode,
+    SupervisionMode,
     SupervisionObserver,
     create_observing_supervisor,
 )
@@ -55,7 +55,6 @@ from neuro_code.domain.conversation.context import ModelContext, estimate_contex
 from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.messages import (
     ContentPart,
-    Message,
     SessionItem,
 )
 from neuro_code.domain.conversation.prompt_continuity import ModelRequestSource
@@ -139,9 +138,6 @@ class AgentRuntime:
         provider_context_window: ProviderContextWindow | None = None,
         provider_max_output_tokens: int | None = None,
         tool_hooks: Sequence[ToolPipelineHook] = (),
-        workspace_mutation_tool: Tool | None = None,
-        parent_relay_message: Message | None = None,
-        dag_result_relay_message: Message | None = None,
         workspace_undo: TurnWorkspaceCheckpointCoordinator | None = None,
         effective_agent_binding: EffectiveAgentBinding | None = None,
     ) -> None:
@@ -247,12 +243,22 @@ class AgentRuntime:
             Callable[[ExecutionBudget], AgentExecutionSupervisor] | None
         )
         if supervisor_factory is None:
-            self._supervisor_factory = lambda: create_observing_supervisor(
-                budget=self._execution_budget
-            )
-            self._budgeted_supervisor_factory = lambda budget: create_observing_supervisor(
-                budget=budget
-            )
+            if execution_control_mode is ExecutionControlMode.FINALIZE_TERMINAL:
+                self._supervisor_factory = lambda: AgentExecutionSupervisor(
+                    self._execution_budget,
+                    mode=SupervisionMode.ENFORCE,
+                )
+                self._budgeted_supervisor_factory = lambda budget: AgentExecutionSupervisor(
+                    budget,
+                    mode=SupervisionMode.ENFORCE,
+                )
+            else:
+                self._supervisor_factory = lambda: create_observing_supervisor(
+                    budget=self._execution_budget
+                )
+                self._budgeted_supervisor_factory = lambda budget: create_observing_supervisor(
+                    budget=budget
+                )
         else:
             self._supervisor_factory = supervisor_factory
             self._budgeted_supervisor_factory = None
@@ -298,8 +304,6 @@ class AgentRuntime:
                     else None
                 )
             ),
-            parent_relay_message=parent_relay_message,
-            dag_result_relay_message=dag_result_relay_message,
         )
         self._context_builder.set_plan_comments(plan_comments)
         self._tool_executor = ToolExecutor(
@@ -311,7 +315,6 @@ class AgentRuntime:
             workspace_change_observer=self._workspace_change_observer,
             context_builder=self._context_builder,
             hooks=tool_hooks,
-            workspace_mutation_tool=workspace_mutation_tool,
             workspace_undo=workspace_undo,
         )
         self._loop_runner = AgentLoopRunner(
@@ -381,17 +384,6 @@ class AgentRuntime:
     @property
     def cwd(self) -> Path:
         return self._tool_context.cwd
-
-    @property
-    def workspace_mutation(self) -> WorkspaceMutationPort:
-        """Return the internal mutation port bound to this runtime."""
-
-        return self._tool_executor
-
-    @property
-    def verification_executor(self) -> ToolExecutor:
-        """Expose the same permission-bound executor to trusted composition."""
-        return self._tool_executor
 
     @property
     def workspace_undo(self) -> TurnWorkspaceCheckpointCoordinator | None:
@@ -577,7 +569,6 @@ class AgentRuntime:
         source_context_affinity: str | None = None,
         session_id: str | None = None,
         turn_id: str | None = None,
-        ultracode_execution_id: str | None = None,
         cancellation_policy: TurnCancellationPolicy = TurnCancellationPolicy.RETAIN,
         turn_source: TurnSource = TurnSource.USER,
         model_request_source: ModelRequestSource | None = None,
@@ -613,7 +604,6 @@ class AgentRuntime:
             and effective_requirements is None
             and self._normal_requirements_enabled
             and turn_source is TurnSource.USER
-            and ultracode_execution_id is None
             and not plan_execution_requested
         ):
             effective_requirements = NormalTurnRequirementsPolicy.resolve(None)
@@ -634,7 +624,6 @@ class AgentRuntime:
                 else None
             ),
             turn_id=turn_id,
-            ultracode_execution_id=ultracode_execution_id,
             cancellation_policy=cancellation_policy,
             turn_source=turn_source,
             model_request_source=model_request_source,
@@ -711,6 +700,7 @@ class AgentRuntime:
         session_id: str | None = None,
         compaction_id: str | None = None,
         created_at: datetime | None = None,
+        force: bool = False,
         token_estimator: Callable[[Sequence[SessionItem]], int] = estimate_context_tokens,
     ) -> ContextCompactionRuntimeRequest:
         """Build an explicit compaction request through the configured gate.
@@ -734,5 +724,6 @@ class AgentRuntime:
             session_id=session_id,
             compaction_id=compaction_id,
             created_at=created_at,
+            force=force,
             token_estimator=token_estimator,
         )

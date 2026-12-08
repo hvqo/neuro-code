@@ -294,6 +294,35 @@ class BashRenderer:
         )
 
 
+class SubagentRenderer:
+    name = "subagent"
+
+    def render(
+        self,
+        call: ToolCallSnapshot,
+        language: UiLanguage,
+        *,
+        budget: int,
+    ) -> ToolPeekPresentation:
+        target = _target(call, "prompt", limit=88)
+        leading: list[ToolPeekLine] = []
+        if call.phase == "running" and call.progress_detail:
+            leading.append(ToolPeekLine(bounded_inline(call.progress_detail, limit=120), "primary"))
+        steps = _metadata_int(call.metadata, "steps")
+        if steps is not None:
+            leading.append(
+                ToolPeekLine(
+                    ui_text(language, "tool.peek.subagent_steps", steps=steps),
+                    "primary",
+                )
+            )
+        return ToolPeekPresentation(
+            self.name,
+            target,
+            _with_fallback(leading, call, language, budget=budget),
+        )
+
+
 class GenericToolRenderer:
     name = "generic"
 
@@ -327,6 +356,7 @@ _LIST_TREE_RENDERER = ListTreeRenderer()
 _GREP_RENDERER = GrepRenderer()
 _READ_FILE_RENDERER = ReadFileRenderer()
 _BASH_RENDERER = BashRenderer()
+_SUBAGENT_RENDERER = SubagentRenderer()
 _GENERIC_RENDERER = GenericToolRenderer()
 
 
@@ -339,6 +369,8 @@ def renderer_for(name: str) -> ToolPeekRenderer:
         return _READ_FILE_RENDERER
     if name == "bash":
         return _BASH_RENDERER
+    if name == "subagent":
+        return _SUBAGENT_RENDERER
     return _GENERIC_RENDERER
 
 
@@ -348,6 +380,7 @@ __all__ = [
     "GrepRenderer",
     "ListTreeRenderer",
     "ReadFileRenderer",
+    "SubagentRenderer",
     "ToolPeekRenderer",
     "bounded_inline",
     "renderer_for",

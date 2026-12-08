@@ -377,7 +377,7 @@ async def test_konsole_help_discloses_keypad_enter_tradeoff_after_native_event(
         app.action_show_help()
         await pilot.pause()
 
-        assert "physical keypad Enter does too" in app.entries[-1].text
+        assert "keypad Enter insert a new line" in app.entries[-1].text
 
 
 @pytest.mark.asyncio
@@ -395,7 +395,7 @@ async def test_enhanced_shift_enter_replaces_selection_and_help_reports_observat
         assert prompt.keyboard_capability.modified_enter_observed
         app.action_show_help()
         await pilot.pause()
-        assert "distinct Shift+Enter observed" in app.entries[-1].text
+        assert "Shift+Enter is supported by this terminal" in app.entries[-1].text
 
 
 @pytest.mark.asyncio

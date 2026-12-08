@@ -18,8 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from neuro_code.application.memory.skill_tracker import SkillTracker
 from neuro_code.application.ports.tools import ToolContext
-from neuro_code.application.runtime.skill_tracker import SkillTracker
 from neuro_code.domain.tools import ToolResult
 from neuro_code.domain.workspace.skills import (
     MAX_SKILL_ARGUMENT_BYTES,

@@ -390,8 +390,18 @@ class ClientTerminalOutputTool:
             raise ToolError("ACP client terminal task was not found")
         metadata = snapshot.to_dict(include_output=False)
         metadata["client_delegated"] = True
+        if context.output_byte_limit <= 0:
+            raise ToolError("output_byte_limit must be positive")
+        rendered = _render_snapshot(snapshot)
+        encoded = rendered.encode("utf-8")
+        if len(encoded) > context.output_byte_limit:
+            rendered = (
+                f"{encoded[: context.output_byte_limit].decode('utf-8', 'ignore')}"
+                "\n[client terminal output is truncated]"
+            )
+            metadata["truncated"] = True
         return ToolResult(
-            _render_snapshot(snapshot),
+            rendered,
             is_error=snapshot.status
             in {BackgroundTaskStatus.FAILED, BackgroundTaskStatus.TIMED_OUT},
             metadata=metadata,

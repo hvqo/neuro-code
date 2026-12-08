@@ -95,6 +95,7 @@ class ToolCallSnapshot:
     approval_outcome: str | None = None
     approval_reason: str | None = None
     duration: str | None = None
+    progress_detail: str | None = None
     content: str | None = None
     is_error: bool = False
     metadata: Mapping[str, Any] = field(default_factory=dict)

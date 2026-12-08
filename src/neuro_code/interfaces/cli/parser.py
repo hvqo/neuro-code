@@ -37,13 +37,13 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="PATH",
         help="attach a file or image to the prompt (repeatable)",
     )
-    parser.add_argument("-m", "--model", help="model identifier")
-    parser.add_argument("--provider", help="named provider profile")
+    parser.add_argument("-m", "--model", help="model name")
+    parser.add_argument("--provider", help="provider profile name")
     parser.add_argument("--base-url", help="provider API base URL")
     parser.add_argument(
         "--no-failover",
         action="store_true",
-        help="disable configured provider fallbacks for this run",
+        help="disable automatic provider failover for this run",
     )
     parser.add_argument(
         "--output-format",
@@ -54,44 +54,44 @@ def _add_run_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--sandbox",
         choices=tuple(profile.value for profile in SandboxProfile),
-        help="operating-system child sandbox (off explicitly provides no OS isolation)",
+        help="OS sandbox profile for commands (off disables OS isolation)",
     )
     parser.add_argument("--allow", action="append", default=[], metavar="PATTERN")
     parser.add_argument("--deny", action="append", default=[], metavar="PATTERN")
     parser.add_argument(
         "--permissions-file",
         type=Path,
-        help="load persistent permission rules from this JSON file",
+        help="load permission rules from a JSON file",
     )
     parser.add_argument(
         "--execution-profile",
         choices=tuple(profile.value for profile in ExecutionProfile),
         default=None,
-        help="ordinary Agent execution budget profile",
+        help="execution budget preset (normal or deep)",
     )
     parser.add_argument(
         "--max-steps",
         type=int,
         default=None,
-        help="compatibility override that scales the complete ordinary execution budget",
+        help="maximum model calls per turn (overrides --execution-profile)",
     )
     parser.add_argument(
         "--execution-control",
         choices=tuple(EXECUTION_CONTROL_CHOICES),
         default="finalize-terminal",
-        help="supervision behavior after a terminal execution decision",
+        help="how to handle stopping when a turn reaches a terminal state",
     )
     parser.add_argument(
         "--effort",
         choices=tuple(effort.value for effort in ReasoningEffort),
-        help="agent review depth (default: high, or the saved TUI preference)",
+        help="reasoning effort level (default: high, or your saved TUI preference)",
     )
-    parser.add_argument("--resume", metavar="SESSION_ID", help="resume an existing session")
+    parser.add_argument("--resume", metavar="SESSION_ID", help="resume a saved session")
     parser.add_argument(
         "--verify-command",
         metavar="COMMAND",
         default=argparse.SUPPRESS,
-        help="explicit bounded pytest or static-check command after workspace changes",
+        help="test or check command to run after code changes (for example, pytest)",
     )
 
 
@@ -104,49 +104,49 @@ def _add_acp_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--host", default="127.0.0.1", help="WebSocket bind host")
     parser.add_argument("--port", type=int, default=0, help="WebSocket bind port")
-    parser.add_argument("--cwd", type=Path, help="connection workspace")
-    parser.add_argument("-m", "--model", help="model identifier")
-    parser.add_argument("--provider", help="named provider profile")
+    parser.add_argument("--cwd", type=Path, help="workspace directory")
+    parser.add_argument("-m", "--model", help="model name")
+    parser.add_argument("--provider", help="provider profile name")
     parser.add_argument("--base-url", help="provider API base URL")
     parser.add_argument(
         "--no-failover",
         action="store_true",
-        help="disable configured provider fallbacks for this process",
+        help="disable automatic provider failover for this process",
     )
     parser.add_argument(
         "--sandbox",
         choices=tuple(profile.value for profile in SandboxProfile),
-        help="operating-system child sandbox (off explicitly provides no OS isolation)",
+        help="OS sandbox profile for commands (off disables OS isolation)",
     )
     parser.add_argument("--allow", action="append", default=[], metavar="PATTERN")
     parser.add_argument("--deny", action="append", default=[], metavar="PATTERN")
     parser.add_argument(
         "--permissions-file",
         type=Path,
-        help="load persistent permission rules from this JSON file",
+        help="load permission rules from a JSON file",
     )
     parser.add_argument(
         "--execution-profile",
         choices=tuple(profile.value for profile in ExecutionProfile),
         default=None,
-        help="ordinary Agent execution budget profile",
+        help="execution budget preset (normal or deep)",
     )
     parser.add_argument(
         "--max-steps",
         type=int,
         default=None,
-        help="compatibility override that scales the complete ordinary execution budget",
+        help="maximum model calls per turn (overrides --execution-profile)",
     )
     parser.add_argument(
         "--execution-control",
         choices=tuple(EXECUTION_CONTROL_CHOICES),
         default="finalize-terminal",
-        help="supervision behavior after a terminal execution decision",
+        help="how to handle stopping when a turn reaches a terminal state",
     )
     parser.add_argument(
         "--effort",
         choices=tuple(effort.value for effort in ReasoningEffort),
-        help="agent review depth (default: high)",
+        help="reasoning effort level (default: high)",
     )
 
 
@@ -166,7 +166,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the public CLI parser with the established command tree."""
     parser = argparse.ArgumentParser(
         prog="neuro",
-        description="Independent Python terminal coding agent",
+        description="Python terminal coding agent",
     )
     parser.add_argument("--version", action="version", version=__version__)
     _add_run_arguments(parser)
@@ -177,13 +177,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     inspect_parser = subparsers.add_parser(
         "inspect",
-        help="show effective redacted configuration or bounded Git state",
+        help="show effective configuration (secrets redacted) or Git status",
     )
     inspect_parser.add_argument(
         "inspect_kind",
         nargs="?",
         choices=("git",),
-        help="optional read-only inspection capability",
+        help="what to inspect (omit for configuration, or pass git)",
     )
     inspect_parser.add_argument("--json", action="store_true")
     inspect_parser.add_argument("--cwd", type=Path, help="working directory")
@@ -191,47 +191,47 @@ def build_parser() -> argparse.ArgumentParser:
         "--view",
         choices=tuple(view.value for view in GitInspectionView),
         default=GitInspectionView.ALL.value,
-        help="Git projection to show (only valid for inspect git)",
+        help="Git section to show (only with inspect git)",
     )
 
     completions_parser = subparsers.add_parser(
-        "completions", help="generate a basic shell completion script"
+        "completions", help="generate a shell completion script"
     )
     completions_parser.add_argument("shell", choices=("bash", "zsh", "fish", "powershell"))
 
-    agent_parser = subparsers.add_parser("agent", help="run the headless agent")
+    agent_parser = subparsers.add_parser("agent", help="run the agent without the full-screen TUI")
     _add_run_arguments(agent_parser)
 
     code_parser = subparsers.add_parser("code", help="launch Neuro Code in this directory")
     _add_run_arguments(code_parser)
 
-    acp_parser = subparsers.add_parser("acp", help="serve partial ACP v1 over stdio")
+    acp_parser = subparsers.add_parser("acp", help="run the ACP v1 server (stdio or WebSocket)")
     _add_acp_arguments(acp_parser)
 
     subagent_parser = subparsers.add_parser(
         "subagent",
-        help="run one explicit bounded read-only repository subagent",
+        help="run a read-only subagent to inspect the repository",
     )
     subagent_parser.add_argument("prompt", metavar="PROMPT")
     subagent_parser.add_argument(
         "--parent-session",
         required=True,
         metavar="SESSION_ID",
-        help="existing parent session that owns the child task",
+        help="parent session ID for this subagent task",
     )
     subagent_parser.add_argument("--cwd", type=Path, help="working directory")
-    subagent_parser.add_argument("-m", "--model", help="model identifier")
-    subagent_parser.add_argument("--provider", help="named provider profile")
+    subagent_parser.add_argument("-m", "--model", help="model name")
+    subagent_parser.add_argument("--provider", help="provider profile name")
     subagent_parser.add_argument("--base-url", help="provider API base URL")
     subagent_parser.add_argument(
         "--no-failover",
         action="store_true",
-        help="disable configured provider fallbacks for this run",
+        help="disable automatic provider failover for this run",
     )
     subagent_parser.add_argument(
         "--sandbox",
         choices=tuple(profile.value for profile in SandboxProfile),
-        help="operating-system child sandbox (off explicitly provides no OS isolation)",
+        help="OS sandbox profile for commands (off disables OS isolation)",
     )
     subagent_parser.add_argument("--allow", action="append", default=[], metavar="PATTERN")
     subagent_parser.add_argument("--deny", action="append", default=[], metavar="PATTERN")
@@ -239,24 +239,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-steps",
         type=_subagent_steps,
         default=8,
-        help=f"maximum child model steps (1-{MAX_SUBAGENT_STEPS})",
+        help=f"maximum model steps for the subagent (1-{MAX_SUBAGENT_STEPS})",
     )
     subagent_parser.add_argument(
         "--execution-control",
         choices=tuple(EXECUTION_CONTROL_CHOICES),
         default="finalize-terminal",
-        help="supervision behavior for the child runtime",
+        help="how to handle stopping when the subagent reaches a terminal state",
     )
     subagent_parser.add_argument(
         "--effort",
         choices=tuple(effort.value for effort in ReasoningEffort),
-        help="agent review depth (default: high)",
+        help="reasoning effort level (default: high)",
     )
     subagent_parser.add_argument("--json", action="store_true")
 
     subagents_parser = subparsers.add_parser(
         "subagents",
-        help="run one explicit lifecycle action for a linked child subagent",
+        help="manage a child subagent (resume, fork, or delete)",
     )
     subagents_parser.add_argument(
         "action",
@@ -267,24 +267,26 @@ def build_parser() -> argparse.ArgumentParser:
         "--parent-session",
         required=True,
         metavar="SESSION_ID",
-        help="parent session that owns the child task",
+        help="parent session ID that owns the child task",
     )
     subagents_parser.add_argument("--cwd", type=Path, help="working directory")
     subagents_parser.add_argument("--json", action="store_true")
 
-    sessions_parser = subparsers.add_parser("sessions", help="list or search persisted sessions")
+    sessions_parser = subparsers.add_parser(
+        "sessions", help="list, search, or manage saved sessions"
+    )
     sessions_parser.add_argument(
         "session_action",
         nargs="?",
         choices=("list", "search", "rename", "compact", "artifacts", "recover", "undo"),
         default="list",
-        help="session operation (default: list)",
+        help="session action (default: list)",
     )
     sessions_parser.add_argument(
         "query",
         nargs="?",
         metavar="QUERY_OR_SESSION_ID",
-        help="search query, session ID, or artifact session ID",
+        help="search query or session ID",
     )
     sessions_parser.add_argument(
         "title",
@@ -297,12 +299,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--action",
         choices=("inspect", "abandon", "retry"),
         default="inspect",
-        help="recovery action (only valid for sessions recover)",
+        help="recovery action (only with sessions recover)",
     )
     sessions_parser.add_argument(
         "--reason",
         default="explicit_user_resolution",
-        help="bounded reason for an explicit recovery abandon",
+        help="reason recorded when abandoning an interrupted turn",
     )
     sessions_parser.add_argument("--limit", type=int, default=50)
     sessions_parser.add_argument("--offset", type=int, default=0)
@@ -311,28 +313,28 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-bytes",
         type=int,
         default=MAX_TOOL_OUTPUT_ARTIFACT_READ_BYTES,
-        help="bounded artifact read size (only valid for sessions artifacts)",
+        help="maximum bytes to read from an artifact (only with sessions artifacts)",
     )
     sessions_parser.add_argument(
         "--prune",
         action="store_true",
-        help="prune old artifacts not referenced by any persisted session",
+        help="delete old artifacts no longer referenced by any saved session",
     )
-    sessions_parser.add_argument("--cwd", type=Path, help="configuration working directory")
+    sessions_parser.add_argument("--cwd", type=Path, help="working directory")
 
-    export_parser = subparsers.add_parser("export", help="export a persisted session")
+    export_parser = subparsers.add_parser("export", help="export a saved session")
     export_parser.add_argument("session_id")
     export_parser.add_argument("--format", choices=("markdown", "json"), default="markdown")
     export_parser.add_argument("--output", type=Path)
-    export_parser.add_argument("--cwd", type=Path, help="configuration working directory")
+    export_parser.add_argument("--cwd", type=Path, help="working directory")
 
     import_parser = subparsers.add_parser(
         "import-session",
-        help="import a read-only upstream Rust JSONL session",
+        help="import a JSONL session archive",
     )
     import_parser.add_argument("source", type=Path, help="session directory or summary.json")
     import_parser.add_argument("--json", action="store_true")
-    import_parser.add_argument("--cwd", type=Path, help="configuration working directory")
+    import_parser.add_argument("--cwd", type=Path, help="working directory")
 
     providers_parser = subparsers.add_parser(
         "providers", help="list or inspect model provider profiles"
@@ -342,11 +344,32 @@ def build_parser() -> argparse.ArgumentParser:
     provider_list_parser.add_argument("--json", action="store_true")
     provider_list_parser.add_argument("--cwd", type=Path, help="working directory")
     provider_inspect_parser = provider_subparsers.add_parser(
-        "inspect", help="inspect one redacted provider profile"
+        "inspect", help="inspect a provider profile (secrets redacted)"
     )
     provider_inspect_parser.add_argument("profile", nargs="?")
     provider_inspect_parser.add_argument("--json", action="store_true")
     provider_inspect_parser.add_argument("--cwd", type=Path, help="working directory")
+
+    sandbox_parser = subparsers.add_parser(
+        "sandbox",
+        help="check, set up, repair, or remove OS sandbox prerequisites",
+    )
+    sandbox_subparsers = sandbox_parser.add_subparsers(dest="sandbox_command", required=True)
+    for action_name, action_help in (
+        ("status", "check OS sandbox readiness, permissions, and firewall status"),
+        ("setup", "set up OS sandbox prerequisites (requires administrator on Windows)"),
+        ("repair", "repair OS sandbox prerequisites (requires administrator on Windows)"),
+        ("cleanup", "remove managed OS sandbox prerequisites (requires administrator on Windows)"),
+    ):
+        action_parser = sandbox_subparsers.add_parser(action_name, help=action_help)
+        action_parser.add_argument("--json", action="store_true")
+        action_parser.add_argument("--cwd", type=Path, help="working directory")
+        if action_name in {"status", "setup", "repair"}:
+            action_parser.add_argument(
+                "--read-only",
+                action="store_true",
+                help="prepare or inspect read-only workspace access instead of read-write",
+            )
     return parser
 
 

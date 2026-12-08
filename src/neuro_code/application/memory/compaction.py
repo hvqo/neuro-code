@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 
-from neuro_code.application.ports.execution_observation import observed_model_stream
 from neuro_code.application.ports.model import ModelProvider, ModelToolPolicy
 from neuro_code.application.runtime.request_diagnostics import (
     new_trajectory_id,
@@ -55,7 +54,19 @@ _MAX_PROVIDER_CONTEXT_LABEL_LENGTH = 128
 _MAX_CONTEXT_SUMMARY_ITEM_BYTES = 4_096
 _MAX_CONTEXT_SUMMARY_ITEMS = 128
 _MAX_CONTEXT_SUMMARY_TOOL_NAME_BYTES = 128
+_MAX_CONTEXT_SUMMARY_TOOL_TARGET_BYTES = 120
 _MAX_CONTEXT_SUMMARY_PROMPT_BYTES = 32 * 1024
+_SAFE_TOOL_TARGET_KEYS = (
+    "path",
+    "file_path",
+    "target_path",
+    "directory",
+    "cwd",
+    "command",
+    "pattern",
+    "query",
+    "symbol",
+)
 _MAX_SUMMARY_STOP_REASON_CHARS = 128
 _COMPACTION_SUMMARY_HEADER = "[Earlier conversation summary]"
 _SUMMARY_GENERATOR_GUIDANCE = """You are a bounded context-compaction summarizer.
@@ -570,9 +581,12 @@ class ContextSummaryInputBuilder:
 
         start, end = request.candidate_range
         selected_count = end - start
+        # When candidate history exceeds the item window, preserve the newest
+        # messages in chronological order rather than dropping recent context.
+        window_start = max(start, end - self._max_items)
         projected: list[ContextSummaryItem] = []
         estimated_total = 0
-        for source_index in range(start, min(end, start + self._max_items)):
+        for source_index in range(window_start, end):
             source_kind, role, text, projection_redacted = self._project_item(
                 context.items[source_index]
             )
@@ -627,6 +641,24 @@ class ContextSummaryInputBuilder:
         safe_text, byte_truncated = _bounded_utf8(safe_text, self._max_item_bytes)
         return safe_text, content_redacted, byte_truncated
 
+    def _tool_target_hint(self, arguments: object) -> str | None:
+        if not isinstance(arguments, dict) and not hasattr(arguments, "get"):
+            return None
+        for key in _SAFE_TOOL_TARGET_KEYS:
+            value = arguments.get(key)
+            if isinstance(value, str) and value.strip():
+                redacted = redact_sensitive_text(
+                    " ".join(value.split()),
+                    explicit_values=self._redaction_values,
+                )
+                safe = _sanitize_summary_text(redacted)
+                bounded, truncated = _bounded_utf8(
+                    safe,
+                    _MAX_CONTEXT_SUMMARY_TOOL_TARGET_BYTES,
+                )
+                return f"{bounded}..." if truncated else bounded
+        return None
+
     def _project_item(
         self,
         item: object,
@@ -635,18 +667,22 @@ class ContextSummaryInputBuilder:
             text = item.model_content()
             projection_redacted = False
             if item.tool_calls:
-                tool_names = ", ".join(
-                    _bounded_utf8(
-                        redact_sensitive_text(
-                            call.name,
-                            explicit_values=self._redaction_values,
-                        ),
-                        _MAX_CONTEXT_SUMMARY_TOOL_NAME_BYTES,
-                    )[0]
-                    or "[unnamed]"
-                    for call in item.tool_calls
-                )
-                tool_marker = f"[tool calls: {tool_names}; arguments omitted]"
+                entries: list[str] = []
+                for call in item.tool_calls:
+                    safe_name = (
+                        _bounded_utf8(
+                            redact_sensitive_text(
+                                call.name,
+                                explicit_values=self._redaction_values,
+                            ),
+                            _MAX_CONTEXT_SUMMARY_TOOL_NAME_BYTES,
+                        )[0]
+                        or "[unnamed]"
+                    )
+                    target = self._tool_target_hint(call.arguments)
+                    entries.append(f"{safe_name}({target})" if target else safe_name)
+                tool_names = ", ".join(entries)
+                tool_marker = f"[tool calls: {tool_names}; raw arguments omitted]"
                 text = "\n".join(part for part in (text, tool_marker) if part)
                 projection_redacted = True
             if item.reasoning_content is not None:
@@ -806,21 +842,29 @@ class ProviderContextSummaryGenerator:
             f"{summary_input.truncated_item_count}\n"
             "Candidate items:\n"
         )
-        parts = [metadata]
-        used_bytes = len("\n\n".join(parts).encode("utf-8"))
+        # Preserve the newest items when the rendered prompt exceeds the
+        # bounded byte budget, then emit kept items in chronological order.
+        omission_reserve_bytes = 96
+        used_bytes = len(metadata.encode("utf-8"))
+        kept_reversed: list[str] = []
         omitted_by_prompt = 0
-        for item in summary_input.items:
+        for item in reversed(summary_input.items):
             line = self._prompt_line(item)
-            line_bytes = len(line.encode("utf-8")) + 1
-            if used_bytes + line_bytes > self._max_prompt_bytes:
+            line_bytes = len(line.encode("utf-8")) + 2
+            budget = (
+                self._max_prompt_bytes - omission_reserve_bytes
+                if omitted_by_prompt > 0
+                else self._max_prompt_bytes
+            )
+            if used_bytes + line_bytes > budget:
                 omitted_by_prompt += 1
                 continue
-            parts.append(line)
+            kept_reversed.append(line)
             used_bytes += line_bytes
+        parts = [metadata]
         if omitted_by_prompt:
-            parts.append(
-                f"[{omitted_by_prompt} additional items omitted by the bounded prompt limit]"
-            )
+            parts.append(f"[{omitted_by_prompt} earlier items omitted by the bounded prompt limit]")
+        parts.extend(reversed(kept_reversed))
         prompt, _ = _bounded_utf8("\n\n".join(parts), self._max_prompt_bytes)
         if not prompt.strip():
             raise ValueError("summary prompt must not be empty")
@@ -884,8 +928,7 @@ class ProviderContextSummaryGenerator:
         temporary_context = self._temporary_context(summary_input)
         text_parts: list[str] = []
         completion: ModelCompleted | None = None
-        async for event in observed_model_stream(
-            self._provider,
+        async for event in self._provider.stream(
             temporary_context,
             (),
             tool_policy=ModelToolPolicy.DISABLED,
@@ -1210,6 +1253,7 @@ class ContextCompactionPlanner:
         usage: CompactionContextUsage,
         *,
         protected_item_count: int = 0,
+        force: bool = False,
     ) -> ContextCompactionPlan:
         """Assess whether a future summarizer should compact a middle range.
 
@@ -1223,6 +1267,8 @@ class ContextCompactionPlanner:
         if not isinstance(usage, CompactionContextUsage):
             raise TypeError("usage must be a CompactionContextUsage")
         _require_int("protected_item_count", protected_item_count)
+        if not isinstance(force, bool):
+            raise TypeError("force must be a bool")
         normalized_items = tuple(items)
         source_item_count = len(normalized_items)
         if protected_item_count > source_item_count:
@@ -1245,12 +1291,12 @@ class ContextCompactionPlanner:
         soft_limit_tokens = self._limit_tokens(usage.capacity_tokens, self.policy.soft_limit_ratio)
         hard_limit_tokens = self._limit_tokens(usage.capacity_tokens, self.policy.hard_limit_ratio)
         max_summary_tokens = min(self.policy.max_summary_tokens, usage.capacity_tokens)
-        if usage.used_tokens < soft_limit_tokens:
-            decision = ContextCompactionDecision.NOT_NEEDED
-        elif usage.used_tokens < hard_limit_tokens:
+        if usage.used_tokens >= hard_limit_tokens:
+            decision = ContextCompactionDecision.REQUIRED
+        elif usage.used_tokens >= soft_limit_tokens or force:
             decision = ContextCompactionDecision.RECOMMENDED
         else:
-            decision = ContextCompactionDecision.REQUIRED
+            decision = ContextCompactionDecision.NOT_NEEDED
 
         recent_item_count = min(
             self.policy.minimum_recent_items,

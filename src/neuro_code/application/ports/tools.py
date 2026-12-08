@@ -15,6 +15,7 @@ from neuro_code.application.ports.client_terminal import ClientTerminal
 from neuro_code.application.ports.instructions import InstructionContextTracker
 from neuro_code.application.ports.sandbox import LocalProcessSandbox
 from neuro_code.application.ports.skills import SkillContextTracker
+from neuro_code.application.ports.subagent import SubagentTraceSink, ToolProgressSink
 from neuro_code.application.ports.terminal import (
     InteractiveTerminalManager,
     TerminalCreationAuthorization,
@@ -174,6 +175,8 @@ class ToolContext:
     user_interaction: UserInteractionPort | None = None
     interaction_event_sink: InteractionEventSink | None = field(default=None, repr=False)
     web_search_event_sink: HostedWebSearchEventSink | None = field(default=None, repr=False)
+    tool_progress_sink: ToolProgressSink | None = field(default=None, repr=False, kw_only=True)
+    subagent_trace_sink: SubagentTraceSink | None = field(default=None, repr=False, kw_only=True)
     terminal_creation_authorization: TerminalCreationAuthorization | None = field(
         default=None,
         repr=False,

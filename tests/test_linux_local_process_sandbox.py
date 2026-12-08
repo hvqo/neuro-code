@@ -477,5 +477,91 @@ class LinuxBubblewrapLocalProcessSandboxTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(denied.exists())
 
 
+class LinuxBubblewrapTerminateReapingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_terminate_reaps_child_process_after_pidfd_signals_exit(self) -> None:
+        from neuro_code.infrastructure.sandbox.linux_local_process import (
+            _LinuxBubblewrapOwnedLocalProcess,
+        )
+
+        class _FakeProc:
+            pid = 43210
+            returncode: int | None = None
+            stdout = None
+            stderr = None
+
+        class _FakeTree:
+            def __init__(self) -> None:
+                self.process = _FakeProc()
+                self.kill_calls = 0
+                self.wait_calls = 0
+
+            def kill_direct_boundary(self) -> None:
+                self.kill_calls += 1
+
+            async def wait(self) -> int:
+                self.wait_calls += 1
+                self.process.returncode = -9
+                return -9
+
+        class _FakePidfdOps:
+            def __init__(self) -> None:
+                self.signals: list[tuple[int, int]] = []
+
+            def open(self, pid: int) -> int:
+                del pid
+                return 99
+
+            def send_signal(self, pidfd: int, native_signal: int) -> None:
+                self.signals.append((pidfd, int(native_signal)))
+
+            def probe(self) -> None:
+                return
+
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            tree = _FakeTree()
+            ops = _FakePidfdOps()
+            request = SandboxedProcessRequest.shell(
+                "true",
+                purpose=LocalProcessPurpose.BASH,
+                cwd=workspace,
+                sandbox_profile=SandboxProfile.WORKSPACE,
+                filesystem_policy=LocalProcessFilesystemPolicy(
+                    (LocalWorkspaceAccess(workspace, LocalWorkspaceAccessMode.READ_WRITE),)
+                ),
+                network_policy=LocalProcessNetworkPolicy.INHERIT,
+                environment_policy=LocalProcessEnvironmentPolicy(),
+                stdio_mode=LocalProcessStdioMode.CAPTURE,
+                lifecycle=LocalProcessLifecycle(),
+            )
+            owned = _LinuxBubblewrapOwnedLocalProcess(
+                tree,  # type: ignore[arg-type]
+                request,
+                LocalProcessLifecycleCapability.STRONG_DESCENDANT_OWNERSHIP,
+                99,
+                ops,  # type: ignore[arg-type]
+            )
+            with (
+                mock.patch(
+                    "neuro_code.infrastructure.sandbox.linux_local_process.signal.SIGKILL",
+                    9,
+                    create=True,
+                ),
+                mock.patch(
+                    "neuro_code.infrastructure.sandbox.linux_local_process.select.select",
+                    return_value=([99], [], []),
+                ),
+                mock.patch(
+                    "neuro_code.infrastructure.sandbox.linux_local_process.os.close"
+                ) as close_fd,
+            ):
+                await owned.terminate()
+            self.assertEqual(tree.kill_calls, 1)
+            self.assertEqual(tree.wait_calls, 1)
+            self.assertEqual(tree.process.returncode, -9)
+            self.assertEqual(len(ops.signals), 1)
+            close_fd.assert_called_once_with(99)
+
+
 if __name__ == "__main__":
     unittest.main()

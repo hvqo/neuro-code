@@ -62,8 +62,8 @@ class ClipboardOwnershipTests(unittest.IsolatedAsyncioTestCase):
             owned = tuple(app._clipboard_temp_paths)
             self.assertEqual(len(owned), 1)
             self.assertTrue(owned[0].exists())
-            self.assertTrue(any("Clipboard image attached" in e.text for e in app.entries))
-            self.assertFalse(any("Attachment rejected" in e.text for e in app.entries))
+            self.assertTrue(any("Attached clipboard image" in e.text for e in app.entries))
+            self.assertFalse(any("Couldn't attach file" in e.text for e in app.entries))
 
     async def test_oversized_clipboard_image_is_rejected_without_temp_creation(self) -> None:
         reader = _ScriptedClipboardReader(_clipboard_image(MAX_IMAGE_ATTACHMENT_BYTES + 1))
@@ -90,8 +90,8 @@ class ClipboardOwnershipTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertEqual(calls, [])
             self.assertEqual(tuple(app._clipboard_temp_paths), ())
-            self.assertTrue(any("Attachment rejected" in e.text for e in app.entries))
-            self.assertFalse(any("Clipboard image attached" in e.text for e in app.entries))
+            self.assertTrue(any("Couldn't attach file" in e.text for e in app.entries))
+            self.assertFalse(any("Attached clipboard image" in e.text for e in app.entries))
 
     async def test_invalid_clipboard_attachment_does_not_report_success(self) -> None:
         reader = _ScriptedClipboardReader(_clipboard_image())
@@ -113,8 +113,8 @@ class ClipboardOwnershipTests(unittest.IsolatedAsyncioTestCase):
                 await pilot.pause()
                 await pilot.pause()
 
-            self.assertTrue(any("Attachment rejected" in e.text for e in app.entries))
-            self.assertFalse(any("Clipboard image attached" in e.text for e in app.entries))
+            self.assertTrue(any("Couldn't attach file" in e.text for e in app.entries))
+            self.assertFalse(any("Attached clipboard image" in e.text for e in app.entries))
             self.assertEqual(tuple(app._clipboard_temp_paths), ())
 
     async def test_removing_clipboard_attachment_cleans_its_owned_resource(self) -> None:

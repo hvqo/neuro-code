@@ -1383,213 +1383,165 @@ class ProjectMemoryExtractionTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(secret, memory_store.read_memory(project_id, memory.memory_id).content)
             await manager.shutdown()
 
-    async def test_explicit_remember_and_forget_are_deterministic(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            project_id = str(uuid.uuid4())
-            memory_store = FileProjectMemoryStore(Path(temporary))
-            session_store = _SessionStore(
-                project_id,
-                (
-                    Message(
-                        Role.USER,
-                        "Remember: The ownership rule exists because projects span sessions.",
-                    ),
-                    Message(Role.ASSISTANT, "I will keep that project context."),
-                ),
-            )
-            provider = _ScriptedProvider()
-            manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
-            manager.schedule("session-one", project_id, provider)
-            await self._wait_for_manager(manager)
-            self.assertEqual(manager.outcomes[-1].status, ProjectMemoryExtractionStatus.SAVED)
-            memory = memory_store.load_snapshot(project_id).memories[0]
-            self.assertEqual(memory.origin_session_id, "session-one")
-            self.assertEqual(provider.calls, 0)
-
-            session_store.append(
-                Message(
-                    Role.USER,
-                    "Forget about the ownership rule exists because projects span sessions.",
-                ),
-                Message(Role.ASSISTANT, "Removed."),
-            )
-            manager.schedule("session-one", project_id, provider)
-            await self._wait_for_manager(manager)
-            self.assertEqual(manager.outcomes[-1].status, ProjectMemoryExtractionStatus.FORGOTTEN)
-            self.assertEqual(memory_store.load_snapshot(project_id).memories, ())
-            self.assertEqual(provider.calls, 0)
-            await manager.shutdown()
-
-    async def test_explicit_remember_storage_failure_does_not_advance_cursor(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            project_id = str(uuid.uuid4())
-            memory_store = FileProjectMemoryStore(Path(temporary))
-            session_store = _SessionStore(
-                project_id,
-                (
-                    Message(
-                        Role.USER,
-                        "Remember: The provider decision needs an auditable local rationale.",
-                    ),
-                    Message(Role.ASSISTANT, "The save may fail, so keep the transcript retryable."),
-                ),
-            )
-            provider = _ScriptedProvider()
-            manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
-
-            with patch(
-                "neuro_code.infrastructure.persistence.project_memory_files."
-                "FileProjectMemoryStore.upsert_memory",
-                side_effect=SessionError("storage is unavailable"),
-            ):
-                manager.schedule("session-one", project_id, provider)
-                await self._wait_for_manager(manager)
-
-            self.assertEqual(
-                manager.outcomes[-1].status,
-                ProjectMemoryExtractionStatus.STORAGE_FAILED,
-            )
-            snapshot = memory_store.load_snapshot(project_id)
-            self.assertEqual(snapshot.memories, ())
-            self.assertEqual(snapshot.cursors, ())
-            self.assertEqual(provider.calls, 0)
-            await manager.shutdown()
-
-    async def test_direct_memory_types_and_forget_content_matching_are_stable(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            project_id = str(uuid.uuid4())
-            memory_store = FileProjectMemoryStore(Path(temporary))
-            body_match = _memory(
-                project_id,
-                name="Network isolation choice",
-                content="The offline isolation boundary keeps local data private.",
-            )
-            memory_store.upsert_memory(project_id, body_match)
-            session_store = _SessionStore(
-                project_id,
-                (
-                    Message(Role.USER, "Remember: I prefer concise implementation reviews."),
-                    Message(Role.USER, "Remember: I am a data-science undergraduate."),
-                ),
-            )
-            provider = _ScriptedProvider()
-            manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
-
-            manager.schedule("session-one", project_id, provider)
-            await self._wait_for_manager(manager)
-            self.assertEqual(manager.outcomes[-1].status, ProjectMemoryExtractionStatus.SAVED)
-            typed_memories = memory_store.load_snapshot(project_id).memories
-            self.assertEqual(
-                {item.type for item in typed_memories},
-                {ProjectMemoryType.PROJECT, ProjectMemoryType.FEEDBACK, ProjectMemoryType.USER},
-            )
-
-            session_store.append(Message(Role.USER, "Forget the offline isolation boundary."))
-            manager.schedule("session-one", project_id, provider)
-            await self._wait_for_manager(manager)
-            self.assertEqual(manager.outcomes[-1].status, ProjectMemoryExtractionStatus.FORGOTTEN)
-            remaining = memory_store.load_snapshot(project_id).memories
-            self.assertNotIn(body_match.metadata.memory_id, {item.memory_id for item in remaining})
-            remaining_ids = {item.memory_id for item in remaining}
-
-            session_store.append(Message(Role.USER, "Forget a nonexistent deployment constraint."))
-            manager.schedule("session-one", project_id, provider)
-            await self._wait_for_manager(manager)
-            self.assertEqual(
-                manager.outcomes[-1].status,
-                ProjectMemoryExtractionStatus.FORGET_NOT_FOUND,
-            )
-            self.assertEqual(
-                {item.memory_id for item in memory_store.load_snapshot(project_id).memories},
-                remaining_ids,
-            )
-            self.assertEqual(provider.calls, 0)
-            await manager.shutdown()
-
-    async def test_direct_remember_does_not_skip_following_project_facts(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            project_id = str(uuid.uuid4())
-            memory_store = FileProjectMemoryStore(Path(temporary))
-            session_store = _SessionStore(
-                project_id,
-                (
-                    Message(Role.USER, "Remember: The release needs two-person approval."),
-                    Message(Role.ASSISTANT, "I will keep that explicit constraint."),
-                    Message(
-                        Role.USER, "The migration stays reversible because rollback is required."
-                    ),
-                    Message(
-                        Role.ASSISTANT, "That rationale should remain available across sessions."
-                    ),
-                ),
-            )
-            provider = _ScriptedProvider(
-                (_candidate("Reversible migration", "Rollback is required for the migration."),)
-            )
-            manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
-
-            manager.schedule("session-one", project_id, provider)
-            await self._wait_for_manager(manager)
-
-            memories = memory_store.load_snapshot(project_id).memories
-            self.assertEqual(len(memories), 2)
-            self.assertEqual(provider.calls, 1)
-            self.assertEqual(
-                memory_store.load_snapshot(project_id).cursors[0].item_count,
-                len(session_store.items),
-            )
-            self.assertTrue(
-                any(
-                    memory_store.read_memory(project_id, item.memory_id).content
-                    == "The release needs two-person approval."
-                    for item in memories
-                )
-            )
-            await manager.shutdown()
-
-    async def test_direct_operation_budget_leaves_unprocessed_suffix_for_next_schedule(
+    async def test_remember_and_forget_prose_goes_through_llm_extractor_without_regex_hijack(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             project_id = str(uuid.uuid4())
             memory_store = FileProjectMemoryStore(Path(temporary))
+            existing = _memory(
+                project_id,
+                name="Release process",
+                content="Releases require two-person review.",
+            )
+            memory_store.upsert_memory(project_id, existing)
             session_store = _SessionStore(
                 project_id,
-                tuple(
-                    Message(Role.USER, f"Remember: Decision {index} has a durable reason.")
-                    for index in range(MAX_EXTRACTION_MEMORIES + 1)
+                (
+                    Message(
+                        Role.USER,
+                        "Remember to check edge cases in parser.py before merging this diff.",
+                    ),
+                    Message(Role.ASSISTANT, "Checked parser.py."),
+                    Message(
+                        Role.USER,
+                        "Forget the previous patch and rewrite foo.py from scratch.",
+                    ),
+                    Message(Role.ASSISTANT, "Rewrote foo.py."),
                 ),
             )
-            provider = _ScriptedProvider()
+            provider = _ScriptedProvider(('{"memories":[]}',))
             manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
+            manager.schedule("session-one", project_id, provider)
+            await self._wait_for_manager(manager)
 
+            self.assertEqual(manager.outcomes[-1].status, ProjectMemoryExtractionStatus.NO_OP)
+            self.assertEqual(provider.calls, 1)
+            # Existing memory untouched and ordinary prompts were not hijacked into memory.
+            remaining = memory_store.load_snapshot(project_id).memories
+            self.assertEqual([item.memory_id for item in remaining], [existing.metadata.memory_id])
+            await manager.shutdown()
+
+    async def test_markdown_fenced_json_and_many_text_deltas_extract_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project_id = str(uuid.uuid4())
+            memory_store = FileProjectMemoryStore(Path(temporary))
+            session_store = _SessionStore(
+                project_id,
+                (
+                    Message(
+                        Role.USER,
+                        "We standardized on SQLite WAL enabled once at startup for durability.",
+                    ),
+                    Message(Role.ASSISTANT, "Noted."),
+                ),
+            )
+            fenced = (
+                "```json\n"
+                + _candidate(
+                    "SQLite WAL decision",
+                    "Enable SQLite WAL journal mode once during initialization rather than per query "
+                    "so concurrent readers stay fast and schema checks stay predictable.",
+                )
+                + "\n```"
+            )
+            # Stream one character per delta (> MAX_EXTRACTION_EVENTS non-empty deltas).
+            deltas = tuple(ModelTextDelta(ch) for ch in fenced)
+            self.assertGreater(len(deltas), MAX_EXTRACTION_EVENTS)
+            provider = _EventProvider((*deltas, ModelCompleted("stop")))
+            manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
+            manager.schedule("session-one", project_id, provider)
+            await self._wait_for_manager(manager)
+
+            self.assertEqual(manager.outcomes[-1].status, ProjectMemoryExtractionStatus.SAVED)
+            memories = memory_store.load_snapshot(project_id).memories
+            self.assertEqual([item.name for item in memories], ["SQLite WAL decision"])
+            await manager.shutdown()
+
+    async def test_oversized_single_message_truncates_and_advances_cursor(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project_id = str(uuid.uuid4())
+            memory_store = FileProjectMemoryStore(Path(temporary))
+            huge_message = "Durable project rationale: " + (
+                "x" * (MAX_EXTRACTION_PROMPT_BYTES + 4096)
+            )
+            session_store = _SessionStore(
+                project_id,
+                (
+                    Message(Role.USER, huge_message),
+                    Message(Role.USER, "Second turn with another durable project decision."),
+                ),
+            )
+            provider = _ScriptedProvider(
+                (
+                    _candidate("Truncated fact", "Captured from oversized message."),
+                    _candidate("Second decision", "Captured after cursor advanced."),
+                )
+            )
+            manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
             manager.schedule("session-one", project_id, provider)
             await self._wait_for_manager(manager)
 
             first_snapshot = memory_store.load_snapshot(project_id)
-            self.assertEqual(len(first_snapshot.memories), MAX_EXTRACTION_MEMORIES)
-            self.assertEqual(first_snapshot.cursors[0].item_count, MAX_EXTRACTION_MEMORIES)
-            self.assertEqual(
-                manager.outcomes[-1].status, ProjectMemoryExtractionStatus.MEMORY_LIMIT
-            )
+            self.assertEqual(first_snapshot.cursors[0].item_count, 1)
+            self.assertEqual(len(first_snapshot.memories), 1)
+            self.assertIn("...[truncated]", provider.contexts[0].messages[-1].content)
 
             manager.schedule("session-one", project_id, provider)
             await self._wait_for_manager(manager)
             second_snapshot = memory_store.load_snapshot(project_id)
-            self.assertEqual(len(second_snapshot.memories), MAX_EXTRACTION_MEMORIES + 1)
-            self.assertEqual(
-                second_snapshot.cursors[0].item_count,
-                len(session_store.items),
-            )
+            self.assertEqual(second_snapshot.cursors[0].item_count, 2)
+            self.assertEqual(len(second_snapshot.memories), 2)
+            await manager.shutdown()
 
+    async def test_in_place_updates_do_not_falsely_trip_100_entry_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            project_id = str(uuid.uuid4())
+            memory_store = FileProjectMemoryStore(Path(temporary))
+            existing_ids: list[str] = []
+            for index in range(99):
+                entry = _memory(
+                    project_id,
+                    name=f"Memory {index}",
+                    content=f"Body {index}",
+                )
+                memory_store.upsert_memory(project_id, entry)
+                existing_ids.append(entry.metadata.memory_id)
+            session_store = _SessionStore(
+                project_id,
+                (
+                    Message(
+                        Role.USER, "Update memory 0 and add one final hundredth project decision."
+                    ),
+                ),
+            )
+            payload = json.dumps(
+                {
+                    "memories": [
+                        {
+                            "id": existing_ids[0],
+                            "name": "Memory 0",
+                            "description": "Why: refresh. How to apply: check latest.",
+                            "type": "project",
+                            "content": "Updated body 0",
+                        },
+                        {
+                            "id": None,
+                            "name": "Memory 99",
+                            "description": "Why: hundredth entry. How to apply: use it.",
+                            "type": "project",
+                            "content": "Body 99",
+                        },
+                    ]
+                }
+            )
+            provider = _ScriptedProvider((payload,))
+            manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
             manager.schedule("session-one", project_id, provider)
             await self._wait_for_manager(manager)
-            final_snapshot = memory_store.load_snapshot(project_id)
-            self.assertEqual(
-                {item.memory_id for item in final_snapshot.memories},
-                {item.memory_id for item in second_snapshot.memories},
-            )
-            self.assertEqual(provider.calls, 0)
+
+            self.assertEqual(manager.outcomes[-1].status, ProjectMemoryExtractionStatus.SAVED)
+            self.assertEqual(len(memory_store.load_snapshot(project_id).memories), 100)
             await manager.shutdown()
 
     async def test_prompt_budget_batches_complete_messages_without_losing_suffix(self) -> None:
@@ -1650,38 +1602,151 @@ class ProjectMemoryExtractionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(provider.calls, 2)
             await manager.shutdown()
 
-    async def test_ambiguous_explicit_forget_preserves_all_matching_memories(self) -> None:
+    async def test_composition_end_to_end_extracts_and_recalls_across_sessions(self) -> None:
+        from neuro_code.application.ports.configuration import AppConfig, ProviderProfile
+        from neuro_code.application.ports.model import ModelCapability, ModelCapabilitySet
+        from neuro_code.application.settings import ApplicationSettings
+        from neuro_code.bootstrap.composition import ApplicationComposition
+        from neuro_code.domain.conversation.prompt_continuity import ModelRequestSource
+        from neuro_code.domain.sandbox import SandboxProfile
+
+        class _EndToEndProvider:
+            provider_name = "fixture"
+            model_name = "fixture-model"
+            context_affinity = None
+            capabilities = ModelCapabilitySet.from_supported(ModelCapability.FUNCTION_TOOLS)
+
+            def __init__(self) -> None:
+                self.normal_contexts: list[ModelContext] = []
+                self.extraction_calls = 0
+                self.recalled_tool_output: str | None = None
+
+            async def stream(
+                self,
+                context: ModelContext,
+                tools: tuple[ToolDefinition, ...],
+                *,
+                tool_policy: ModelToolPolicy = ModelToolPolicy.ALLOWED,
+            ):
+                if context.request_source is ModelRequestSource.PROJECT_MEMORY_EXTRACTION:
+                    self.extraction_calls += 1
+                    yield ModelCompleted(
+                        "stop",
+                        response_text=_candidate(
+                            "Release freeze rule",
+                            "Production releases freeze every Friday at 17:00 UTC.",
+                        ),
+                    )
+                    return
+                self.normal_contexts.append(context)
+                memory_index = next(
+                    (
+                        msg.content
+                        for msg in context.messages
+                        if isinstance(msg, Message)
+                        and msg.synthetic_reason is SyntheticReason.PROJECT_MEMORY_INDEX
+                    ),
+                    None,
+                )
+                tool_results = [
+                    msg.content
+                    for msg in context.messages
+                    if isinstance(msg, Message) and msg.role is Role.TOOL
+                ]
+                if tool_results:
+                    self.recalled_tool_output = tool_results[-1]
+                    yield ModelTextDelta("recalled")
+                    yield ModelCompleted("stop")
+                    return
+                if memory_index is not None and any(t.name == "read_project_memory" for t in tools):
+                    import re as _re
+
+                    match = _re.search(r"mem-[0-9a-f]{32}", memory_index)
+                    assert match is not None
+                    yield ModelToolCall(
+                        ToolCall("call-mem-1", "read_project_memory", {"memory_id": match.group(0)})
+                    )
+                    yield ModelCompleted("tool_use")
+                    return
+                yield ModelTextDelta("stored rationale")
+                yield ModelCompleted("stop")
+
         with tempfile.TemporaryDirectory() as temporary:
-            project_id = str(uuid.uuid4())
-            memory_store = FileProjectMemoryStore(Path(temporary))
-            first = _memory(project_id, name="Ownership boundary alpha")
-            second = _memory(project_id, name="Ownership boundary beta")
-            memory_store.upsert_memory(project_id, first)
-            memory_store.upsert_memory(project_id, second)
-            session_store = _SessionStore(
-                project_id,
-                (
-                    Message(Role.USER, "Forget ownership boundary."),
-                    Message(Role.ASSISTANT, "I need a more specific identity."),
-                ),
+            root = Path(temporary)
+            workspace = root / "repo"
+            workspace.mkdir()
+            provider = _EndToEndProvider()
+            config = AppConfig(
+                cwd=workspace,
+                state_dir=root / "state",
+                providers={
+                    "fixture": ProviderProfile(
+                        name="fixture",
+                        protocol="openai-chat",
+                        model="fixture-model",
+                        base_url="https://api.example.invalid/v1",
+                        api_key_env="FIXTURE_KEY",
+                    )
+                },
+                default_provider="fixture",
+                selected_provider="fixture",
+                sandbox_profile=SandboxProfile.OFF,
             )
-            provider = _ScriptedProvider()
-            manager = ProjectMemoryExtractionManager(session_store, memory_store)  # type: ignore[arg-type]
+            from neuro_code.bootstrap.factories import _default_background_supervisor_factory
 
-            manager.schedule("session-one", project_id, provider)
-            await self._wait_for_manager(manager)
+            store = SqliteSessionStore(config.state_dir / "sessions.db")
+            await store.initialize()
+            composition = ApplicationComposition(
+                config=config,
+                settings=ApplicationSettings(),
+                store=store,
+                background_tasks=_default_background_supervisor_factory(),
+                provider_factory=lambda _cfg, _failover: provider,  # type: ignore[arg-type,return-value]
+                workspace_change_observer_factory=EmptyWorkspaceChangeObserver,
+            )
+            try:
+                project = await composition.store.create_project("demo-project", str(workspace))
 
-            self.assertEqual(
-                manager.outcomes[-1].status,
-                ProjectMemoryExtractionStatus.FORGET_AMBIGUOUS,
-            )
-            remaining = memory_store.load_snapshot(project_id).memories
-            self.assertEqual(
-                {item.memory_id for item in remaining},
-                {first.metadata.memory_id, second.metadata.memory_id},
-            )
-            self.assertEqual(provider.calls, 0)
-            await manager.shutdown()
+                # Session 1: create session, assign to project, resume & run turn -> triggers extraction!
+                session_id = await composition.store.create_session(
+                    str(workspace),
+                    "fixture",
+                    "fixture-model",
+                )
+                await composition.store.assign_session_project(session_id, project.id)
+                binding1 = await composition.create_binding(resume_id=session_id)
+                try:
+                    turn = await binding1.runner.run(
+                        "Our release policy is that production releases freeze every Friday at 17:00 UTC."
+                    )
+                    assert turn.outcome is not None
+                    self.assertIs(turn.outcome.status, AgentExecutionStatus.COMPLETED)
+                    await asyncio.wait_for(
+                        composition.project_memory_extractions._queue.join(),
+                        timeout=5.0,
+                    )
+                    self.assertGreaterEqual(provider.extraction_calls, 1)
+                finally:
+                    await binding1.close()
+
+                # Session 2 on the same project recalls MEMORY.md index AND calls read_project_memory!
+                session2_id = await composition.store.create_session(
+                    str(workspace),
+                    "fixture",
+                    "fixture-model",
+                )
+                await composition.store.assign_session_project(session2_id, project.id)
+                binding2 = await composition.create_binding(resume_id=session2_id)
+                try:
+                    recalled = await binding2.runner.run("What is our release freeze rule?")
+                    self.assertEqual(recalled.response, "recalled")
+                    self.assertIsNotNone(provider.recalled_tool_output)
+                    assert provider.recalled_tool_output is not None
+                    self.assertIn("Friday at 17:00 UTC", provider.recalled_tool_output)
+                finally:
+                    await binding2.close()
+            finally:
+                await composition.close()
 
     async def test_unassigned_scope_provider_failure_and_input_limit_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

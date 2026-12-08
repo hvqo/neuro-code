@@ -16,7 +16,6 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
 
-from neuro_code.application.ports.execution_observation import observed_model_stream
 from neuro_code.application.ports.model import ModelProvider, ModelToolPolicy
 from neuro_code.application.ports.project_memory import ProjectMemoryStore
 from neuro_code.application.ports.storage import SessionStore
@@ -35,14 +34,13 @@ from neuro_code.domain.conversation.events import (
 from neuro_code.domain.conversation.messages import Message, Role
 from neuro_code.domain.conversation.prompt_continuity import ModelRequestSource
 from neuro_code.domain.memory import (
-    MAX_PROJECT_MEMORY_CONTENT_BYTES,
     MAX_PROJECT_MEMORY_DESCRIPTION_CHARS,
-    MAX_PROJECT_MEMORY_NAME_CHARS,
     ProjectMemory,
     ProjectMemoryCursor,
     ProjectMemoryMetadata,
     ProjectMemoryType,
 )
+from neuro_code.shared.async_utils import run_blocking
 from neuro_code.shared.errors import ProviderError, SessionError
 from neuro_code.shared.redaction import redact_sensitive_text
 
@@ -58,20 +56,33 @@ MAX_EXTRACTION_SECONDS = 20
 MAX_EXTRACTION_MEMORIES = 4
 MAX_MANIFEST_PROMPT_ENTRIES = 24
 MAX_PROJECT_MEMORY_PROJECT_LOCKS = 256
+_MAX_PROJECT_MEMORIES = 100
+_TRUNCATION_MARKER = "\n...[truncated]"
 
-_REMEMBER_PATTERNS = (
-    re.compile(r"^\s*(?:please\s+)?remember(?:\s+that)?\s*[:\uFF1A]?\s+(.+)\s*$", re.I | re.S),
-    re.compile(r"^\s*(?:please\s+)?(?:记住|记下|记一下)\s*[\uFF1A:,\uFF0C]?\s*(.+)\s*$", re.S),
-)
-_FORGET_PATTERNS = (
-    re.compile(
-        r"^\s*(?:please\s+)?forget(?:\s+(?:what\s+i\s+said\s+about|that))?\s+(.+)\s*$", re.I | re.S
-    ),
-    re.compile(
-        r"^\s*(?:please\s+)?(?:忘记|忘掉|删除记忆)\s*(?:关于)?\s*[\uFF1A:,\uFF0C]?\s*(.+)\s*$", re.S
-    ),
-)
 _WORD = re.compile(r"[\w\u3400-\u9fff]+", re.UNICODE)
+
+
+def _strip_json_code_fence(text: str) -> str:
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    lines = stripped.splitlines()
+    if len(lines) >= 2 and lines[0].startswith("```") and lines[-1].strip() == "```":
+        return "\n".join(lines[1:-1]).strip()
+    return stripped
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    if max_bytes <= 0:
+        return ""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    marker_bytes = _TRUNCATION_MARKER.encode("utf-8")
+    if max_bytes <= len(marker_bytes):
+        return encoded[:max_bytes].decode("utf-8", errors="ignore")
+    keep = encoded[: max_bytes - len(marker_bytes)].decode("utf-8", errors="ignore").rstrip()
+    return f"{keep}{_TRUNCATION_MARKER}"
 
 
 class ProjectMemoryExtractionStatus(StrEnum):
@@ -83,9 +94,6 @@ class ProjectMemoryExtractionStatus(StrEnum):
     NO_NEW_ITEMS = "no_new_items"
     NO_OP = "no_op"
     SAVED = "saved"
-    FORGOTTEN = "forgotten"
-    FORGET_NOT_FOUND = "forget_not_found"
-    FORGET_AMBIGUOUS = "forget_ambiguous"
     INPUT_LIMIT = "input_limit"
     MEMORY_LIMIT = "memory_limit"
     INVALID_OUTPUT = "invalid_output"
@@ -122,10 +130,8 @@ class ProjectMemoryExtractionManager:
     class _ConsumablePrefix:
         end: int
         model_messages: tuple[Message, ...]
-        direct_messages: tuple[Message, ...]
         prompt: str | None
         stopped_for_prompt_limit: bool = False
-        stopped_for_direct_limit: bool = False
 
     __slots__ = (
         "_closed",
@@ -323,7 +329,7 @@ class ProjectMemoryExtractionManager:
                 status,
                 error_type=type(error).__name__,
             )
-        snapshot = self._memory_store.load_snapshot(job.project_id)
+        snapshot = await run_blocking(self._memory_store.load_snapshot, job.project_id)
         cursor = next(
             (item for item in snapshot.cursors if item.session_id == job.session_id), None
         )
@@ -373,18 +379,7 @@ class ProjectMemoryExtractionManager:
                     job.session_id, job.project_id, ProjectMemoryExtractionStatus.SCOPE_CHANGED
                 )
 
-            direct_outcome = self._apply_direct_memory_requests(
-                job.project_id,
-                job.session_id,
-                prefix.direct_messages,
-                snapshot.memories,
-            )
-            if direct_outcome is not None and direct_outcome.status in {
-                ProjectMemoryExtractionStatus.STORAGE_FAILED,
-            }:
-                return direct_outcome
-
-            current = self._memory_store.load_snapshot(job.project_id)
+            current = await run_blocking(self._memory_store.load_snapshot, job.project_id)
             try:
                 validated = self._prepare_memories(
                     job.project_id,
@@ -400,9 +395,13 @@ class ProjectMemoryExtractionManager:
                 return ProjectMemoryExtractionOutcome(
                     job.session_id, job.project_id, ProjectMemoryExtractionStatus.MEMORY_LIMIT
                 )
-            for memory in validated:
-                self._memory_store.upsert_memory(job.project_id, memory)
-            self._save_cursor(job, items, prefix.end)
+            await run_blocking(
+                self._persist_extracted_memories,
+                job,
+                validated,
+                items,
+                prefix.end,
+            )
         except SessionError as error:
             return ProjectMemoryExtractionOutcome(
                 job.session_id,
@@ -411,45 +410,35 @@ class ProjectMemoryExtractionManager:
                 error_type=type(error).__name__,
             )
 
-        if prefix.stopped_for_direct_limit:
-            return ProjectMemoryExtractionOutcome(
-                job.session_id,
-                job.project_id,
-                ProjectMemoryExtractionStatus.MEMORY_LIMIT,
-                len(validated) + (0 if direct_outcome is None else direct_outcome.memory_count),
-            )
         if prefix.stopped_for_prompt_limit:
             return ProjectMemoryExtractionOutcome(
                 job.session_id,
                 job.project_id,
                 ProjectMemoryExtractionStatus.INPUT_LIMIT,
-                len(validated) + (0 if direct_outcome is None else direct_outcome.memory_count),
+                len(validated),
             )
-        if direct_outcome is not None and direct_outcome.status in {
-            ProjectMemoryExtractionStatus.MEMORY_LIMIT,
-            ProjectMemoryExtractionStatus.FORGET_AMBIGUOUS,
-            ProjectMemoryExtractionStatus.FORGET_NOT_FOUND,
-        }:
-            return ProjectMemoryExtractionOutcome(
-                job.session_id,
-                job.project_id,
-                direct_outcome.status,
-                len(validated) + direct_outcome.memory_count,
-            )
-        if not eligible and direct_outcome is not None:
-            return direct_outcome
-        if validated:
-            status = ProjectMemoryExtractionStatus.SAVED
-        elif direct_outcome is not None:
-            status = direct_outcome.status
-        else:
-            status = ProjectMemoryExtractionStatus.NO_OP
+        status = (
+            ProjectMemoryExtractionStatus.SAVED
+            if validated
+            else ProjectMemoryExtractionStatus.NO_OP
+        )
         return ProjectMemoryExtractionOutcome(
             job.session_id,
             job.project_id,
             status,
-            len(validated) + (0 if direct_outcome is None else direct_outcome.memory_count),
+            len(validated),
         )
+
+    def _persist_extracted_memories(
+        self,
+        job: _ExtractionJob,
+        memories: tuple[ProjectMemory, ...],
+        items: tuple[Any, ...],
+        end: int,
+    ) -> None:
+        for memory in memories:
+            self._memory_store.upsert_memory(job.project_id, memory)
+        self._save_cursor(job, items, end)
 
     def _select_consumable_prefix(
         self,
@@ -459,8 +448,6 @@ class ProjectMemoryExtractionManager:
     ) -> _ConsumablePrefix:
         end = min(len(items), start + MAX_EXTRACTION_ITEMS)
         model_messages: list[Message] = []
-        direct_messages: list[Message] = []
-        direct_count = 0
         prompt: str | None = None
         for index in range(start, end):
             item = items[index]
@@ -470,36 +457,67 @@ class ProjectMemoryExtractionManager:
                 or item.role not in {Role.USER, Role.ASSISTANT}
             ):
                 continue
-            if item.role is Role.USER and self._direct_memory_operation(item) is not None:
-                if direct_count >= MAX_EXTRACTION_MEMORIES:
-                    return self._ConsumablePrefix(
-                        index,
-                        tuple(model_messages),
-                        tuple(direct_messages),
-                        prompt,
-                        stopped_for_direct_limit=True,
-                    )
-                direct_count += 1
-                direct_messages.append(item)
-                continue
             candidate = (*model_messages, item)
             try:
                 prompt = self._build_prompt(memories, candidate)
             except ValueError:
+                if model_messages:
+                    return self._ConsumablePrefix(
+                        index,
+                        tuple(model_messages),
+                        prompt,
+                        stopped_for_prompt_limit=True,
+                    )
+                # Single oversized message at head of queue: truncate cleanly so
+                # extraction never head-of-line blocks the session cursor forever.
+                truncated = self._fit_single_message(memories, item)
+                if truncated is None:
+                    return self._ConsumablePrefix(
+                        index + 1,
+                        (),
+                        None,
+                        stopped_for_prompt_limit=True,
+                    )
+                truncated_message, truncated_prompt = truncated
                 return self._ConsumablePrefix(
-                    index,
-                    tuple(model_messages),
-                    tuple(direct_messages),
-                    prompt,
-                    stopped_for_prompt_limit=True,
+                    index + 1,
+                    (truncated_message,),
+                    truncated_prompt,
+                    stopped_for_prompt_limit=index + 1 < end,
                 )
             model_messages.append(item)
         return self._ConsumablePrefix(
             end,
             tuple(model_messages),
-            tuple(direct_messages),
             prompt,
         )
+
+    def _fit_single_message(
+        self,
+        memories: tuple[ProjectMemoryMetadata, ...],
+        message: Message,
+    ) -> tuple[Message, str] | None:
+        try:
+            base_prompt = self._build_prompt(memories, ())
+        except ValueError:
+            return None
+        prefix_bytes = len(f"\n\n[{message.role.value} data]\n".encode())
+        available = MAX_EXTRACTION_PROMPT_BYTES - len(base_prompt.encode("utf-8")) - prefix_bytes
+        if available <= 0:
+            return None
+        redacted = redact_sensitive_text(
+            message.model_content(),
+            explicit_values=self._redaction_values,
+        ).strip()
+        truncated_text = _truncate_utf8(redacted, available)
+        if not truncated_text:
+            return None
+        candidate_message = Message(message.role, truncated_text)
+        try:
+            prompt = self._build_prompt(memories, (candidate_message,))
+        except ValueError:
+            return None
+        return candidate_message, prompt
 
     async def _generate(self, provider: ModelProvider, prompt: str) -> list[dict[str, Any]]:
         trajectory_enabled = prompt_trajectory_opted_in()
@@ -518,14 +536,14 @@ class ProjectMemoryExtractionManager:
         text_parts: list[str] = []
         byte_count = 0
         completion: ModelCompleted | None = None
-        event_count = 0
-        async for event in observed_model_stream(
-            provider, context, (), tool_policy=ModelToolPolicy.DISABLED
-        ):
-            event_count += 1
-            if event_count > MAX_EXTRACTION_EVENTS:
-                raise ProviderError("Project Memory extraction exceeded its event limit")
+        non_content_events = 0
+        async for event in provider.stream(context, (), tool_policy=ModelToolPolicy.DISABLED):
             if isinstance(event, ModelTextDelta):
+                if not event.text:
+                    non_content_events += 1
+                    if non_content_events > MAX_EXTRACTION_EVENTS:
+                        raise ProviderError("Project Memory extraction exceeded its event limit")
+                    continue
                 byte_count += len(event.text.encode("utf-8"))
                 if byte_count > MAX_EXTRACTION_OUTPUT_BYTES:
                     raise ProviderError("Project Memory extraction exceeded its output limit")
@@ -545,6 +563,10 @@ class ProjectMemoryExtractionManager:
                 if completion is not None:
                     raise ProviderError("Project Memory extraction returned multiple completions")
                 completion = event
+            else:
+                non_content_events += 1
+                if non_content_events > MAX_EXTRACTION_EVENTS:
+                    raise ProviderError("Project Memory extraction exceeded its event limit")
         if completion is None:
             raise ProviderError("Project Memory extraction provider returned no completion")
         response = completion.response_text
@@ -555,8 +577,9 @@ class ProjectMemoryExtractionManager:
             or len(response.encode("utf-8")) > MAX_EXTRACTION_OUTPUT_BYTES
         ):
             raise ValueError("Project Memory extraction returned invalid output")
+        cleaned_response = _strip_json_code_fence(response)
         try:
-            payload = json.loads(response)
+            payload = json.loads(cleaned_response)
         except json.JSONDecodeError as error:
             raise ValueError("Project Memory extraction returned invalid JSON") from error
         if not isinstance(payload, dict) or set(payload) != {"memories"}:
@@ -575,6 +598,7 @@ class ProjectMemoryExtractionManager:
         existing: tuple[ProjectMemoryMetadata, ...],
         candidates: list[dict[str, Any]],
     ) -> tuple[ProjectMemory, ...]:
+        del project_id
         prepared: list[ProjectMemory] = []
         known = {item.memory_id: item for item in existing}
         used_names = {self._normalize(item.name): item for item in existing}
@@ -615,161 +639,12 @@ class ProjectMemoryExtractionManager:
                 updated_session_id=session_id if previous else None,
             )
             memory = ProjectMemory(metadata, content)
-            if previous is None and len(existing) + len(prepared) >= 100:
+            if previous is None and len(known) >= _MAX_PROJECT_MEMORIES:
                 raise SessionError("project memory entry limit reached")
             prepared.append(memory)
             known[memory_id] = metadata
             used_names[normalized_name] = metadata
         return tuple(prepared)
-
-    def _apply_direct_memory_requests(
-        self,
-        project_id: str,
-        session_id: str,
-        messages: tuple[Message, ...],
-        existing: tuple[ProjectMemoryMetadata, ...],
-    ) -> ProjectMemoryExtractionOutcome | None:
-        operations: list[tuple[str, str]] = []
-        for message in messages:
-            parsed = self._direct_memory_operation(message)
-            if parsed is not None:
-                operations.append(parsed)
-        if not operations:
-            return None
-        count = 0
-        statuses: list[ProjectMemoryExtractionStatus] = []
-        try:
-            for operation, content in operations:
-                if operation == "remember":
-                    if len(content.encode("utf-8")) > MAX_PROJECT_MEMORY_CONTENT_BYTES:
-                        statuses.append(ProjectMemoryExtractionStatus.MEMORY_LIMIT)
-                        continue
-                    self._remember_direct(project_id, session_id, content)
-                    count += 1
-                    statuses.append(ProjectMemoryExtractionStatus.SAVED)
-                    continue
-                current = self._memory_store.load_snapshot(project_id)
-                candidates = self._find_forget_matches(project_id, current.memories, content)
-                if not candidates:
-                    statuses.append(ProjectMemoryExtractionStatus.FORGET_NOT_FOUND)
-                elif len(candidates) != 1:
-                    statuses.append(ProjectMemoryExtractionStatus.FORGET_AMBIGUOUS)
-                else:
-                    count += int(
-                        self._memory_store.delete_memory(project_id, candidates[0].memory_id)
-                    )
-                    statuses.append(ProjectMemoryExtractionStatus.FORGOTTEN)
-        except SessionError as error:
-            status = (
-                ProjectMemoryExtractionStatus.MEMORY_LIMIT
-                if "limit" in str(error).casefold()
-                else ProjectMemoryExtractionStatus.STORAGE_FAILED
-            )
-            return ProjectMemoryExtractionOutcome(
-                session_id, project_id, status, error_type=type(error).__name__
-            )
-        status = next(
-            (
-                item
-                for item in (
-                    ProjectMemoryExtractionStatus.MEMORY_LIMIT,
-                    ProjectMemoryExtractionStatus.FORGET_AMBIGUOUS,
-                    ProjectMemoryExtractionStatus.FORGET_NOT_FOUND,
-                )
-                if item in statuses
-            ),
-            statuses[-1],
-        )
-        return ProjectMemoryExtractionOutcome(session_id, project_id, status, count)
-
-    def _direct_memory_operation(self, message: Message) -> tuple[str, str] | None:
-        if message.role is not Role.USER or message.synthetic_reason is not None:
-            return None
-        text = redact_sensitive_text(
-            message.model_content(),
-            explicit_values=self._redaction_values,
-        )
-        remember = self._capture(_REMEMBER_PATTERNS, text)
-        if remember is not None:
-            return "remember", remember
-        forget = self._capture(_FORGET_PATTERNS, text)
-        if forget is not None:
-            return "forget", forget
-        return None
-
-    def _remember_direct(self, project_id: str, session_id: str, content: str) -> None:
-        snapshot = self._memory_store.load_snapshot(project_id)
-        first_line = next((line.strip() for line in content.splitlines() if line.strip()), content)
-        name = " ".join(first_line.split())[:MAX_PROJECT_MEMORY_NAME_CHARS].strip()
-        lowered = content.casefold()
-        if any(
-            marker in lowered
-            for marker in ("i prefer", "please always", "我希望", "我偏好", "以后请")
-        ):
-            memory_type = ProjectMemoryType.FEEDBACK
-        elif any(
-            marker in lowered for marker in ("i am ", "i'm ", "my background", "我是", "我在")
-        ):
-            memory_type = ProjectMemoryType.USER
-        else:
-            memory_type = ProjectMemoryType.PROJECT
-        description = (
-            f"Why: the user explicitly asked to retain this project context. How to apply: {name}"
-        )
-        previous = next(
-            (
-                item
-                for item in snapshot.memories
-                if self._normalize(item.name) == self._normalize(name)
-            ),
-            None,
-        )
-        now = datetime.now(UTC)
-        metadata = ProjectMemoryMetadata(
-            memory_id=previous.memory_id if previous else f"mem-{uuid.uuid4().hex}",
-            name=name,
-            description=description,
-            type=memory_type,
-            origin_session_id=previous.origin_session_id if previous else session_id,
-            created_at=previous.created_at if previous else now,
-            updated_at=now,
-            updated_session_id=session_id if previous else None,
-        )
-        self._memory_store.upsert_memory(project_id, ProjectMemory(metadata, content))
-
-    def _find_forget_matches(
-        self,
-        project_id: str,
-        existing: tuple[ProjectMemoryMetadata, ...],
-        query: str,
-    ) -> tuple[ProjectMemoryMetadata, ...]:
-        normalized = self._normalize(query)
-        if len(normalized) < 2:
-            return ()
-        matches: list[ProjectMemoryMetadata] = []
-        for item in existing:
-            pieces = self._normalize(f"{item.name} {item.description}")
-            if normalized in pieces:
-                matches.append(item)
-                continue
-            try:
-                memory = self._memory_store.read_memory(project_id, item.memory_id)
-            except SessionError:
-                continue
-            if normalized in self._normalize(memory.content):
-                matches.append(item)
-        return tuple(matches)
-
-    @staticmethod
-    def _capture(patterns: tuple[re.Pattern[str], ...], text: str) -> str | None:
-        for pattern in patterns:
-            match = pattern.match(text)
-            if match is not None:
-                captured = match.group(1).strip()
-                for prefix in ("what I said about ", "about ", "关于"):
-                    captured = re.sub(rf"^{re.escape(prefix)}", "", captured, flags=re.I).strip()
-                return captured or None
-        return None
 
     @staticmethod
     def _normalize(value: str) -> str:

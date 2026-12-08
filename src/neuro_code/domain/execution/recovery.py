@@ -411,7 +411,7 @@ class TurnRecoveryAttempt:
             or self.tool_started_count > 0
             or self.side_effecting_tool_started
             or not self.input_reconstructable
-            or self.source in {TurnSource.BACKGROUND_TASK_AUTO_WAKE, TurnSource.WORKFLOW_REPAIR}
+            or self.source is TurnSource.BACKGROUND_TASK_AUTO_WAKE
         ):
             return TurnRecoveryStatus.INDETERMINATE
         return TurnRecoveryStatus.SAFELY_RETRYABLE

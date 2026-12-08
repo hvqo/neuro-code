@@ -28,7 +28,9 @@ class ProviderPersistenceMixin(ProviderSettingsScreenMixin):
     async def _save_provider(self) -> None:
         service = self._service(self._active_preset)
         if service is None:
-            self._show_provider_error("provider service selection is unavailable")
+            self._show_provider_error(
+                ui_text(self.language, "provider_settings.service_unavailable")
+            )
             return
         api_key = self.query_one("#provider-settings-api-key", Input).value.strip() or None
         name = self.query_one("#provider-settings-name", Input).value.strip()
@@ -41,8 +43,13 @@ class ProviderPersistenceMixin(ProviderSettingsScreenMixin):
             )
             if protocol_status is ProtocolSupportStatus.UNSUPPORTED:
                 raise ValueError(
-                    f"{service.display_name} does not document {self._active_protocol} "
-                    f"for model {model!r}"
+                    ui_text(
+                        self.language,
+                        "provider_settings.protocol.unsupported_model",
+                        service=service.display_name,
+                        protocol=self._active_protocol,
+                        model=model,
+                    )
                 )
             existing = self.provider_settings.profile(name)
             proxy_policy = self._draft_proxy_policy()

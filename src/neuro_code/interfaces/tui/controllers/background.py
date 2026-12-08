@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from textual.containers import VerticalScroll
+
 from neuro_code.domain.background_tasks.models import (
     BackgroundTaskSnapshot,
     BackgroundTaskStatus,
@@ -34,6 +36,12 @@ class BackgroundControllerMixin(TuiAppControllerMixin):
             return
         finally:
             self._task_polling = False
+
+        if (
+            not self.is_running
+            or self._main_screen_query_optional("#transcript", VerticalScroll) is None
+        ):
+            return
 
         pending_completion_ids = {
             snapshot.task_id
