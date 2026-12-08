@@ -57,7 +57,6 @@ def _steps(python: str, *, serial: bool = False) -> tuple[Step, ...]:
 
     return (
         Step("lock", ("uv", "lock", "--check"), requires="uv"),
-        Step("docs-parity", (python, "scripts/check_docs_parity.py")),
         Step("docs-consistency", (python, "scripts/check_docs_consistency.py")),
         Step(
             "agent-memory",

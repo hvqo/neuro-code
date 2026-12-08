@@ -13,20 +13,10 @@ Neuro Code 是一个 Python 原生的终端 Coding Agent。它通过模型驱动
 
 > **本文与英文版的关系**
 >
-> 本页是**产品概览**；英文版 [`README.md`](../../README.md) 同时还是**完整使用手册**，
-> 以下专题目前**只在英文版**中提供，本页不重复其内容：
+> 本页是**中文产品概览**；完整使用手册与内部工程文档统一以英文维护在 `docs/en/` 下：
 >
-> - 安装与启动细节：`Install and launch`
-> - 开发环境与本地验证：`Development`
-> - 完整的 TUI 使用说明（快捷键、设置页、会话管理、工具卡片）：`Interactive TUI`
-> - 受管后台命令与唤醒策略：`Managed background commands`
-> - OS 沙箱 profile 的逐平台边界：`Operating-system sandbox profiles`
-> - provider profile、能力矩阵、故障转移与代理策略：`Model providers`
-> - 只读 LSP 语义导航：`Read-only LSP semantic navigation`
-> - ACP v1 适配器的能力与限制：`Partial ACP v1 stdio`
->
-> 若要了解某项能力**支持到什么程度、明确不支持什么**，请直接查
-> [兼容性矩阵](compatibility-matrix.md)（中英内容一致度约 98%）。
+> - 完整使用手册（安装、TUI、后台任务、OS 沙箱、Provider、LSP、ACP）：[`docs/en/README.md`](../en/README.md)
+> - 高层架构与安全边界：[`docs/en/architecture.md`](../en/architecture.md)
 
 <p align="center">
   <img src="../NeuroCode.png" alt="Neuro Code 终端界面" width="90%">
@@ -37,7 +27,7 @@ Neuro Code 是一个 Python 原生的终端 Coding Agent。它通过模型驱动
 - **Agentic coding workflow** — 从一次提示开始，在同一个 agent loop 中完成仓库检查、受边界约束的文件修改、命令执行和迭代反馈。
 - **Provider flexibility** — 通过命名 profile 连接受支持的模型服务，并可按次运行或在 TUI 中切换活动 profile。
 - **Explicit control** — 副作用工具经过权限策略和工作区检查；可选的 OS 级子进程 sandbox 会约束已获批准的本地操作。
-- **Durable sessions** — 基于 SQLite 的会话支持继续、搜索、重命名、分叉、导出和导入；恢复时会校验工作区、provider 和 sandbox 关联。
+- **Durable sessions** — 基于 SQLite 的会话支持继续、搜索、重命名、分叉和导出；恢复时会校验工作区、provider 和 sandbox 关联。
 
 ## 快速开始
 
@@ -58,7 +48,7 @@ uv run neuro-code -p "Explain this repository"
 
 ### 构建的预览候选产物
 
-R1 可以在不发布包的情况下构建并验证本地 `0.1.0a1` wheel 和 sdist。请参阅[预览版候选构建流程](release-candidate.md)，
+R1 可以在不发布包的情况下构建并验证本地 `0.1.0a1` wheel 和 sdist。请参阅[预览版候选构建流程](../en/release-candidate.md)，
 然后在 checkout 外的新环境中安装生成的 wheel。
 
 ### 未来的公开安装
@@ -88,7 +78,7 @@ TUI 启动也通过共享的应用设置边界使用该选项；本切片不向 
 - **Coding workflow** — 无头 prompt 和 Textual TUI 共享同一个事件驱动运行时。内置工具覆盖受边界约束的文件查看与搜索、`apply_patch` 与精确 `search_replace` 编辑、工作区 `/undo` 回退、Bash、后台任务与计划。
 - **Model providers** — 命名 profile 使用 OpenAI Responses、OpenAI-compatible Chat、Anthropic Messages 或 Gemini 适配器，并执行 provider 和 model 级别的能力检查。
 - **Tools** — 内置仓库和 shell 工具；在受支持配置下，还可使用可选的 web search、公开网页获取、只读 LSP，以及通过用户/项目 `[mcp.servers.<name>]` 或 ACP 接入的 MCP 服务器。
-- **Sessions & memory** — 基于 SQLite 的会话支持恢复、工作区范围内的搜索、标题、分叉、导出/导入、持久化计划/任务元数据、跨会话 Project Memory 提取与召回，以及长对话自动上下文压缩。
+- **Sessions & memory** — 基于 SQLite 的会话支持恢复、工作区范围内的搜索、标题、分叉、Markdown/JSON 导出、持久化计划/任务元数据、跨会话 Project Memory 提取与召回，以及长对话自动上下文压缩。
 - **TUI** — Textual 界面提供流式对话、provider 和 session 选择器、审批提示、斜杠命令（包含 `/undo`、`/subagent`、`/trace`、`/sessions`）、Markdown 渲染以及持久化的 UI 偏好设置。
 - **Read-only subagents** — 主 Agent 可在单轮工具批次内自主并发调用只读 `subagent` 工具开展多模块代码调研，并与 CLI `neuro subagent`、TUI `/subagent`、ACP 扩展共享统一的隔离执行与生命周期控制（resume/fork/delete），严格遵循只读、depth=1 非递归、工作区和 sandbox 上限。
 
@@ -98,13 +88,13 @@ TUI 启动也通过共享的应用设置边界使用该选项；本切片不向 
 - **Permission boundary** — Deny/ask/allow 规则会控制副作用工具。显式 deny 始终有效；无头模式下未解决的审批请求会被拒绝。
 - **Sandbox boundary** — `off`、`workspace`、`read-only` 和 `strict` profile 可用。默认 `off` profile 明确不提供 OS 隔离；在可实施时，启用的 profile 使用平台特定的子进程边界，无法支持的显式请求会失败关闭。
 
-权限、工作区身份和 sandbox 策略是彼此独立的决策。有关当前边界，请参阅[架构](architecture.md)和[兼容性矩阵](compatibility-matrix.md)。
+权限、工作区身份和 sandbox 策略是彼此独立的决策。有关当前边界，请参阅[架构说明](../en/architecture.md)。
 
 ## 集成
 
-- **Provider integrations** — 当前 service catalog 包含 OpenAI、xAI、Anthropic、Gemini、DeepSeek、Kimi、GLM、MiniMax、Volcengine Ark、Baidu Qianfan、Alibaba Model Studio、Tencent TokenHub，以及通用 OpenAI-compatible endpoint。实际能力取决于 provider 和 model；请参阅[兼容性矩阵](compatibility-matrix.md)。
+- **Provider integrations** — 当前 service catalog 包含 OpenAI、xAI、Anthropic、Gemini、DeepSeek、Kimi、GLM、MiniMax、Volcengine Ark、Baidu Qianfan、Alibaba Model Studio、Tencent TokenHub，以及通用 OpenAI-compatible endpoint。实际能力取决于 provider 和 model；请参阅[完整使用手册](../en/README.md)。
 - **MCP** — 由 session 持有的 MCP server 连接支持 stdio、Streamable HTTP 和 legacy SSE transport，并提供有边界的工具发现与执行。
-- **ACP** — 提供 partial ACP v1 适配器，支持换行分隔的 stdio，并提供有边界的 WebSocket bridge，以及部分工作区绑定的 session、permission、filesystem 和 terminal 能力。ACP 兼容性明确是 partial；ACP-transport MCP server declaration、二进制多媒体历史回放、客户端交互式终端输入/resize/PTY 方法以及任意自定义扩展仍不支持；请参阅[兼容性矩阵](compatibility-matrix.md)。
+- **ACP** — 提供 partial ACP v1 适配器，支持换行分隔的 stdio，并提供有边界的 WebSocket bridge，以及部分工作区绑定的 session、permission、filesystem 和 terminal 能力。ACP 兼容性明确是 partial；ACP-transport MCP server declaration、二进制多媒体历史回放、客户端交互式终端输入/resize/PTY 方法以及任意自定义扩展仍不支持；请参阅[架构说明](../en/architecture.md)与[完整使用手册](../en/README.md)。
 
 ### 为 DeepSeek 等模型配置独立网页搜索
 
@@ -125,27 +115,28 @@ neuro
 网页搜索模式保持为 `auto`。没有可执行的原生或供应商适配器路由时，Neuro 会将 Brave Search API
 作为最后兜底，设置页和 `/status` 会显示这一实际路径。搜索密钥与模型供应商密钥分开，不写入项目或对话。通过设置页保存后，
 运行时会重新加载并恢复当前会话。Brave 可能要求开通套餐，并可能对 API 调用计费。详见
-[ADR 0177](adr/0177-independent-search-api-backend.md)。
+[ADR 0177](../en/adr/0177-independent-search-api-backend.md)。
 
 ## 项目状态
 
 Neuro Code 处于 **pre-alpha** 阶段。当前源码树已包含 CLI 和无头运行时、Textual TUI、命名 provider profile、本地工具、SQLite session、权限与 sandbox 控制、MCP 连接以及 partial ACP 的已实现切片。
 
-Provider/model 兼容性、平台 sandbox 覆盖范围和协议能力仍在演进。当前支持边界请查看[架构](architecture.md)和[兼容性矩阵](compatibility-matrix.md)。
+Provider/model 兼容性、平台 sandbox 覆盖范围和协议能力仍在演进。当前边界与扩展机制请查看[架构说明](../en/architecture.md)。
 
 ## 文档
 
-| 内容 | 简体中文 | English |
-|---|---|---|
-| 架构 | [架构](architecture.md) | [Architecture](../en/architecture.md) |
-| 兼容性 | [兼容性矩阵](compatibility-matrix.md) | [Compatibility matrix](../en/compatibility-matrix.md) |
-| 预览候选 | [预览候选](release-candidate.md) | [Release candidate](../en/release-candidate.md) |
-| 贡献 | [贡献指南](CONTRIBUTING.md) | [Contributing](../en/CONTRIBUTING.md) |
-| 架构决策 | [ADR](adr/) | [ADRs](../en/adr/) |
+| 内容 | 文档 |
+|---|---|
+| 英文首页 | [README.md](../../README.md) |
+| 完整使用手册 (EN) | [docs/en/README.md](../en/README.md) |
+| 架构说明 (EN) | [Architecture](../en/architecture.md) |
+| 预览候选 (EN) | [Release candidate](../en/release-candidate.md) |
+| 贡献指南 (EN) | [Contributing](../en/CONTRIBUTING.md) |
+| 架构决策 (EN) | [ADRs](../en/adr/) |
 
 ## 参与贡献
 
-开发流程、必要检查和文档规则请参阅[贡献指南](CONTRIBUTING.md)。
+开发流程、必要检查和文档规则请参阅[贡献指南](../en/CONTRIBUTING.md)。
 
 ## 许可证
 

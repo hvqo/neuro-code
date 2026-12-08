@@ -1,6 +1,5 @@
 # 智能体开发规则 / Agent instructions
 
-- [中文完整规则](docs/zh-CN/agent-instructions.md)
 - [Full instructions in English](docs/en/agent-instructions.md)
 
 ## 必须遵守 / Mandatory
@@ -14,8 +13,13 @@
   and cross-platform handling; do not modify it or mechanically port its implementation.
 - 所有副作用必须经过权限、工作区或平台适配器，且不得泄露凭据或弱化显式沙箱要求。
 - Route side effects through permissions and workspace/platform adapters; never expose credentials or weaken an explicit sandbox.
-- `docs/en/` 和 `docs/zh-CN/` 必须保持相同的 Markdown 文件结构。
-- Keep identical Markdown file sets under `docs/en/` and `docs/zh-CN/`.
+- 仅 `README.md` 与 `docs/zh-CN/README.md` 保持对外双语；内部工程文档与 ADR 统一使用英文维护在
+  `docs/en/` 下，不再要求中英双语 1:1 同步。
+- Only `README.md` and `docs/zh-CN/README.md` remain bilingual; maintain internal engineering docs
+  and ADRs in English under `docs/en/` without bilingual mirroring.
+- 日常改动无需新增 ADR；仅在变更架构边界、持久化 Schema 或外部协议契约时，在 `docs/en/adr/` 下新增单语英文 ADR。
+- Do not add an ADR for routine changes; add a single-language English ADR under `docs/en/adr/`
+  only when changing an architectural boundary, persistence schema, or external protocol contract.
 
 ## 完成检查 / Completion checks
 
@@ -23,7 +27,7 @@
 uv run python scripts/check_all.py
 ```
 
-`scripts/check_all.py` 是完成检查的唯一清单（锁文件、文档 parity 与一致性、Ruff、format、
+`scripts/check_all.py` 是完成检查的唯一清单（锁文件、文档一致性、Ruff、format、
 mypy、pytest 覆盖率、构建）；新增一项门禁只需修改该脚本，不必同步多份手写清单。
 `scripts/check_all.py` is the single source of truth for the completion checks;
 adding a gate means editing that script rather than several hand-written copies.

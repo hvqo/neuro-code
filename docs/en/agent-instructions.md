@@ -17,7 +17,11 @@
   Python-native internals.
 - Route side effects through permissions and workspace/platform adapters.
 - Never weaken an explicitly requested sandbox or expose a credential.
-- Keep identical Markdown file sets under `docs/en/` and `docs/zh-CN/`.
+- Only `README.md` and `docs/zh-CN/README.md` remain bilingual; keep internal
+  engineering docs and ADRs in English under `docs/en/`.
+- Do not add an ADR for routine changes; add a single-language English ADR
+  under `docs/en/adr/` only when changing an architectural boundary,
+  persistence schema, or external protocol contract.
 
 ## Completion checks
 
@@ -28,10 +32,10 @@ uv run python scripts/check_all.py
 ```
 
 `scripts/check_all.py` is the single source of truth for the completion checks
-(lock check, documentation parity and consistency, Ruff, format, mypy, pytest
+(lock check, documentation consistency, Ruff, format, mypy, pytest
 with coverage, and build); adding a gate means editing that script rather than
 several hand-written copies. `--quick` skips the slow test run and build.
 
-Update the compatibility matrix in both languages and relevant architecture or
-ADR material whenever observable compatibility or a stable internal boundary
-changes.
+Update `docs/en/architecture.md` or add a single-language English ADR under
+`docs/en/adr/` whenever an architectural boundary, persistence schema, or
+external protocol contract changes.
