@@ -7,6 +7,8 @@ import { defineConfig } from 'vitest/config';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
+const devPort = Number.parseInt(process.env.NEURO_DEV_PORT || '5173', 10) || 5173;
+
 function neuroDevConnectionPlugin(): Plugin {
   return {
     name: 'neuro-dev-connection',
@@ -29,7 +31,7 @@ function neuroDevConnectionPlugin(): Plugin {
             // Use same-origin Vite proxy `/api/v1` for browser mode so HTTP and WS
             // work seamlessly without CORS or port drift.
             baseUrl: '',
-            wsBaseUrl: 'ws://127.0.0.1:5173',
+            wsBaseUrl: `ws://127.0.0.1:${devPort}`,
             token,
             workspace,
             platform: process.platform,
@@ -48,7 +50,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), neuroDevConnectionPlugin()],
   server: {
     host: '127.0.0.1',
-    port: 5173,
+    port: devPort,
     strictPort: true,
     ...(devTarget
       ? {

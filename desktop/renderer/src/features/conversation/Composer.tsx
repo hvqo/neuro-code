@@ -233,8 +233,8 @@ export function Composer({
           style={{ fontSize: 'var(--font-composer)' }}
         />
 
-        {/* Single-row bottom control bar */}
-        <div className="mt-2.5 flex items-center justify-between gap-2">
+        {/* Single-row bottom control bar (wraps cleanly when center pane is narrow) */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
           {/* Left cluster: + attachment, Model + Effort pill */}
           <div className="flex min-w-0 items-center gap-1.5">
             <PopoverRoot open={attachOpen} onOpenChange={setAttachOpen}>
@@ -283,7 +283,7 @@ export function Composer({
                 <button
                   type="button"
                   aria-label="Select model and reasoning effort"
-                  className="inline-flex h-7 max-w-[260px] cursor-pointer items-center gap-1.5 rounded-full px-3 transition-colors hover:bg-[var(--bg-hover)]"
+                  className="inline-flex h-7 max-w-[200px] min-w-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     fontSize: 'var(--font-composer-control)',
                     backgroundColor: 'var(--bg-surface-soft)',
@@ -291,8 +291,10 @@ export function Composer({
                   }}
                 >
                   <span className="truncate font-medium">{activeModel}</span>
-                  <span style={{ color: 'var(--text-muted)' }}>·</span>
-                  <span className="uppercase" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                    ·
+                  </span>
+                  <span className="shrink-0 uppercase" style={{ color: 'var(--text-secondary)' }}>
                     {activeEffort}
                   </span>
                   <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />

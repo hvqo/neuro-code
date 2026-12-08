@@ -319,7 +319,7 @@ export function ConversationPane() {
       <ConnectionBanner />
 
       {/* Main conversation stream or clean empty state */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-4">
+      <div className="@container min-h-0 flex-1 overflow-y-auto px-4">
         {showEmptyState ? (
           <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center pb-12 text-center">
             <div className="mb-3">
@@ -334,7 +334,7 @@ export function ConversationPane() {
             >
               {t('empty.subtitle')}
             </p>
-            <div className="mt-7 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <div className="mt-7 grid w-full grid-cols-1 gap-2.5 @[520px]:grid-cols-3">
               {starterSuggestions.map((suggestion) => (
                 <button
                   key={suggestion}

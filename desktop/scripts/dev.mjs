@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopDir, '..');
-const DEV_URL = 'http://127.0.0.1:5173';
+const devPort = Number.parseInt(process.env.NEURO_DEV_PORT || '5173', 10) || 5173;
+const DEV_URL = `http://127.0.0.1:${devPort}`;
 const VITE_CLI = path.join(desktopDir, 'node_modules', 'vite', 'bin', 'vite.js');
 const ELECTRON_CLI = path.join(desktopDir, 'node_modules', 'electron', 'cli.js');
 
@@ -169,11 +170,18 @@ async function main() {
     stdio: 'inherit',
     env: {
       ...process.env,
+      NEURO_DEV_PORT: String(devPort),
       NEURO_DEV_SERVER_URL: devBackend.baseUrl,
       NEURO_DEV_SERVER_WS_URL: devBackend.wsBaseUrl,
       NEURO_DEV_SERVER_TOKEN: devBackend.token,
       NEURO_DEV_WORKSPACE: devBackend.workspace,
     },
+  });
+
+  const viteEarlyExit = new Promise((_, reject) => {
+    vite.once('exit', (code) => {
+      reject(new Error(`Vite dev server exited unexpectedly (code=${code})`));
+    });
   });
 
   let cleaned = false;
@@ -194,7 +202,10 @@ async function main() {
   process.on('exit', cleanup);
 
   try {
-    await waitForServer(DEV_URL);
+    await Promise.race([waitForServer(DEV_URL), viteEarlyExit]);
+    viteEarlyExit.catch(() => {
+      // Handled after server startup.
+    });
     console.log(`[neuro-dev] Open ${DEV_URL} in Chrome or use the Electron window.`);
 
     if (skipElectron) {

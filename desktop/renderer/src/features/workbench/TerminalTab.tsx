@@ -63,6 +63,7 @@ export function TerminalTab() {
     if (!client || !connection || !containerRef.current) return;
     let disposed = false;
 
+    const container = containerRef.current;
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 13.5,
@@ -73,14 +74,23 @@ export function TerminalTab() {
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    term.open(containerRef.current);
-    try {
-      fitAddon.fit();
-    } catch {
-      // Initial layout size may be 0 in hidden containers or tests.
-    }
+    term.open(container);
     termRef.current = term;
     fitRef.current = fitAddon;
+
+    const safeFit = () => {
+      if (disposed || !container.isConnected) return;
+      if (container.clientWidth < 40 || container.clientHeight < 40) return;
+      try {
+        fitAddon.fit();
+        if (socketRef.current && term.cols > 0 && term.rows > 0) {
+          socketRef.current.sendResize(term.cols, term.rows);
+        }
+      } catch {
+        // Ignore transient xterm render-service layout races.
+      }
+    };
+    const initialFitFrame = requestAnimationFrame(safeFit);
 
     setStatus('connecting');
     setExitCode(null);
@@ -90,20 +100,15 @@ export function TerminalTab() {
     const rows = Math.max(5, term.rows || 24);
 
     let dataDisposable: { dispose(): void } | null = null;
+    let resizeFrame: number | null = null;
     const resizeObserver =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
-            try {
-              fitAddon.fit();
-              if (socketRef.current && term.cols > 0 && term.rows > 0) {
-                socketRef.current.sendResize(term.cols, term.rows);
-              }
-            } catch {
-              // Ignore transient resize observer errors.
-            }
+            if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
+            resizeFrame = requestAnimationFrame(safeFit);
           })
         : null;
-    resizeObserver?.observe(containerRef.current);
+    resizeObserver?.observe(container);
 
     client
       .createTerminal({ columns: cols, rows })
@@ -134,7 +139,10 @@ export function TerminalTab() {
         socketRef.current = sock;
         sock.connect();
         setStatus('connected');
-        term.focus();
+        requestAnimationFrame(() => {
+          safeFit();
+          if (!disposed) term.focus();
+        });
         dataDisposable = term.onData((data) => {
           sock.sendInput(data);
         });
@@ -150,6 +158,8 @@ export function TerminalTab() {
 
     return () => {
       disposed = true;
+      cancelAnimationFrame(initialFitFrame);
+      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
       resizeObserver?.disconnect();
       dataDisposable?.dispose();
       socketRef.current?.close();

@@ -51,6 +51,21 @@ interface ProviderFormState {
   makeDefault: boolean;
 }
 
+const FALLBACK_MODEL_BY_SERVICE: Record<string, string> = {
+  openai: 'gpt-5',
+  deepseek: 'deepseek-chat',
+  anthropic: 'claude-sonnet-4-6',
+  'google-ai-studio': 'gemini-2.5-pro',
+  xai: 'grok-4',
+  kimi: 'kimi-k2.5',
+  glm: 'glm-4.7',
+  minimax: 'MiniMax-M2',
+  bailian: 'qwen3-coder-plus',
+  ark: 'doubao-seed-1-6',
+  qianfan: 'ernie-4.5',
+  tokenhub: 'hunyuan-turbos',
+};
+
 function buildCreateForm(service?: ProviderCatalogServiceSchema): ProviderFormState {
   const protocol = (service?.default_protocol ?? 'openai-chat') as ProtocolOption;
   const dialect = (service?.default_dialect ?? 'standard') as DialectOption;
@@ -59,7 +74,10 @@ function buildCreateForm(service?: ProviderCatalogServiceSchema): ProviderFormSt
     firstVariant?.base_url_by_protocol[protocol] ||
     service?.default_base_url ||
     'https://api.openai.com/v1';
-  const defaultModel = service?.static_models?.[0] || '';
+  const defaultModel =
+    service?.static_models?.[0] ||
+    (service ? FALLBACK_MODEL_BY_SERVICE[service.service_id] : '') ||
+    '';
   return {
     mode: 'create',
     serviceId: service?.service_id ?? 'generic-openai-compatible',
@@ -272,7 +290,10 @@ export function ProvidersSection({
       protocol: nextProtocol,
       dialect: nextDialect,
       baseUrl: nextBaseUrl,
-      model: svc.static_models?.[0] || form.model,
+      model:
+        svc.static_models?.[0] ||
+        FALLBACK_MODEL_BY_SERVICE[svc.service_id] ||
+        form.model,
     });
   };
 
