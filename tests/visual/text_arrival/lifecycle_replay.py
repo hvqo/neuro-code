@@ -112,9 +112,24 @@ class LifecycleReplay(NeuroCodeApp):
         render = AssistantMessage.render_lines
         tick = AssistantMessage._arrival_tick
         refresh = AssistantMessage.refresh
+        original_monotonic = widgets.monotonic
+        render_now: list[float | None] = [None]
+        rendering = [False]
+
+        def tracked_monotonic() -> float:
+            value = original_monotonic()
+            if rendering[0]:
+                render_now[0] = value
+            return value
 
         def painted(message, crop):
-            strips = render(message, crop)
+            render_now[0] = None
+            rendering[0] = True
+            try:
+                strips = render(message, crop)
+            finally:
+                rendering[0] = False
+            frame_now = render_now[0] if render_now[0] is not None else original_monotonic()
             samples = []
             for row, strip in enumerate(strips, crop.y):
                 for segment in strip:
@@ -122,7 +137,7 @@ class LifecycleReplay(NeuroCodeApp):
                     if not style or text_arrival.ARRIVAL_META not in style.meta:
                         continue
                     source = tuple(style.meta[text_arrival.ARRIVAL_META])
-                    age = message._arrival.age(source, widgets.monotonic())
+                    age = message._arrival.age(source, frame_now)
                     if age is not None:
                         styled[source] += 1
                         samples.append(
@@ -165,6 +180,7 @@ class LifecycleReplay(NeuroCodeApp):
         try:
             with ExitStack() as hooks:
                 hooks.enter_context(profile.hooks())
+                hooks.enter_context(patch.object(widgets, "monotonic", tracked_monotonic))
                 hooks.enter_context(patch.object(AssistantMessage, "render_lines", painted))
                 # Capture the profiled tick, not its pre-profile version.
                 tick = AssistantMessage._arrival_tick
