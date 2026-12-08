@@ -1,0 +1,3896 @@
+{
+  "$defs": {
+    "ApprovalRequestedPayload": {
+      "properties": {
+        "approval_id": {
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "decisions": {
+          "items": {
+            "enum": [
+              "allow_once",
+              "allow_session",
+              "deny"
+            ],
+            "type": "string"
+          },
+          "title": "Decisions",
+          "type": "array"
+        },
+        "intent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intent"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval_id",
+        "call_id",
+        "tool_name",
+        "summary",
+        "reason"
+      ],
+      "title": "ApprovalRequestedPayload",
+      "type": "object"
+    },
+    "ApprovalResolvedPayload": {
+      "properties": {
+        "allowed": {
+          "title": "Allowed",
+          "type": "boolean"
+        },
+        "approval_id": {
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "allow_once",
+            "allow_session",
+            "deny"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval_id",
+        "call_id",
+        "tool_name",
+        "decision",
+        "allowed",
+        "reason"
+      ],
+      "title": "ApprovalResolvedPayload",
+      "type": "object"
+    },
+    "ApprovalResponseCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Approval Id",
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "allow_once",
+            "allow_session",
+            "deny"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "type": {
+          "const": "approval_response",
+          "default": "approval_response",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "approval_id",
+        "decision"
+      ],
+      "title": "ApprovalResponseCommand",
+      "type": "object"
+    },
+    "CancelClientCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "cancel",
+          "default": "cancel",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "CancelClientCommand",
+      "type": "object"
+    },
+    "ClientCommand": {
+      "discriminator": {
+        "mapping": {
+          "approval_response": "#/$defs/ApprovalResponseCommand",
+          "cancel": "#/$defs/CancelClientCommand",
+          "ping": "#/$defs/PingClientCommand",
+          "prompt": "#/$defs/PromptClientCommand",
+          "user_input_response": "#/$defs/UserInputResponseCommand"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PromptClientCommand"
+        },
+        {
+          "$ref": "#/$defs/CancelClientCommand"
+        },
+        {
+          "$ref": "#/$defs/ApprovalResponseCommand"
+        },
+        {
+          "$ref": "#/$defs/UserInputResponseCommand"
+        },
+        {
+          "$ref": "#/$defs/PingClientCommand"
+        }
+      ]
+    },
+    "CompactSessionResponse": {
+      "properties": {
+        "compacted": {
+          "title": "Compacted",
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary"
+        }
+      },
+      "required": [
+        "session_id",
+        "compacted"
+      ],
+      "title": "CompactSessionResponse",
+      "type": "object"
+    },
+    "CompactionCompletedPayload": {
+      "properties": {
+        "compacted": {
+          "default": true,
+          "title": "Compacted",
+          "type": "boolean"
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summary"
+        }
+      },
+      "title": "CompactionCompletedPayload",
+      "type": "object"
+    },
+    "CompactionStartedPayload": {
+      "properties": {
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        }
+      },
+      "title": "CompactionStartedPayload",
+      "type": "object"
+    },
+    "ContextUsageSchema": {
+      "properties": {
+        "context_window_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Window Tokens"
+        },
+        "estimated_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Tokens"
+        },
+        "utilization_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utilization Ratio"
+        }
+      },
+      "title": "ContextUsageSchema",
+      "type": "object"
+    },
+    "ContextUsageUpdatedPayload": {
+      "properties": {
+        "context_window_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Window Tokens"
+        },
+        "estimated_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Tokens"
+        },
+        "input_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Tokens"
+        },
+        "output_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tokens"
+        },
+        "utilization_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Utilization Ratio"
+        }
+      },
+      "title": "ContextUsageUpdatedPayload",
+      "type": "object"
+    },
+    "CreateProjectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cwd": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cwd"
+        },
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "CreateProjectRequest",
+      "type": "object"
+    },
+    "CreateSessionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        }
+      },
+      "title": "CreateSessionRequest",
+      "type": "object"
+    },
+    "CreateSessionResponse": {
+      "properties": {
+        "session": {
+          "$ref": "#/$defs/SessionSummarySchema"
+        }
+      },
+      "required": [
+        "session"
+      ],
+      "title": "CreateSessionResponse",
+      "type": "object"
+    },
+    "CreateTerminalRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "columns": {
+          "default": 80,
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command"
+        },
+        "cwd": {
+          "default": ".",
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Cwd",
+          "type": "string"
+        },
+        "rows": {
+          "default": 24,
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Rows",
+          "type": "integer"
+        }
+      },
+      "title": "CreateTerminalRequest",
+      "type": "object"
+    },
+    "ErrorEventPayload": {
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "ErrorEventPayload",
+      "type": "object"
+    },
+    "ErrorResponse": {
+      "description": "Sanitized structured error envelope returned by HTTP routes.",
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "ErrorResponse",
+      "type": "object"
+    },
+    "ExtensionsResponse": {
+      "properties": {
+        "lsp_servers": {
+          "items": {
+            "$ref": "#/$defs/LspExtensionSchema"
+          },
+          "title": "Lsp Servers",
+          "type": "array"
+        },
+        "mcp_servers": {
+          "items": {
+            "$ref": "#/$defs/McpExtensionSchema"
+          },
+          "title": "Mcp Servers",
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillExtensionSchema"
+          },
+          "title": "Skills",
+          "type": "array"
+        }
+      },
+      "required": [
+        "skills",
+        "mcp_servers",
+        "lsp_servers"
+      ],
+      "title": "ExtensionsResponse",
+      "type": "object"
+    },
+    "ForkSessionResponse": {
+      "properties": {
+        "parent_session_id": {
+          "title": "Parent Session Id",
+          "type": "string"
+        },
+        "session": {
+          "$ref": "#/$defs/SessionSummarySchema"
+        }
+      },
+      "required": [
+        "session",
+        "parent_session_id"
+      ],
+      "title": "ForkSessionResponse",
+      "type": "object"
+    },
+    "GitBranchSummary": {
+      "description": "Read-only Git repository branch and HEAD summary.",
+      "properties": {
+        "ahead": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ahead"
+        },
+        "behind": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Behind"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "detached": {
+          "default": false,
+          "title": "Detached",
+          "type": "boolean"
+        },
+        "dirty": {
+          "default": false,
+          "title": "Dirty",
+          "type": "boolean"
+        },
+        "head_sha": {
+          "title": "Head Sha",
+          "type": "string"
+        },
+        "repository_id": {
+          "title": "Repository Id",
+          "type": "string"
+        },
+        "root": {
+          "title": "Root",
+          "type": "string"
+        },
+        "upstream": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upstream"
+        }
+      },
+      "required": [
+        "root",
+        "repository_id",
+        "head_sha"
+      ],
+      "title": "GitBranchSummary",
+      "type": "object"
+    },
+    "GitDiffSectionSchema": {
+      "properties": {
+        "binary_paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Binary Paths",
+          "type": "array"
+        },
+        "byte_count": {
+          "title": "Byte Count",
+          "type": "integer"
+        },
+        "completeness": {
+          "title": "Completeness",
+          "type": "string"
+        },
+        "redacted": {
+          "title": "Redacted",
+          "type": "boolean"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "byte_count",
+        "completeness",
+        "binary_paths",
+        "redacted"
+      ],
+      "title": "GitDiffSectionSchema",
+      "type": "object"
+    },
+    "GitInspectionResponse": {
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "completeness": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completeness"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Error"
+        },
+        "redacted": {
+          "default": false,
+          "title": "Redacted",
+          "type": "boolean"
+        },
+        "repository": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitBranchSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "staged_diff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitDiffSectionSchema"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitStatusSchema"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "unstaged_diff": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitDiffSectionSchema"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "available"
+      ],
+      "title": "GitInspectionResponse",
+      "type": "object"
+    },
+    "GitStatusEntrySchema": {
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "original_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original Path"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "submodule": {
+          "default": false,
+          "title": "Submodule",
+          "type": "boolean"
+        },
+        "xy": {
+          "title": "Xy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "kind",
+        "xy"
+      ],
+      "title": "GitStatusEntrySchema",
+      "type": "object"
+    },
+    "GitStatusSchema": {
+      "properties": {
+        "completeness": {
+          "title": "Completeness",
+          "type": "string"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/GitStatusEntrySchema"
+          },
+          "title": "Entries",
+          "type": "array"
+        },
+        "staged_count": {
+          "title": "Staged Count",
+          "type": "integer"
+        },
+        "unmerged_count": {
+          "title": "Unmerged Count",
+          "type": "integer"
+        },
+        "unstaged_count": {
+          "title": "Unstaged Count",
+          "type": "integer"
+        },
+        "untracked_count": {
+          "title": "Untracked Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entries",
+        "staged_count",
+        "unstaged_count",
+        "untracked_count",
+        "unmerged_count",
+        "completeness"
+      ],
+      "title": "GitStatusSchema",
+      "type": "object"
+    },
+    "HealthResponse": {
+      "description": "Minimal unauthenticated liveness payload.",
+      "properties": {
+        "api_version": {
+          "const": "v1",
+          "default": "v1",
+          "title": "Api Version",
+          "type": "string"
+        },
+        "status": {
+          "const": "ok",
+          "default": "ok",
+          "title": "Status",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "title": "HealthResponse",
+      "type": "object"
+    },
+    "LspExtensionSchema": {
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "languages": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Languages",
+          "type": "array"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "languages",
+        "enabled",
+        "status"
+      ],
+      "title": "LspExtensionSchema",
+      "type": "object"
+    },
+    "McpExtensionSchema": {
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "transport": {
+          "title": "Transport",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "transport",
+        "enabled",
+        "status"
+      ],
+      "title": "McpExtensionSchema",
+      "type": "object"
+    },
+    "PingClientCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "ping",
+          "default": "ping",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "PingClientCommand",
+      "type": "object"
+    },
+    "PlanStepSchema": {
+      "properties": {
+        "status": {
+          "enum": [
+            "pending",
+            "in_progress",
+            "completed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "step": {
+          "title": "Step",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step",
+        "status"
+      ],
+      "title": "PlanStepSchema",
+      "type": "object"
+    },
+    "PlanUpdatedPayload": {
+      "properties": {
+        "explanation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Explanation"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/PlanStepSchema"
+          },
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "title": "PlanUpdatedPayload",
+      "type": "object"
+    },
+    "PongPayload": {
+      "properties": {
+        "ok": {
+          "default": true,
+          "title": "Ok",
+          "type": "boolean"
+        }
+      },
+      "title": "PongPayload",
+      "type": "object"
+    },
+    "ProjectListResponse": {
+      "properties": {
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/ProjectSummarySchema"
+          },
+          "title": "Projects",
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "title": "ProjectListResponse",
+      "type": "object"
+    },
+    "ProjectSummarySchema": {
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "cwd": {
+          "title": "Cwd",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "cwd",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "ProjectSummarySchema",
+      "type": "object"
+    },
+    "PromptAttachmentSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "PromptAttachmentSchema",
+      "type": "object"
+    },
+    "PromptClientCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/PromptAttachmentSchema"
+          },
+          "title": "Attachments",
+          "type": "array"
+        },
+        "text": {
+          "maxLength": 200000,
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "type": {
+          "const": "prompt",
+          "default": "prompt",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "PromptClientCommand",
+      "type": "object"
+    },
+    "ProviderListResponse": {
+      "properties": {
+        "default_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default Profile"
+        },
+        "profiles": {
+          "items": {
+            "$ref": "#/$defs/ProviderProfileSchema"
+          },
+          "title": "Profiles",
+          "type": "array"
+        },
+        "selected_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Profile"
+        }
+      },
+      "required": [
+        "profiles"
+      ],
+      "title": "ProviderListResponse",
+      "type": "object"
+    },
+    "ProviderProfileSchema": {
+      "description": "Redacted presentation-safe provider profile (never exposes credentials).",
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Url"
+        },
+        "context_window_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Window Tokens"
+        },
+        "credential_configured": {
+          "title": "Credential Configured",
+          "type": "boolean"
+        },
+        "default": {
+          "default": false,
+          "title": "Default",
+          "type": "boolean"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "protocol": {
+          "title": "Protocol",
+          "type": "string"
+        },
+        "selected": {
+          "default": false,
+          "title": "Selected",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "protocol",
+        "model",
+        "available",
+        "credential_configured"
+      ],
+      "title": "ProviderProfileSchema",
+      "type": "object"
+    },
+    "ReasoningDeltaPayload": {
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "ReasoningDeltaPayload",
+      "type": "object"
+    },
+    "ServerEventEnvelope": {
+      "description": "Canonical server-to-client WebSocket event envelope.",
+      "properties": {
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        },
+        "seq": {
+          "title": "Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "timestamp": {
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ServerEventType"
+        }
+      },
+      "required": [
+        "seq",
+        "session_id",
+        "type",
+        "timestamp"
+      ],
+      "title": "ServerEventEnvelope",
+      "type": "object"
+    },
+    "ServerEventType": {
+      "enum": [
+        "text_delta",
+        "reasoning_delta",
+        "thinking_completed",
+        "tool_requested",
+        "tool_started",
+        "tool_progress",
+        "tool_completed",
+        "tool_failed",
+        "approval_requested",
+        "approval_resolved",
+        "user_input_requested",
+        "user_input_resolved",
+        "context_usage_updated",
+        "plan_updated",
+        "workspace_undo_state",
+        "compaction_started",
+        "compaction_completed",
+        "turn_completed",
+        "turn_failed",
+        "turn_cancelled",
+        "error",
+        "pong"
+      ],
+      "title": "ServerEventType",
+      "type": "string"
+    },
+    "ServerReadyEvent": {
+      "description": "Single-line JSON handshake written to stdout once the server is bound.",
+      "properties": {
+        "api_version": {
+          "const": "v1",
+          "default": "v1",
+          "title": "Api Version",
+          "type": "string"
+        },
+        "event": {
+          "const": "ready",
+          "default": "ready",
+          "title": "Event",
+          "type": "string"
+        },
+        "host": {
+          "title": "Host",
+          "type": "string"
+        },
+        "pid": {
+          "title": "Pid",
+          "type": "integer"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer"
+        },
+        "token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token"
+        }
+      },
+      "required": [
+        "host",
+        "port",
+        "pid"
+      ],
+      "title": "ServerReadyEvent",
+      "type": "object"
+    },
+    "SessionDetailResponse": {
+      "properties": {
+        "context_usage": {
+          "$ref": "#/$defs/ContextUsageSchema"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/SessionMessageSchema"
+          },
+          "title": "Messages",
+          "type": "array"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionPlanSchema"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session": {
+          "$ref": "#/$defs/SessionSummarySchema"
+        },
+        "undo": {
+          "$ref": "#/$defs/UndoStateResponse"
+        }
+      },
+      "required": [
+        "session",
+        "messages",
+        "undo",
+        "context_usage"
+      ],
+      "title": "SessionDetailResponse",
+      "type": "object"
+    },
+    "SessionDiffFileSchema": {
+      "properties": {
+        "additions": {
+          "title": "Additions",
+          "type": "integer"
+        },
+        "deletions": {
+          "title": "Deletions",
+          "type": "integer"
+        },
+        "diff": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Diff"
+        },
+        "diff_truncated": {
+          "default": false,
+          "title": "Diff Truncated",
+          "type": "boolean"
+        },
+        "hidden_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hidden Reason"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "created",
+            "deleted",
+            "modified"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "additions",
+        "deletions"
+      ],
+      "title": "SessionDiffFileSchema",
+      "type": "object"
+    },
+    "SessionDiffResponse": {
+      "properties": {
+        "files": {
+          "items": {
+            "$ref": "#/$defs/SessionDiffFileSchema"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "omitted_files": {
+          "default": 0,
+          "title": "Omitted Files",
+          "type": "integer"
+        },
+        "scan_limited": {
+          "default": false,
+          "title": "Scan Limited",
+          "type": "boolean"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "unified_diff": {
+          "title": "Unified Diff",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "files",
+        "unified_diff"
+      ],
+      "title": "SessionDiffResponse",
+      "type": "object"
+    },
+    "SessionListResponse": {
+      "properties": {
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/SessionSummarySchema"
+          },
+          "title": "Sessions",
+          "type": "array"
+        },
+        "total": {
+          "title": "Total",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sessions",
+        "total"
+      ],
+      "title": "SessionListResponse",
+      "type": "object"
+    },
+    "SessionMessageSchema": {
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "reasoning": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "tool_call_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Call Id"
+        }
+      },
+      "required": [
+        "role",
+        "content"
+      ],
+      "title": "SessionMessageSchema",
+      "type": "object"
+    },
+    "SessionPlanSchema": {
+      "properties": {
+        "explanation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Explanation"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/PlanStepSchema"
+          },
+          "title": "Steps",
+          "type": "array"
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "title": "SessionPlanSchema",
+      "type": "object"
+    },
+    "SessionSummarySchema": {
+      "properties": {
+        "context_affinity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Affinity"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "cwd": {
+          "title": "Cwd",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "sandbox_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sandbox Profile"
+        },
+        "snippet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Snippet"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "cwd",
+        "provider",
+        "model",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "SessionSummarySchema",
+      "type": "object"
+    },
+    "SessionTraceResponse": {
+      "properties": {
+        "latest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TraceSnapshotSchema"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "turns": {
+          "items": {
+            "$ref": "#/$defs/TraceSnapshotSchema"
+          },
+          "title": "Turns",
+          "type": "array"
+        }
+      },
+      "required": [
+        "session_id",
+        "turns"
+      ],
+      "title": "SessionTraceResponse",
+      "type": "object"
+    },
+    "SettingsResponse": {
+      "properties": {
+        "interaction_mode": {
+          "enum": [
+            "normal",
+            "accept-edits",
+            "plan",
+            "auto"
+          ],
+          "title": "Interaction Mode",
+          "type": "string"
+        },
+        "language": {
+          "enum": [
+            "en",
+            "zh-CN"
+          ],
+          "title": "Language",
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "title": "Reasoning Effort",
+          "type": "string"
+        },
+        "sandbox_profile": {
+          "title": "Sandbox Profile",
+          "type": "string"
+        },
+        "syntax_theme": {
+          "title": "Syntax Theme",
+          "type": "string"
+        },
+        "theme": {
+          "title": "Theme",
+          "type": "string"
+        }
+      },
+      "required": [
+        "interaction_mode",
+        "reasoning_effort",
+        "language",
+        "theme",
+        "syntax_theme",
+        "sandbox_profile"
+      ],
+      "title": "SettingsResponse",
+      "type": "object"
+    },
+    "SkillExtensionSchema": {
+      "properties": {
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "location": {
+          "title": "Location",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "source",
+        "location"
+      ],
+      "title": "SkillExtensionSchema",
+      "type": "object"
+    },
+    "SwitchProviderRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "profile": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Profile",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "title": "SwitchProviderRequest",
+      "type": "object"
+    },
+    "SwitchProviderResponse": {
+      "properties": {
+        "changed": {
+          "title": "Changed",
+          "type": "boolean"
+        },
+        "context_window_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Window Tokens"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "selected_profile": {
+          "title": "Selected Profile",
+          "type": "string"
+        }
+      },
+      "required": [
+        "selected_profile",
+        "provider",
+        "model",
+        "changed"
+      ],
+      "title": "SwitchProviderResponse",
+      "type": "object"
+    },
+    "TerminalClientCommand": {
+      "discriminator": {
+        "mapping": {
+          "input": "#/$defs/TerminalInputCommand",
+          "ping": "#/$defs/TerminalPingCommand",
+          "resize": "#/$defs/TerminalResizeCommand",
+          "signal": "#/$defs/TerminalSignalCommand"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TerminalInputCommand"
+        },
+        {
+          "$ref": "#/$defs/TerminalResizeCommand"
+        },
+        {
+          "$ref": "#/$defs/TerminalSignalCommand"
+        },
+        {
+          "$ref": "#/$defs/TerminalPingCommand"
+        }
+      ]
+    },
+    "TerminalErrorEvent": {
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "terminal_id": {
+          "title": "Terminal Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "error",
+          "default": "error",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "code",
+        "message"
+      ],
+      "title": "TerminalErrorEvent",
+      "type": "object"
+    },
+    "TerminalExitEvent": {
+      "properties": {
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exit Code"
+        },
+        "terminal_id": {
+          "title": "Terminal Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "exit",
+          "default": "exit",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id"
+      ],
+      "title": "TerminalExitEvent",
+      "type": "object"
+    },
+    "TerminalInputCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "maxLength": 65536,
+          "title": "Data",
+          "type": "string"
+        },
+        "type": {
+          "const": "input",
+          "default": "input",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "title": "TerminalInputCommand",
+      "type": "object"
+    },
+    "TerminalOutputEvent": {
+      "properties": {
+        "data": {
+          "title": "Data",
+          "type": "string"
+        },
+        "dropped_bytes": {
+          "default": 0,
+          "title": "Dropped Bytes",
+          "type": "integer"
+        },
+        "offset": {
+          "title": "Offset",
+          "type": "integer"
+        },
+        "terminal_id": {
+          "title": "Terminal Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "output",
+          "default": "output",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "data",
+        "offset"
+      ],
+      "title": "TerminalOutputEvent",
+      "type": "object"
+    },
+    "TerminalPingCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "ping",
+          "default": "ping",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "title": "TerminalPingCommand",
+      "type": "object"
+    },
+    "TerminalPongEvent": {
+      "properties": {
+        "terminal_id": {
+          "title": "Terminal Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "pong",
+          "default": "pong",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id"
+      ],
+      "title": "TerminalPongEvent",
+      "type": "object"
+    },
+    "TerminalResizeCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "cols": {
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Cols",
+          "type": "integer"
+        },
+        "rows": {
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Rows",
+          "type": "integer"
+        },
+        "type": {
+          "const": "resize",
+          "default": "resize",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cols",
+        "rows"
+      ],
+      "title": "TerminalResizeCommand",
+      "type": "object"
+    },
+    "TerminalServerEvent": {
+      "discriminator": {
+        "mapping": {
+          "error": "#/$defs/TerminalErrorEvent",
+          "exit": "#/$defs/TerminalExitEvent",
+          "output": "#/$defs/TerminalOutputEvent",
+          "pong": "#/$defs/TerminalPongEvent"
+        },
+        "propertyName": "type"
+      },
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TerminalOutputEvent"
+        },
+        {
+          "$ref": "#/$defs/TerminalExitEvent"
+        },
+        {
+          "$ref": "#/$defs/TerminalErrorEvent"
+        },
+        {
+          "$ref": "#/$defs/TerminalPongEvent"
+        }
+      ]
+    },
+    "TerminalSessionResponse": {
+      "properties": {
+        "columns": {
+          "title": "Columns",
+          "type": "integer"
+        },
+        "process_id": {
+          "title": "Process Id",
+          "type": "integer"
+        },
+        "rows": {
+          "title": "Rows",
+          "type": "integer"
+        },
+        "terminal_id": {
+          "title": "Terminal Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "process_id",
+        "columns",
+        "rows"
+      ],
+      "title": "TerminalSessionResponse",
+      "type": "object"
+    },
+    "TerminalSignalCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "signal": {
+          "enum": [
+            "interrupt",
+            "terminate",
+            "kill"
+          ],
+          "title": "Signal",
+          "type": "string"
+        },
+        "type": {
+          "const": "signal",
+          "default": "signal",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "signal"
+      ],
+      "title": "TerminalSignalCommand",
+      "type": "object"
+    },
+    "TextDeltaPayload": {
+      "properties": {
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "title": "TextDeltaPayload",
+      "type": "object"
+    },
+    "ThinkingCompletedPayload": {
+      "properties": {
+        "elapsed_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Elapsed Ms"
+        }
+      },
+      "title": "ThinkingCompletedPayload",
+      "type": "object"
+    },
+    "ToolCompletedPayload": {
+      "properties": {
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "is_error": {
+          "default": false,
+          "title": "Is Error",
+          "type": "boolean"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        },
+        "output": {
+          "title": "Output",
+          "type": "string"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "tool_name",
+        "output"
+      ],
+      "title": "ToolCompletedPayload",
+      "type": "object"
+    },
+    "ToolFailedPayload": {
+      "properties": {
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "error": {
+          "title": "Error",
+          "type": "string"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "tool_name",
+        "error"
+      ],
+      "title": "ToolFailedPayload",
+      "type": "object"
+    },
+    "ToolProgressPayload": {
+      "properties": {
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "tool_name"
+      ],
+      "title": "ToolProgressPayload",
+      "type": "object"
+    },
+    "ToolRequestedPayload": {
+      "properties": {
+        "arguments": {
+          "additionalProperties": true,
+          "title": "Arguments",
+          "type": "object"
+        },
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "intent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intent"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "tool_name"
+      ],
+      "title": "ToolRequestedPayload",
+      "type": "object"
+    },
+    "ToolStartedPayload": {
+      "properties": {
+        "call_id": {
+          "title": "Call Id",
+          "type": "string"
+        },
+        "tool_name": {
+          "title": "Tool Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "call_id",
+        "tool_name"
+      ],
+      "title": "ToolStartedPayload",
+      "type": "object"
+    },
+    "TraceDurationItemSchema": {
+      "properties": {
+        "duration_ms": {
+          "title": "Duration Ms",
+          "type": "number"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "duration_ms"
+      ],
+      "title": "TraceDurationItemSchema",
+      "type": "object"
+    },
+    "TracePhaseSummarySchema": {
+      "properties": {
+        "finalizer_elapsed_ms": {
+          "title": "Finalizer Elapsed Ms",
+          "type": "number"
+        },
+        "finalizer_output_tokens": {
+          "title": "Finalizer Output Tokens",
+          "type": "integer"
+        },
+        "finalizer_provider_requests": {
+          "title": "Finalizer Provider Requests",
+          "type": "integer"
+        },
+        "main_model_requests": {
+          "title": "Main Model Requests",
+          "type": "integer"
+        },
+        "main_output_tokens": {
+          "title": "Main Output Tokens",
+          "type": "integer"
+        },
+        "provider_time_main_ms": {
+          "title": "Provider Time Main Ms",
+          "type": "number"
+        }
+      },
+      "required": [
+        "main_model_requests",
+        "finalizer_provider_requests",
+        "main_output_tokens",
+        "finalizer_output_tokens",
+        "provider_time_main_ms",
+        "finalizer_elapsed_ms"
+      ],
+      "title": "TracePhaseSummarySchema",
+      "type": "object"
+    },
+    "TraceRecordSchema": {
+      "properties": {
+        "cache_miss_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Miss Tokens"
+        },
+        "cache_read_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Read Tokens"
+        },
+        "cache_reuse_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Reuse Ratio"
+        },
+        "cache_write_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Write Tokens"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "input_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Tokens"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "output_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tokens"
+        },
+        "parent_span_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Span Id"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Request Id"
+        },
+        "span_id": {
+          "title": "Span Id",
+          "type": "string"
+        },
+        "start_offset_ms": {
+          "title": "Start Offset Ms",
+          "type": "number"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Step"
+        },
+        "tool_call_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tool Call Id"
+        },
+        "trace_id": {
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "ttft_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ttft Ms"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trace_id",
+        "span_id",
+        "turn_id",
+        "kind",
+        "name",
+        "status",
+        "started_at",
+        "start_offset_ms"
+      ],
+      "title": "TraceRecordSchema",
+      "type": "object"
+    },
+    "TraceSnapshotSchema": {
+      "properties": {
+        "dropped_records": {
+          "default": 0,
+          "title": "Dropped Records",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "parent_trace_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Trace Id"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/TraceRecordSchema"
+          },
+          "title": "Records",
+          "type": "array"
+        },
+        "schema_version": {
+          "default": 1,
+          "title": "Schema Version",
+          "type": "integer"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "summary": {
+          "$ref": "#/$defs/TraceSummarySchema"
+        },
+        "trace_id": {
+          "title": "Trace Id",
+          "type": "string"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trace_id",
+        "turn_id",
+        "source",
+        "status",
+        "started_at",
+        "summary",
+        "records"
+      ],
+      "title": "TraceSnapshotSchema",
+      "type": "object"
+    },
+    "TraceSummarySchema": {
+      "properties": {
+        "analysis_backtrack_count": {
+          "default": 0,
+          "title": "Analysis Backtrack Count",
+          "type": "integer"
+        },
+        "analyze_tool_call_count": {
+          "default": 0,
+          "title": "Analyze Tool Call Count",
+          "type": "integer"
+        },
+        "average_ttft_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Average Ttft Ms"
+        },
+        "cache_miss_per_request": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cache Miss Per Request"
+        },
+        "compactions": {
+          "title": "Compactions",
+          "type": "integer"
+        },
+        "context_time_ms": {
+          "title": "Context Time Ms",
+          "type": "number"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration Ms"
+        },
+        "explore_backtracks_before_finalize": {
+          "default": 0,
+          "title": "Explore Backtracks Before Finalize",
+          "type": "integer"
+        },
+        "failovers": {
+          "title": "Failovers",
+          "type": "integer"
+        },
+        "finalizer_calls": {
+          "title": "Finalizer Calls",
+          "type": "integer"
+        },
+        "finalizer_elapsed_ms": {
+          "title": "Finalizer Elapsed Ms",
+          "type": "number"
+        },
+        "finalizer_provider_requests": {
+          "title": "Finalizer Provider Requests",
+          "type": "integer"
+        },
+        "longest_model_requests": {
+          "items": {
+            "$ref": "#/$defs/TraceDurationItemSchema"
+          },
+          "title": "Longest Model Requests",
+          "type": "array"
+        },
+        "longest_tools": {
+          "items": {
+            "$ref": "#/$defs/TraceDurationItemSchema"
+          },
+          "title": "Longest Tools",
+          "type": "array"
+        },
+        "main_model_requests": {
+          "title": "Main Model Requests",
+          "type": "integer"
+        },
+        "max_ttft_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Ttft Ms"
+        },
+        "model_steps": {
+          "title": "Model Steps",
+          "type": "integer"
+        },
+        "parallel_tool_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parallel Tool Ratio"
+        },
+        "permission_wait_ms": {
+          "title": "Permission Wait Ms",
+          "type": "number"
+        },
+        "phase_metrics": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TracePhaseSummarySchema"
+          },
+          "title": "Phase Metrics",
+          "type": "object"
+        },
+        "provider_time_main_ms": {
+          "title": "Provider Time Main Ms",
+          "type": "number"
+        },
+        "replans": {
+          "title": "Replans",
+          "type": "integer"
+        },
+        "retries": {
+          "title": "Retries",
+          "type": "integer"
+        },
+        "runtime_other_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runtime Other Ms"
+        },
+        "tool_batches": {
+          "title": "Tool Batches",
+          "type": "integer"
+        },
+        "tool_calls": {
+          "title": "Tool Calls",
+          "type": "integer"
+        },
+        "tool_time_ms": {
+          "title": "Tool Time Ms",
+          "type": "number"
+        },
+        "user_visible_ttft_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "User Visible Ttft Ms"
+        },
+        "weighted_cache_reuse": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Weighted Cache Reuse"
+        }
+      },
+      "required": [
+        "model_steps",
+        "main_model_requests",
+        "finalizer_provider_requests",
+        "tool_calls",
+        "tool_batches",
+        "provider_time_main_ms",
+        "finalizer_elapsed_ms",
+        "tool_time_ms",
+        "permission_wait_ms",
+        "context_time_ms",
+        "retries",
+        "failovers",
+        "replans",
+        "compactions",
+        "finalizer_calls"
+      ],
+      "title": "TraceSummarySchema",
+      "type": "object"
+    },
+    "TurnCancelledPayload": {
+      "properties": {
+        "reason": {
+          "default": "cancelled by client",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "title": "TurnCancelledPayload",
+      "type": "object"
+    },
+    "TurnCompletedPayload": {
+      "properties": {
+        "response": {
+          "title": "Response",
+          "type": "string"
+        },
+        "steps": {
+          "title": "Steps",
+          "type": "integer"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Id"
+        }
+      },
+      "required": [
+        "response",
+        "steps"
+      ],
+      "title": "TurnCompletedPayload",
+      "type": "object"
+    },
+    "TurnFailedPayload": {
+      "properties": {
+        "code": {
+          "default": "turn_failed",
+          "title": "Code",
+          "type": "string"
+        },
+        "error": {
+          "title": "Error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "TurnFailedPayload",
+      "type": "object"
+    },
+    "UndoExecuteResponse": {
+      "properties": {
+        "checkpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checkpoint Id"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "rolled_back": {
+          "title": "Rolled Back",
+          "type": "boolean"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "available",
+            "rolling_back",
+            "unavailable",
+            "rolled_back"
+          ],
+          "title": "State",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "state",
+        "rolled_back"
+      ],
+      "title": "UndoExecuteResponse",
+      "type": "object"
+    },
+    "UndoStateResponse": {
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "checkpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checkpoint Id"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "available",
+            "rolling_back",
+            "unavailable",
+            "rolled_back"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Id"
+        },
+        "updated_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Updated At"
+        }
+      },
+      "required": [
+        "session_id",
+        "state",
+        "available"
+      ],
+      "title": "UndoStateResponse",
+      "type": "object"
+    },
+    "UpdateProjectRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "maxLength": 120,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "UpdateProjectRequest",
+      "type": "object"
+    },
+    "UpdateSessionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "clear_project": {
+          "default": false,
+          "title": "Clear Project",
+          "type": "boolean"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project Id"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        }
+      },
+      "title": "UpdateSessionRequest",
+      "type": "object"
+    },
+    "UpdateSettingsRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "interaction_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "normal",
+                "accept-edits",
+                "plan",
+                "auto"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interaction Mode"
+        },
+        "language": {
+          "anyOf": [
+            {
+              "enum": [
+                "en",
+                "zh-CN"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Language"
+        },
+        "reasoning_effort": {
+          "anyOf": [
+            {
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reasoning Effort"
+        },
+        "syntax_theme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Syntax Theme"
+        },
+        "theme": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Theme"
+        }
+      },
+      "title": "UpdateSettingsRequest",
+      "type": "object"
+    },
+    "UserInputOptionSchema": {
+      "properties": {
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "UserInputOptionSchema",
+      "type": "object"
+    },
+    "UserInputRequestedPayload": {
+      "properties": {
+        "allow_free_text": {
+          "default": true,
+          "title": "Allow Free Text",
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/UserInputOptionSchema"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id",
+        "question"
+      ],
+      "title": "UserInputRequestedPayload",
+      "type": "object"
+    },
+    "UserInputResolvedPayload": {
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Answer"
+        },
+        "cancelled": {
+          "default": false,
+          "title": "Cancelled",
+          "type": "boolean"
+        },
+        "request_id": {
+          "title": "Request Id",
+          "type": "string"
+        },
+        "selected_option": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Option"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "title": "UserInputResolvedPayload",
+      "type": "object"
+    },
+    "UserInputResponseCommand": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "anyOf": [
+            {
+              "maxLength": 4000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Answer"
+        },
+        "request_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Request Id",
+          "type": "string"
+        },
+        "selected_option": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Option"
+        },
+        "type": {
+          "const": "user_input_response",
+          "default": "user_input_response",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "request_id"
+      ],
+      "title": "UserInputResponseCommand",
+      "type": "object"
+    },
+    "WorkspaceMetadataResponse": {
+      "description": "Effective workspace, sandbox, mode, and provider metadata.",
+      "properties": {
+        "git": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GitBranchSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "interaction_mode": {
+          "enum": [
+            "normal",
+            "accept-edits",
+            "plan",
+            "auto"
+          ],
+          "title": "Interaction Mode",
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "title": "Reasoning Effort",
+          "type": "string"
+        },
+        "sandbox_profile": {
+          "title": "Sandbox Profile",
+          "type": "string"
+        },
+        "selected_model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Model"
+        },
+        "selected_provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Provider"
+        },
+        "workspace": {
+          "title": "Workspace",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace",
+        "sandbox_profile",
+        "interaction_mode",
+        "reasoning_effort"
+      ],
+      "title": "WorkspaceMetadataResponse",
+      "type": "object"
+    },
+    "WorkspaceUndoStatePayload": {
+      "properties": {
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "checkpoint_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Checkpoint Id"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "state": {
+          "enum": [
+            "available",
+            "rolling_back",
+            "unavailable",
+            "rolled_back"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "turn_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turn Id"
+        }
+      },
+      "required": [
+        "state",
+        "available"
+      ],
+      "title": "WorkspaceUndoStatePayload",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "api_version": "v1",
+  "exported_models": [
+    "ApprovalRequestedPayload",
+    "ApprovalResolvedPayload",
+    "ApprovalResponseCommand",
+    "CancelClientCommand",
+    "CompactSessionResponse",
+    "CompactionCompletedPayload",
+    "CompactionStartedPayload",
+    "ContextUsageSchema",
+    "ContextUsageUpdatedPayload",
+    "CreateProjectRequest",
+    "CreateSessionRequest",
+    "CreateSessionResponse",
+    "CreateTerminalRequest",
+    "ErrorEventPayload",
+    "ErrorResponse",
+    "ExtensionsResponse",
+    "ForkSessionResponse",
+    "GitBranchSummary",
+    "GitDiffSectionSchema",
+    "GitInspectionResponse",
+    "GitStatusEntrySchema",
+    "GitStatusSchema",
+    "HealthResponse",
+    "LspExtensionSchema",
+    "McpExtensionSchema",
+    "PingClientCommand",
+    "PlanStepSchema",
+    "PlanUpdatedPayload",
+    "PongPayload",
+    "ProjectListResponse",
+    "ProjectSummarySchema",
+    "PromptAttachmentSchema",
+    "PromptClientCommand",
+    "ProviderListResponse",
+    "ProviderProfileSchema",
+    "ReasoningDeltaPayload",
+    "ServerEventEnvelope",
+    "ServerReadyEvent",
+    "SessionDetailResponse",
+    "SessionDiffFileSchema",
+    "SessionDiffResponse",
+    "SessionListResponse",
+    "SessionMessageSchema",
+    "SessionPlanSchema",
+    "SessionSummarySchema",
+    "SessionTraceResponse",
+    "SettingsResponse",
+    "SkillExtensionSchema",
+    "SwitchProviderRequest",
+    "SwitchProviderResponse",
+    "TerminalErrorEvent",
+    "TerminalExitEvent",
+    "TerminalInputCommand",
+    "TerminalOutputEvent",
+    "TerminalPingCommand",
+    "TerminalPongEvent",
+    "TerminalResizeCommand",
+    "TerminalSessionResponse",
+    "TerminalSignalCommand",
+    "TextDeltaPayload",
+    "ThinkingCompletedPayload",
+    "ToolCompletedPayload",
+    "ToolFailedPayload",
+    "ToolProgressPayload",
+    "ToolRequestedPayload",
+    "ToolStartedPayload",
+    "TraceDurationItemSchema",
+    "TracePhaseSummarySchema",
+    "TraceRecordSchema",
+    "TraceSnapshotSchema",
+    "TraceSummarySchema",
+    "TurnCancelledPayload",
+    "TurnCompletedPayload",
+    "TurnFailedPayload",
+    "UndoExecuteResponse",
+    "UndoStateResponse",
+    "UpdateProjectRequest",
+    "UpdateSessionRequest",
+    "UpdateSettingsRequest",
+    "UserInputOptionSchema",
+    "UserInputRequestedPayload",
+    "UserInputResolvedPayload",
+    "UserInputResponseCommand",
+    "WorkspaceMetadataResponse",
+    "WorkspaceUndoStatePayload"
+  ],
+  "exported_unions": [
+    "ClientCommand",
+    "TerminalClientCommand",
+    "TerminalServerEvent"
+  ],
+  "properties": {
+    "ApprovalRequestedPayload": {
+      "$ref": "#/$defs/ApprovalRequestedPayload"
+    },
+    "ApprovalResolvedPayload": {
+      "$ref": "#/$defs/ApprovalResolvedPayload"
+    },
+    "ApprovalResponseCommand": {
+      "$ref": "#/$defs/ApprovalResponseCommand"
+    },
+    "CancelClientCommand": {
+      "$ref": "#/$defs/CancelClientCommand"
+    },
+    "ClientCommand": {
+      "$ref": "#/$defs/ClientCommand"
+    },
+    "CompactSessionResponse": {
+      "$ref": "#/$defs/CompactSessionResponse"
+    },
+    "CompactionCompletedPayload": {
+      "$ref": "#/$defs/CompactionCompletedPayload"
+    },
+    "CompactionStartedPayload": {
+      "$ref": "#/$defs/CompactionStartedPayload"
+    },
+    "ContextUsageSchema": {
+      "$ref": "#/$defs/ContextUsageSchema"
+    },
+    "ContextUsageUpdatedPayload": {
+      "$ref": "#/$defs/ContextUsageUpdatedPayload"
+    },
+    "CreateProjectRequest": {
+      "$ref": "#/$defs/CreateProjectRequest"
+    },
+    "CreateSessionRequest": {
+      "$ref": "#/$defs/CreateSessionRequest"
+    },
+    "CreateSessionResponse": {
+      "$ref": "#/$defs/CreateSessionResponse"
+    },
+    "CreateTerminalRequest": {
+      "$ref": "#/$defs/CreateTerminalRequest"
+    },
+    "ErrorEventPayload": {
+      "$ref": "#/$defs/ErrorEventPayload"
+    },
+    "ErrorResponse": {
+      "$ref": "#/$defs/ErrorResponse"
+    },
+    "ExtensionsResponse": {
+      "$ref": "#/$defs/ExtensionsResponse"
+    },
+    "ForkSessionResponse": {
+      "$ref": "#/$defs/ForkSessionResponse"
+    },
+    "GitBranchSummary": {
+      "$ref": "#/$defs/GitBranchSummary"
+    },
+    "GitDiffSectionSchema": {
+      "$ref": "#/$defs/GitDiffSectionSchema"
+    },
+    "GitInspectionResponse": {
+      "$ref": "#/$defs/GitInspectionResponse"
+    },
+    "GitStatusEntrySchema": {
+      "$ref": "#/$defs/GitStatusEntrySchema"
+    },
+    "GitStatusSchema": {
+      "$ref": "#/$defs/GitStatusSchema"
+    },
+    "HealthResponse": {
+      "$ref": "#/$defs/HealthResponse"
+    },
+    "LspExtensionSchema": {
+      "$ref": "#/$defs/LspExtensionSchema"
+    },
+    "McpExtensionSchema": {
+      "$ref": "#/$defs/McpExtensionSchema"
+    },
+    "PingClientCommand": {
+      "$ref": "#/$defs/PingClientCommand"
+    },
+    "PlanStepSchema": {
+      "$ref": "#/$defs/PlanStepSchema"
+    },
+    "PlanUpdatedPayload": {
+      "$ref": "#/$defs/PlanUpdatedPayload"
+    },
+    "PongPayload": {
+      "$ref": "#/$defs/PongPayload"
+    },
+    "ProjectListResponse": {
+      "$ref": "#/$defs/ProjectListResponse"
+    },
+    "ProjectSummarySchema": {
+      "$ref": "#/$defs/ProjectSummarySchema"
+    },
+    "PromptAttachmentSchema": {
+      "$ref": "#/$defs/PromptAttachmentSchema"
+    },
+    "PromptClientCommand": {
+      "$ref": "#/$defs/PromptClientCommand"
+    },
+    "ProviderListResponse": {
+      "$ref": "#/$defs/ProviderListResponse"
+    },
+    "ProviderProfileSchema": {
+      "$ref": "#/$defs/ProviderProfileSchema"
+    },
+    "ReasoningDeltaPayload": {
+      "$ref": "#/$defs/ReasoningDeltaPayload"
+    },
+    "ServerEventEnvelope": {
+      "$ref": "#/$defs/ServerEventEnvelope"
+    },
+    "ServerReadyEvent": {
+      "$ref": "#/$defs/ServerReadyEvent"
+    },
+    "SessionDetailResponse": {
+      "$ref": "#/$defs/SessionDetailResponse"
+    },
+    "SessionDiffFileSchema": {
+      "$ref": "#/$defs/SessionDiffFileSchema"
+    },
+    "SessionDiffResponse": {
+      "$ref": "#/$defs/SessionDiffResponse"
+    },
+    "SessionListResponse": {
+      "$ref": "#/$defs/SessionListResponse"
+    },
+    "SessionMessageSchema": {
+      "$ref": "#/$defs/SessionMessageSchema"
+    },
+    "SessionPlanSchema": {
+      "$ref": "#/$defs/SessionPlanSchema"
+    },
+    "SessionSummarySchema": {
+      "$ref": "#/$defs/SessionSummarySchema"
+    },
+    "SessionTraceResponse": {
+      "$ref": "#/$defs/SessionTraceResponse"
+    },
+    "SettingsResponse": {
+      "$ref": "#/$defs/SettingsResponse"
+    },
+    "SkillExtensionSchema": {
+      "$ref": "#/$defs/SkillExtensionSchema"
+    },
+    "SwitchProviderRequest": {
+      "$ref": "#/$defs/SwitchProviderRequest"
+    },
+    "SwitchProviderResponse": {
+      "$ref": "#/$defs/SwitchProviderResponse"
+    },
+    "TerminalClientCommand": {
+      "$ref": "#/$defs/TerminalClientCommand"
+    },
+    "TerminalErrorEvent": {
+      "$ref": "#/$defs/TerminalErrorEvent"
+    },
+    "TerminalExitEvent": {
+      "$ref": "#/$defs/TerminalExitEvent"
+    },
+    "TerminalInputCommand": {
+      "$ref": "#/$defs/TerminalInputCommand"
+    },
+    "TerminalOutputEvent": {
+      "$ref": "#/$defs/TerminalOutputEvent"
+    },
+    "TerminalPingCommand": {
+      "$ref": "#/$defs/TerminalPingCommand"
+    },
+    "TerminalPongEvent": {
+      "$ref": "#/$defs/TerminalPongEvent"
+    },
+    "TerminalResizeCommand": {
+      "$ref": "#/$defs/TerminalResizeCommand"
+    },
+    "TerminalServerEvent": {
+      "$ref": "#/$defs/TerminalServerEvent"
+    },
+    "TerminalSessionResponse": {
+      "$ref": "#/$defs/TerminalSessionResponse"
+    },
+    "TerminalSignalCommand": {
+      "$ref": "#/$defs/TerminalSignalCommand"
+    },
+    "TextDeltaPayload": {
+      "$ref": "#/$defs/TextDeltaPayload"
+    },
+    "ThinkingCompletedPayload": {
+      "$ref": "#/$defs/ThinkingCompletedPayload"
+    },
+    "ToolCompletedPayload": {
+      "$ref": "#/$defs/ToolCompletedPayload"
+    },
+    "ToolFailedPayload": {
+      "$ref": "#/$defs/ToolFailedPayload"
+    },
+    "ToolProgressPayload": {
+      "$ref": "#/$defs/ToolProgressPayload"
+    },
+    "ToolRequestedPayload": {
+      "$ref": "#/$defs/ToolRequestedPayload"
+    },
+    "ToolStartedPayload": {
+      "$ref": "#/$defs/ToolStartedPayload"
+    },
+    "TraceDurationItemSchema": {
+      "$ref": "#/$defs/TraceDurationItemSchema"
+    },
+    "TracePhaseSummarySchema": {
+      "$ref": "#/$defs/TracePhaseSummarySchema"
+    },
+    "TraceRecordSchema": {
+      "$ref": "#/$defs/TraceRecordSchema"
+    },
+    "TraceSnapshotSchema": {
+      "$ref": "#/$defs/TraceSnapshotSchema"
+    },
+    "TraceSummarySchema": {
+      "$ref": "#/$defs/TraceSummarySchema"
+    },
+    "TurnCancelledPayload": {
+      "$ref": "#/$defs/TurnCancelledPayload"
+    },
+    "TurnCompletedPayload": {
+      "$ref": "#/$defs/TurnCompletedPayload"
+    },
+    "TurnFailedPayload": {
+      "$ref": "#/$defs/TurnFailedPayload"
+    },
+    "UndoExecuteResponse": {
+      "$ref": "#/$defs/UndoExecuteResponse"
+    },
+    "UndoStateResponse": {
+      "$ref": "#/$defs/UndoStateResponse"
+    },
+    "UpdateProjectRequest": {
+      "$ref": "#/$defs/UpdateProjectRequest"
+    },
+    "UpdateSessionRequest": {
+      "$ref": "#/$defs/UpdateSessionRequest"
+    },
+    "UpdateSettingsRequest": {
+      "$ref": "#/$defs/UpdateSettingsRequest"
+    },
+    "UserInputOptionSchema": {
+      "$ref": "#/$defs/UserInputOptionSchema"
+    },
+    "UserInputRequestedPayload": {
+      "$ref": "#/$defs/UserInputRequestedPayload"
+    },
+    "UserInputResolvedPayload": {
+      "$ref": "#/$defs/UserInputResolvedPayload"
+    },
+    "UserInputResponseCommand": {
+      "$ref": "#/$defs/UserInputResponseCommand"
+    },
+    "WorkspaceMetadataResponse": {
+      "$ref": "#/$defs/WorkspaceMetadataResponse"
+    },
+    "WorkspaceUndoStatePayload": {
+      "$ref": "#/$defs/WorkspaceUndoStatePayload"
+    }
+  },
+  "title": "NeuroCodeDesktopServerContracts",
+  "type": "object"
+}
