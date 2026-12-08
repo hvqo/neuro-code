@@ -8,40 +8,23 @@ import json
 import os
 import signal
 import sys
-from collections.abc import Callable
 from typing import TextIO
 
 from aiohttp import web
 
-from neuro_code import __version__
 from neuro_code.interfaces.server.auth import (
     create_auth_middleware,
     validate_loopback_host,
 )
+from neuro_code.interfaces.server.routes import register_rest_routes
+from neuro_code.interfaces.server.routes.common import (
+    API_PREFIX,
+    APP_REDACTION_KEY,
+    APP_RUNTIME_KEY,
+    APP_TOKEN_KEY,
+)
 from neuro_code.interfaces.server.runtime import DesktopServerRuntime
-from neuro_code.interfaces.server.schemas import (
-    API_VERSION,
-    HealthResponse,
-    ServerReadyEvent,
-)
-
-API_PREFIX = f"/api/{API_VERSION}"
-
-APP_RUNTIME_KEY: web.AppKey[DesktopServerRuntime] = web.AppKey(
-    "desktop_server_runtime",
-    DesktopServerRuntime,
-)
-APP_TOKEN_KEY: web.AppKey[str] = web.AppKey("desktop_server_token", str)
-APP_REDACTION_KEY: web.AppKey[Callable[[], tuple[str, ...]]] = web.AppKey(
-    "desktop_server_redactions",
-    Callable,  # type: ignore[arg-type]
-)
-
-
-async def _health_handler(request: web.Request) -> web.Response:
-    del request
-    payload = HealthResponse(version=__version__)
-    return web.json_response(payload.model_dump(mode="json"))
+from neuro_code.interfaces.server.schemas import ServerReadyEvent
 
 
 def create_server_app(
@@ -60,7 +43,7 @@ def create_server_app(
     app[APP_TOKEN_KEY] = token
     app[APP_REDACTION_KEY] = runtime.redaction_values
 
-    app.router.add_get(f"{API_PREFIX}/health", _health_handler)
+    register_rest_routes(app)
 
     async def _on_shutdown(application: web.Application) -> None:
         await application[APP_RUNTIME_KEY].shutdown()
