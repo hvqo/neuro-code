@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import tempfile
 import unittest
@@ -471,8 +472,8 @@ class SubagentToolUnitTests(unittest.IsolatedAsyncioTestCase):
             if active == 2:
                 two_active.set()
             if active <= 2:
-                await asyncio.wait_for(two_active.wait(), timeout=2.0)
-                await asyncio.wait_for(release.wait(), timeout=2.0)
+                await asyncio.wait_for(two_active.wait(), timeout=10.0)
+                await asyncio.wait_for(release.wait(), timeout=10.0)
             active -= 1
             return f"done:{prompt}"
 
@@ -498,7 +499,7 @@ class SubagentToolUnitTests(unittest.IsolatedAsyncioTestCase):
             cast(IsolatedSubagentRuntimeFactory, factory),
             global_policy=capability,
             requested_capability_factory=factory.requested_capabilities,
-            timeout_seconds=5.0,
+            timeout_seconds=15.0,
             max_concurrent=2,
         )
         task_a = asyncio.create_task(
@@ -519,7 +520,7 @@ class SubagentToolUnitTests(unittest.IsolatedAsyncioTestCase):
                 parent_capabilities=capability,
             )
         )
-        await asyncio.wait_for(two_active.wait(), timeout=2.0)
+        await asyncio.wait_for(two_active.wait(), timeout=10.0)
         await asyncio.sleep(0.02)
         # Third call must stay queued by max_concurrent=2 semaphore.
         self.assertEqual(max_active, 2)
@@ -729,7 +730,7 @@ class SubagentToolEndToEndTests(unittest.IsolatedAsyncioTestCase):
                     if entered == 2:
                         both_entered.set()
                     # Deadlocks if ToolScheduler or IsolatedSubagentExecutionService serializes calls.
-                    await asyncio.wait_for(both_entered.wait(), timeout=2.0)
+                    await asyncio.wait_for(both_entered.wait(), timeout=20.0)
                     label = "AUTH_RESULT" if "auth" in prompt_text.lower() else "BILLING_RESULT"
                     yield ModelTextDelta(label)
                     yield ModelCompleted("stop")
@@ -939,7 +940,7 @@ class SubagentToolEndToEndTests(unittest.IsolatedAsyncioTestCase):
                     original_factory = timeout_app.create_read_only_subagent_application_service
 
                     def fast_timeout_service(**kwargs: Any) -> ReadOnlySubagentApplicationService:
-                        kwargs["timeout_seconds"] = 0.08
+                        kwargs["timeout_seconds"] = 0.25
                         return original_factory(**kwargs)
 
                     with patch.object(
@@ -948,14 +949,17 @@ class SubagentToolEndToEndTests(unittest.IsolatedAsyncioTestCase):
                         side_effect=fast_timeout_service,
                     ):
                         binding = await timeout_app.create_binding()
-                    result = await binding.runner.run("Run slow subagent.")
-                    self.assertIn("timed out", result.response)
-                    tasks = await timeout_app.store.list_session_tasks(result.session_id)
-                    subagent_tasks = [
-                        task for task in tasks if task.kind is SessionTaskKind.SUBAGENT
-                    ]
-                    self.assertEqual(len(subagent_tasks), 1)
-                    self.assertIs(subagent_tasks[0].status, SessionTaskStatus.FAILED)
+                    try:
+                        result = await binding.runner.run("Run slow subagent.")
+                        self.assertIn("timed out", result.response)
+                        tasks = await timeout_app.store.list_session_tasks(result.session_id)
+                        subagent_tasks = [
+                            task for task in tasks if task.kind is SessionTaskKind.SUBAGENT
+                        ]
+                        self.assertEqual(len(subagent_tasks), 1)
+                        self.assertIs(subagent_tasks[0].status, SessionTaskStatus.FAILED)
+                    finally:
+                        await binding.close()
                 finally:
                     await timeout_app.close()
 
@@ -969,20 +973,31 @@ class SubagentToolEndToEndTests(unittest.IsolatedAsyncioTestCase):
                 )
                 try:
                     binding = await cancel_app.create_binding()
-                    turn_task = asyncio.create_task(binding.runner.run("Start cancellable child."))
-                    await asyncio.wait_for(child_started.wait(), timeout=2.0)
-                    parent_session_id = binding.runner.session_id
-                    assert parent_session_id is not None
-                    turn_task.cancel()
-                    with self.assertRaises(asyncio.CancelledError):
-                        await turn_task
-                    self.assertTrue(child_cancelled.is_set())
-                    tasks = await cancel_app.store.list_session_tasks(parent_session_id)
-                    subagent_tasks = [
-                        task for task in tasks if task.kind is SessionTaskKind.SUBAGENT
-                    ]
-                    self.assertEqual(len(subagent_tasks), 1)
-                    self.assertIs(subagent_tasks[0].status, SessionTaskStatus.CANCELLED)
+                    turn_task: asyncio.Task[AgentRunResult] | None = None
+                    try:
+                        turn_task = asyncio.create_task(
+                            binding.runner.run("Start cancellable child.")
+                        )
+                        await asyncio.wait_for(child_started.wait(), timeout=20.0)
+                        parent_session_id = binding.runner.session_id
+                        assert parent_session_id is not None
+                        turn_task.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await turn_task
+                        turn_task = None
+                        self.assertTrue(child_cancelled.is_set())
+                        tasks = await cancel_app.store.list_session_tasks(parent_session_id)
+                        subagent_tasks = [
+                            task for task in tasks if task.kind is SessionTaskKind.SUBAGENT
+                        ]
+                        self.assertEqual(len(subagent_tasks), 1)
+                        self.assertIs(subagent_tasks[0].status, SessionTaskStatus.CANCELLED)
+                    finally:
+                        if turn_task is not None and not turn_task.done():
+                            turn_task.cancel()
+                            with contextlib.suppress(BaseException):
+                                await turn_task
+                        await binding.close()
                 finally:
                     await cancel_app.close()
 

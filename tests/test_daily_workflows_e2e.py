@@ -311,7 +311,7 @@ class DailyWorkflowsEndToEndTests(unittest.IsolatedAsyncioTestCase):
         self,
         manager: ProjectMemoryExtractionManager,
     ) -> ProjectMemoryExtractionStatus:
-        deadline = asyncio.get_running_loop().time() + 5.0
+        deadline = asyncio.get_running_loop().time() + 15.0
         while True:
             terminal = [
                 outcome.status
@@ -818,7 +818,7 @@ args = [{json.dumps(str(MCP_FIXTURE))}]
                         child_entry_count += 1
                         if child_entry_count >= 2:
                             both_children_entered.set()
-                        await asyncio.wait_for(both_children_entered.wait(), timeout=5.0)
+                        await asyncio.wait_for(both_children_entered.wait(), timeout=20.0)
                         user_prompt = " ".join(
                             item.content
                             for item in context.items

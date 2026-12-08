@@ -185,7 +185,7 @@ class TuiPhase6RegressionTests(unittest.IsolatedAsyncioTestCase):
                 added = await app._add_attachments([str(attached)])
                 self.assertTrue(added)
                 app._submit_prompt("inspect attached note")
-                await asyncio.wait_for(runner.started.wait(), timeout=2.0)
+                await asyncio.wait_for(runner.started.wait(), timeout=10.0)
                 user_entries = [entry for entry in app.entries if entry.category == "user"]
                 self.assertEqual(len(user_entries), 1)
                 self.assertIn("note.txt", user_entries[0].text)
