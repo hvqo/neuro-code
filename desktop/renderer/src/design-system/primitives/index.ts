@@ -8,6 +8,7 @@ export {
   DropdownSeparator,
   DropdownTrigger,
 } from './Dropdown';
+export { PanelResizeHandle, type PanelResizeHandleProps } from './PanelResizeHandle';
 export { PopoverContent, PopoverRoot, PopoverTrigger } from './Popover';
 export { ScrollArea } from './ScrollArea';
 export { TabsContent, TabsList, TabsRoot, TabsTrigger } from './Tabs';

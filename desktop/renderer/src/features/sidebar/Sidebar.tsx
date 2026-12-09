@@ -43,6 +43,7 @@ export function Sidebar() {
   const t = useT();
 
   const sidebarOpen = useLayoutStore((s) => s.sidebarOpen);
+  const sidebarWidth = useLayoutStore((s) => s.sidebarWidth);
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
   const activeSessionId = useLayoutStore((s) => s.activeSessionId);
   const selectSession = useLayoutStore((s) => s.selectSession);
@@ -408,7 +409,8 @@ export function Sidebar() {
   return (
     <aside
       aria-label="Sidebar"
-      className="neuro-acrylic-panel flex h-full w-[268px] shrink-0 flex-col overflow-hidden select-none"
+      className="neuro-acrylic-panel flex h-full shrink-0 flex-col overflow-hidden select-none"
+      style={{ width: `${sidebarWidth}px` }}
     >
       {/* Top-left minimalist navigation cluster aligned to h-11 across all 3 columns */}
       <div

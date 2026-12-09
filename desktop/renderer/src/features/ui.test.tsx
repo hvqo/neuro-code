@@ -1,9 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ServerProvider } from '../app/ServerContext';
-import { useLayoutStore } from '../stores/layoutStore';
+import { PanelResizeHandle } from '../design-system/primitives';
+import {
+  MAX_SIDEBAR_WIDTH,
+  MIN_CENTER_WIDTH,
+  MIN_SIDEBAR_WIDTH,
+  MIN_WORKBENCH_WIDTH,
+  clampSidebarWidth,
+  clampWorkbenchWidth,
+  reconcilePanelWidths,
+  useLayoutStore,
+} from '../stores/layoutStore';
 import type { ToolActivityItem } from '../stores/streamStore';
 import { notifyError, useToastStore } from '../stores/toastStore';
 import type { DesktopHttpClient } from '../transport/http';
@@ -371,5 +381,54 @@ describe('TraceTab localization and toast deduplication', () => {
     notifyError('Failed to start terminal', 'blocked by sandbox');
     notifyError('Failed to start terminal', 'blocked by sandbox');
     expect(useToastStore.getState().items).toHaveLength(1);
+  });
+});
+
+describe('Panel resizing & safe width bounds', () => {
+  it('clamps sidebar and workbench widths within safe bounds and preserves center min width', () => {
+    // Extreme small and extreme large drags are clamped safely.
+    expect(clampSidebarWidth(50, 1440, false, 440)).toBe(MIN_SIDEBAR_WIDTH);
+    expect(clampSidebarWidth(900, 1440, false, 440)).toBe(MAX_SIDEBAR_WIDTH);
+    expect(clampWorkbenchWidth(100, 1440, true, 268)).toBe(MIN_WORKBENCH_WIDTH);
+    // Workbench cannot exceed 48% of viewport on 1200px screen (576px) or starve center (<420px).
+    const maxRightOn1200 = clampWorkbenchWidth(950, 1200, true, 268);
+    expect(maxRightOn1200).toBeLessThanOrEqual(1200 - 16 - 16 - 268 - MIN_CENTER_WIDTH);
+
+    // Shrinking the viewport reconciles both side panels so center keeps >= MIN_CENTER_WIDTH.
+    const reconciled = reconcilePanelWidths(360, 560, true, true, 1040);
+    expect(reconciled.sidebarWidth).toBeGreaterThanOrEqual(MIN_SIDEBAR_WIDTH);
+    expect(reconciled.workbenchWidth).toBeGreaterThanOrEqual(MIN_WORKBENCH_WIDTH);
+    expect(1040 - 32 - reconciled.sidebarWidth - reconciled.workbenchWidth).toBeGreaterThanOrEqual(
+      MIN_CENTER_WIDTH,
+    );
+  });
+
+  it('supports pointer drag, keyboard arrows, and double-click reset on PanelResizeHandle', () => {
+    const onResize = vi.fn();
+    const onReset = vi.fn();
+    render(
+      <PanelResizeHandle
+        side="right"
+        ariaLabel="Resize workbench"
+        value={440}
+        min={300}
+        max={600}
+        onResize={onResize}
+        onReset={onReset}
+      />,
+    );
+
+    const handle = screen.getByRole('separator', { name: 'Resize workbench' });
+    fireEvent.mouseDown(handle, { clientX: 800, button: 0 });
+    fireEvent.mouseMove(window, { clientX: 740 });
+    fireEvent.mouseUp(window);
+    // Moving left by 60px widens a right-side panel by 60px -> 500.
+    expect(onResize).toHaveBeenCalledWith(500);
+
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' });
+    expect(onResize).toHaveBeenCalledWith(456);
+
+    fireEvent.doubleClick(handle);
+    expect(onReset).toHaveBeenCalledTimes(1);
   });
 });

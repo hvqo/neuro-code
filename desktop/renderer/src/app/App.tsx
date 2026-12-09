@@ -1,14 +1,20 @@
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ToastViewport } from '../design-system/ToastViewport';
-import { TooltipProvider } from '../design-system/primitives';
+import { PanelResizeHandle, TooltipProvider } from '../design-system/primitives';
 import { ConversationPane } from '../features/conversation/ConversationPane';
 import { SettingsView } from '../features/settings/SettingsView';
 import { ExtensionsDialog } from '../features/sidebar/ExtensionsDialog';
 import { SearchDialog } from '../features/sidebar/SearchDialog';
 import { Sidebar } from '../features/sidebar/Sidebar';
 import { WorkbenchDrawer } from '../features/workbench/WorkbenchDrawer';
-import { useLayoutStore } from '../stores/layoutStore';
+import {
+  MIN_SIDEBAR_WIDTH,
+  MIN_WORKBENCH_WIDTH,
+  getMaxSidebarWidth,
+  getMaxWorkbenchWidth,
+  useLayoutStore,
+} from '../stores/layoutStore';
 import { queryClient } from '../stores/queryClient';
 import { notifyError } from '../stores/toastStore';
 import { ServerProvider, useServer } from './ServerContext';
@@ -23,6 +29,31 @@ function DesktopShell() {
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
   const toggleWorkbench = useLayoutStore((s) => s.toggleWorkbench);
   const selectSession = useLayoutStore((s) => s.selectSession);
+  const sidebarOpen = useLayoutStore((s) => s.sidebarOpen);
+  const sidebarWidth = useLayoutStore((s) => s.sidebarWidth);
+  const setSidebarWidth = useLayoutStore((s) => s.setSidebarWidth);
+  const resetSidebarWidth = useLayoutStore((s) => s.resetSidebarWidth);
+  const workbenchOpen = useLayoutStore((s) => s.workbenchOpen);
+  const workbenchWidth = useLayoutStore((s) => s.workbenchWidth);
+  const setWorkbenchWidth = useLayoutStore((s) => s.setWorkbenchWidth);
+  const resetWorkbenchWidth = useLayoutStore((s) => s.resetWorkbenchWidth);
+  const reconcilePanelWidthsForViewport = useLayoutStore((s) => s.reconcilePanelWidthsForViewport);
+  const language = useLayoutStore((s) => s.language);
+
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1440,
+  );
+
+  useEffect(() => {
+    const onResize = () => {
+      const nextWidth = window.innerWidth;
+      setViewportWidth(nextWidth);
+      reconcilePanelWidthsForViewport(nextWidth);
+    };
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [reconcilePanelWidthsForViewport]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -71,10 +102,32 @@ function DesktopShell() {
       {activeView === 'settings' ? (
         <SettingsView />
       ) : (
-        <div className="neuro-shell-bg flex h-full w-full gap-2 overflow-hidden p-2">
+        <div className="neuro-shell-bg flex h-full w-full overflow-hidden p-2">
           <Sidebar />
-          <main className="flex min-w-0 flex-1 gap-2">
+          {sidebarOpen ? (
+            <PanelResizeHandle
+              side="left"
+              ariaLabel={language === 'zh-CN' ? '调整左侧栏宽度' : 'Resize sidebar'}
+              value={sidebarWidth}
+              min={MIN_SIDEBAR_WIDTH}
+              max={getMaxSidebarWidth(viewportWidth, workbenchOpen, workbenchWidth)}
+              onResize={(next) => setSidebarWidth(next, viewportWidth)}
+              onReset={resetSidebarWidth}
+            />
+          ) : null}
+          <main className="flex min-w-0 flex-1">
             <ConversationPane />
+            {workbenchOpen ? (
+              <PanelResizeHandle
+                side="right"
+                ariaLabel={language === 'zh-CN' ? '调整右侧工作台宽度' : 'Resize workbench'}
+                value={workbenchWidth}
+                min={MIN_WORKBENCH_WIDTH}
+                max={getMaxWorkbenchWidth(viewportWidth, sidebarOpen, sidebarWidth)}
+                onResize={(next) => setWorkbenchWidth(next, viewportWidth)}
+                onReset={resetWorkbenchWidth}
+              />
+            ) : null}
             <WorkbenchDrawer />
           </main>
         </div>

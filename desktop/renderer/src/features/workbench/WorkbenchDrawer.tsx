@@ -9,6 +9,7 @@ import { TraceTab } from './TraceTab';
 
 export function WorkbenchDrawer() {
   const open = useLayoutStore((s) => s.workbenchOpen);
+  const workbenchWidth = useLayoutStore((s) => s.workbenchWidth);
   const setOpen = useLayoutStore((s) => s.setWorkbenchOpen);
   const tab = useLayoutStore((s) => s.workbenchTab);
   const setTab = useLayoutStore((s) => s.setWorkbenchTab);
@@ -21,7 +22,8 @@ export function WorkbenchDrawer() {
   return (
     <aside
       aria-label="Engineering workbench"
-      className="neuro-acrylic-panel flex h-full w-[440px] shrink-0 flex-col overflow-hidden"
+      className="neuro-acrylic-panel flex h-full shrink-0 flex-col overflow-hidden"
+      style={{ width: `${workbenchWidth}px` }}
     >
       <TabsRoot
         value={tab}

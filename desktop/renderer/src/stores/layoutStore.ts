@@ -18,6 +18,131 @@ export type SettingsSectionId =
 const THEME_STORAGE_KEY = 'neuro-desktop-theme';
 const FONT_SCALE_STORAGE_KEY = 'neuro-desktop-font-scale';
 const LANGUAGE_STORAGE_KEY = 'neuro-desktop-language';
+const SIDEBAR_WIDTH_STORAGE_KEY = 'neuro-desktop-sidebar-width';
+const WORKBENCH_WIDTH_STORAGE_KEY = 'neuro-desktop-workbench-width';
+
+export const DEFAULT_SIDEBAR_WIDTH = 268;
+export const MIN_SIDEBAR_WIDTH = 210;
+export const MAX_SIDEBAR_WIDTH = 420;
+export const MAX_SIDEBAR_RATIO = 0.34;
+
+export const DEFAULT_WORKBENCH_WIDTH = 440;
+export const MIN_WORKBENCH_WIDTH = 300;
+export const MAX_WORKBENCH_WIDTH = 720;
+export const MAX_WORKBENCH_RATIO = 0.48;
+
+export const MIN_CENTER_WIDTH = 420;
+const SHELL_OUTER_PADDING = 16; // p-2 left + right
+const RESIZE_HANDLE_WIDTH = 8; // w-2 per visible divider
+
+function getViewportWidth(): number {
+  if (typeof window === 'undefined' || !Number.isFinite(window.innerWidth) || window.innerWidth <= 0) {
+    return 1440;
+  }
+  return window.innerWidth;
+}
+
+export function getMaxSidebarWidth(
+  viewportWidth: number,
+  workbenchOpen: boolean,
+  workbenchWidth: number,
+): number {
+  const handles = workbenchOpen ? RESIZE_HANDLE_WIDTH * 2 : RESIZE_HANDLE_WIDTH;
+  const reservedWorkbench = workbenchOpen ? workbenchWidth : 0;
+  const available = viewportWidth - SHELL_OUTER_PADDING - handles - reservedWorkbench - MIN_CENTER_WIDTH;
+  const ratioCap = Math.floor(viewportWidth * MAX_SIDEBAR_RATIO);
+  return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, ratioCap, available));
+}
+
+export function getMaxWorkbenchWidth(
+  viewportWidth: number,
+  sidebarOpen: boolean,
+  sidebarWidth: number,
+): number {
+  const handles = sidebarOpen ? RESIZE_HANDLE_WIDTH * 2 : RESIZE_HANDLE_WIDTH;
+  const reservedSidebar = sidebarOpen ? sidebarWidth : 0;
+  const available = viewportWidth - SHELL_OUTER_PADDING - handles - reservedSidebar - MIN_CENTER_WIDTH;
+  const ratioCap = Math.floor(viewportWidth * MAX_WORKBENCH_RATIO);
+  return Math.max(MIN_WORKBENCH_WIDTH, Math.min(MAX_WORKBENCH_WIDTH, ratioCap, available));
+}
+
+export function clampSidebarWidth(
+  requested: number,
+  viewportWidth: number,
+  workbenchOpen: boolean,
+  workbenchWidth: number,
+): number {
+  const max = getMaxSidebarWidth(viewportWidth, workbenchOpen, workbenchWidth);
+  return Math.round(Math.min(max, Math.max(MIN_SIDEBAR_WIDTH, requested)));
+}
+
+export function clampWorkbenchWidth(
+  requested: number,
+  viewportWidth: number,
+  sidebarOpen: boolean,
+  sidebarWidth: number,
+): number {
+  const max = getMaxWorkbenchWidth(viewportWidth, sidebarOpen, sidebarWidth);
+  return Math.round(Math.min(max, Math.max(MIN_WORKBENCH_WIDTH, requested)));
+}
+
+export function reconcilePanelWidths(
+  sidebarWidth: number,
+  workbenchWidth: number,
+  sidebarOpen: boolean,
+  workbenchOpen: boolean,
+  viewportWidth: number,
+): { sidebarWidth: number; workbenchWidth: number } {
+  let nextSidebar = Math.round(
+    Math.min(MAX_SIDEBAR_WIDTH, Math.floor(viewportWidth * MAX_SIDEBAR_RATIO), Math.max(MIN_SIDEBAR_WIDTH, sidebarWidth)),
+  );
+  nextSidebar = Math.max(MIN_SIDEBAR_WIDTH, nextSidebar);
+
+  let nextWorkbench = Math.round(
+    Math.min(
+      MAX_WORKBENCH_WIDTH,
+      Math.floor(viewportWidth * MAX_WORKBENCH_RATIO),
+      Math.max(MIN_WORKBENCH_WIDTH, workbenchWidth),
+    ),
+  );
+  nextWorkbench = Math.max(MIN_WORKBENCH_WIDTH, nextWorkbench);
+
+  if (sidebarOpen && workbenchOpen) {
+    const budget = viewportWidth - SHELL_OUTER_PADDING - RESIZE_HANDLE_WIDTH * 2 - MIN_CENTER_WIDTH;
+    const overflow = nextSidebar + nextWorkbench - budget;
+    if (overflow > 0) {
+      const shrinkWorkbench = Math.min(overflow, Math.max(0, nextWorkbench - MIN_WORKBENCH_WIDTH));
+      nextWorkbench -= shrinkWorkbench;
+      const remaining = overflow - shrinkWorkbench;
+      if (remaining > 0) {
+        const shrinkSidebar = Math.min(remaining, Math.max(0, nextSidebar - MIN_SIDEBAR_WIDTH));
+        nextSidebar -= shrinkSidebar;
+      }
+    }
+  } else if (sidebarOpen) {
+    nextSidebar = clampSidebarWidth(nextSidebar, viewportWidth, false, nextWorkbench);
+  } else if (workbenchOpen) {
+    nextWorkbench = clampWorkbenchWidth(nextWorkbench, viewportWidth, false, nextSidebar);
+  }
+
+  return { sidebarWidth: nextSidebar, workbenchWidth: nextWorkbench };
+}
+
+function loadInitialWidth(storageKey: string, fallback: number, min: number, max: number): number {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (raw !== null) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+        return Math.round(parsed);
+      }
+    }
+  } catch {
+    // Ignore storage unavailability.
+  }
+  return fallback;
+}
 
 function getSystemTheme(): DesktopTheme {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -96,7 +221,9 @@ interface LayoutStoreState {
   activeView: ActiveAppView;
   settingsSection: SettingsSectionId;
   sidebarOpen: boolean;
+  sidebarWidth: number;
   workbenchOpen: boolean;
+  workbenchWidth: number;
   workbenchTab: WorkbenchTab;
   activeSessionId: string | null;
   history: (string | null)[];
@@ -117,8 +244,13 @@ interface LayoutStoreState {
   setSettingsSection: (section: SettingsSectionId) => void;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
+  setSidebarWidth: (width: number, viewportWidth?: number) => void;
+  resetSidebarWidth: () => void;
   toggleWorkbench: () => void;
   setWorkbenchOpen: (open: boolean) => void;
+  setWorkbenchWidth: (width: number, viewportWidth?: number) => void;
+  resetWorkbenchWidth: () => void;
+  reconcilePanelWidthsForViewport: (viewportWidth?: number) => void;
   setWorkbenchTab: (tab: WorkbenchTab) => void;
   selectSession: (sessionId: string | null) => void;
   goBack: () => void;
@@ -133,6 +265,18 @@ const initialThemeMode = loadInitialThemeMode();
 const initialResolvedTheme = resolveThemeMode(initialThemeMode);
 const initialFontScale = loadInitialFontScale();
 const initialLanguage = loadInitialLanguage();
+const initialSidebarWidth = loadInitialWidth(
+  SIDEBAR_WIDTH_STORAGE_KEY,
+  DEFAULT_SIDEBAR_WIDTH,
+  MIN_SIDEBAR_WIDTH,
+  MAX_SIDEBAR_WIDTH,
+);
+const initialWorkbenchWidth = loadInitialWidth(
+  WORKBENCH_WIDTH_STORAGE_KEY,
+  DEFAULT_WORKBENCH_WIDTH,
+  MIN_WORKBENCH_WIDTH,
+  MAX_WORKBENCH_WIDTH,
+);
 applyThemeToDocument(initialResolvedTheme);
 applyFontScaleToDocument(initialFontScale);
 
@@ -144,7 +288,9 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
   activeView: 'workspace',
   settingsSection: 'general',
   sidebarOpen: true,
+  sidebarWidth: initialSidebarWidth,
   workbenchOpen: false,
+  workbenchWidth: initialWorkbenchWidth,
   workbenchTab: 'diff',
   activeSessionId: null,
   history: [null],
@@ -224,11 +370,140 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
 
   setSettingsSection: (section) => set({ settingsSection: section, activeView: 'settings' }),
 
-  toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
-  setSidebarOpen: (open) => set({ sidebarOpen: open }),
-  toggleWorkbench: () => set((state) => ({ workbenchOpen: !state.workbenchOpen })),
-  setWorkbenchOpen: (open) => set({ workbenchOpen: open }),
-  setWorkbenchTab: (tab) => set({ workbenchTab: tab, workbenchOpen: true }),
+  toggleSidebar: () =>
+    set((state) => {
+      const nextOpen = !state.sidebarOpen;
+      const reconciled = reconcilePanelWidths(
+        state.sidebarWidth,
+        state.workbenchWidth,
+        nextOpen,
+        state.workbenchOpen,
+        getViewportWidth(),
+      );
+      return { sidebarOpen: nextOpen, ...reconciled };
+    }),
+  setSidebarOpen: (open) =>
+    set((state) => {
+      const reconciled = reconcilePanelWidths(
+        state.sidebarWidth,
+        state.workbenchWidth,
+        open,
+        state.workbenchOpen,
+        getViewportWidth(),
+      );
+      return { sidebarOpen: open, ...reconciled };
+    }),
+  setSidebarWidth: (width, viewportWidth = getViewportWidth()) =>
+    set((state) => {
+      const clamped = clampSidebarWidth(
+        width,
+        viewportWidth,
+        state.workbenchOpen,
+        state.workbenchWidth,
+      );
+      try {
+        window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage errors.
+      }
+      return { sidebarWidth: clamped };
+    }),
+  resetSidebarWidth: () =>
+    set((state) => {
+      const clamped = clampSidebarWidth(
+        DEFAULT_SIDEBAR_WIDTH,
+        getViewportWidth(),
+        state.workbenchOpen,
+        state.workbenchWidth,
+      );
+      try {
+        window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage errors.
+      }
+      return { sidebarWidth: clamped };
+    }),
+  toggleWorkbench: () =>
+    set((state) => {
+      const nextOpen = !state.workbenchOpen;
+      const reconciled = reconcilePanelWidths(
+        state.sidebarWidth,
+        state.workbenchWidth,
+        state.sidebarOpen,
+        nextOpen,
+        getViewportWidth(),
+      );
+      return { workbenchOpen: nextOpen, ...reconciled };
+    }),
+  setWorkbenchOpen: (open) =>
+    set((state) => {
+      const reconciled = reconcilePanelWidths(
+        state.sidebarWidth,
+        state.workbenchWidth,
+        state.sidebarOpen,
+        open,
+        getViewportWidth(),
+      );
+      return { workbenchOpen: open, ...reconciled };
+    }),
+  setWorkbenchWidth: (width, viewportWidth = getViewportWidth()) =>
+    set((state) => {
+      const clamped = clampWorkbenchWidth(
+        width,
+        viewportWidth,
+        state.sidebarOpen,
+        state.sidebarWidth,
+      );
+      try {
+        window.localStorage.setItem(WORKBENCH_WIDTH_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage errors.
+      }
+      return { workbenchWidth: clamped };
+    }),
+  resetWorkbenchWidth: () =>
+    set((state) => {
+      const clamped = clampWorkbenchWidth(
+        DEFAULT_WORKBENCH_WIDTH,
+        getViewportWidth(),
+        state.sidebarOpen,
+        state.sidebarWidth,
+      );
+      try {
+        window.localStorage.setItem(WORKBENCH_WIDTH_STORAGE_KEY, String(clamped));
+      } catch {
+        // Ignore storage errors.
+      }
+      return { workbenchWidth: clamped };
+    }),
+  reconcilePanelWidthsForViewport: (viewportWidth = getViewportWidth()) =>
+    set((state) => {
+      const reconciled = reconcilePanelWidths(
+        state.sidebarWidth,
+        state.workbenchWidth,
+        state.sidebarOpen,
+        state.workbenchOpen,
+        viewportWidth,
+      );
+      if (
+        reconciled.sidebarWidth === state.sidebarWidth &&
+        reconciled.workbenchWidth === state.workbenchWidth
+      ) {
+        return state;
+      }
+      return reconciled;
+    }),
+  setWorkbenchTab: (tab) =>
+    set((state) => {
+      const reconciled = reconcilePanelWidths(
+        state.sidebarWidth,
+        state.workbenchWidth,
+        state.sidebarOpen,
+        true,
+        getViewportWidth(),
+      );
+      return { workbenchTab: tab, workbenchOpen: true, ...reconciled };
+    }),
 
   selectSession: (sessionId) =>
     set((state) => {
