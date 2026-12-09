@@ -766,7 +766,10 @@ class BootstrapServerBackend:
             enable_local_attached_terminals=self._interactive_terminal_enabled,
             inherited_permission_rules=persisted_rules,
         )
-        binding.runner.set_interaction_mode(interaction_mode)
+        binding.runner.set_interaction_mode(
+            interaction_mode,
+            unrestricted_auto=interaction_mode is InteractionMode.AUTO,
+        )
         return binding
 
     async def latest_undo_state(self, session_id: str) -> WorkspaceUndoAssociation | None:

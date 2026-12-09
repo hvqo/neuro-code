@@ -42,7 +42,9 @@ export function GeneralSection({
   const setLanguage = useLayoutStore((s) => s.setLanguage);
   const t = useT();
 
-  const currentMode = settings?.interaction_mode ?? workspace?.interaction_mode ?? 'normal';
+  const rawMode = settings?.interaction_mode ?? workspace?.interaction_mode ?? 'normal';
+  const currentMode: 'normal' | 'accept-edits' | 'auto' =
+    rawMode === 'accept-edits' || rawMode === 'auto' ? rawMode : 'normal';
   const currentSandbox = settings?.sandbox_profile ?? 'off';
   const terminalEnabled = settings?.interactive_terminal_enabled ?? true;
   const shellPath = settings?.shell || 'default';
@@ -92,7 +94,6 @@ export function GeneralSection({
               options={[
                 { value: 'normal', label: t('mode.normal') },
                 { value: 'accept-edits', label: t('mode.accept-edits') },
-                { value: 'plan', label: t('mode.plan') },
                 { value: 'auto', label: t('mode.auto') },
               ]}
               onChange={(mode) => onUpdateSettings({ interaction_mode: mode })}

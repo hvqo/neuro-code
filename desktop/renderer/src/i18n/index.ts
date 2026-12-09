@@ -72,14 +72,14 @@ const EN = {
   'composer.stop': 'Stop generation',
 
   // Permission modes
-  'mode.normal': 'Normal',
-  'mode.normalDesc': 'Ask before shell commands or workspace edits.',
-  'mode.accept-edits': 'Accept Edits',
-  'mode.accept-editsDesc': 'Auto-approve workspace file edits; still ask for shell commands.',
+  'mode.normal': 'Default',
+  'mode.normalDesc': 'Auto-allow read-only tools; ask before workspace edits or shell commands.',
+  'mode.accept-edits': 'Auto Review',
+  'mode.accept-editsDesc': 'Auto-approve routine workspace edits; review shell commands and risky actions.',
   'mode.plan': 'Plan',
   'mode.planDesc': 'Read-only planning mode; no files or commands are modified.',
-  'mode.auto': 'Full Access',
-  'mode.autoDesc': 'Auto-approve workspace operations within the configured sandbox.',
+  'mode.auto': 'Unrestricted',
+  'mode.autoDesc': 'Execute without approval prompts (explicit deny rules and sandbox still apply).',
 
   // Sandbox profiles
   'sandbox.off': 'Off',
@@ -336,14 +336,14 @@ const ZH_CN: Record<TranslationKey, string> = {
   'composer.send': '发送消息',
   'composer.stop': '停止生成',
 
-  'mode.normal': '默认权限',
-  'mode.normalDesc': '执行命令或修改工作区文件前询问确认。',
-  'mode.accept-edits': '自动接受编辑',
-  'mode.accept-editsDesc': '自动批准工作区文件修改，命令执行仍需确认。',
+  'mode.normal': '默认',
+  'mode.normalDesc': '只读操作自动放行，修改文件或执行命令前询问确认。',
+  'mode.accept-edits': '自动审查',
+  'mode.accept-editsDesc': '自动放行常规工作区编辑，命令执行与高风险操作仍需审查确认。',
   'mode.plan': '计划模式',
   'mode.planDesc': '只读规划模式，不会修改任何文件或执行副作用操作。',
-  'mode.auto': '完整访问权限',
-  'mode.autoDesc': '在当前沙箱边界内自动批准工作区操作（请谨慎开启）。',
+  'mode.auto': '无限制执行',
+  'mode.autoDesc': '跳过交互审批直接执行操作（仍受显式拒绝规则与沙箱边界约束）。',
 
   'sandbox.off': '关闭 (off)',
   'sandbox.offDesc': '不启用系统级进程沙箱（标准本地执行）。',

@@ -63,12 +63,18 @@ const EFFORT_LEVELS: SettingsResponse['reasoning_effort'][] = [
   'max',
 ];
 
-const INTERACTION_MODES: SettingsResponse['interaction_mode'][] = [
-  'normal',
-  'accept-edits',
-  'plan',
-  'auto',
-];
+type PermissionTier = 'normal' | 'accept-edits' | 'auto';
+
+const PERMISSION_MODES: PermissionTier[] = ['normal', 'accept-edits', 'auto'];
+
+function normalizePermissionTier(
+  mode: SettingsResponse['interaction_mode'] | undefined,
+): PermissionTier {
+  if (mode === 'accept-edits' || mode === 'auto') {
+    return mode;
+  }
+  return 'normal';
+}
 
 function formatCompactTokens(tokens: number): string {
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
@@ -148,7 +154,9 @@ export function Composer({
   const branchLabel = workspace?.git
     ? workspace.git.branch || workspace.git.head_sha.slice(0, 7)
     : null;
-  const activeMode = settings?.interaction_mode ?? workspace?.interaction_mode ?? 'normal';
+  const activeMode = normalizePermissionTier(
+    settings?.interaction_mode ?? workspace?.interaction_mode,
+  );
   const activeEffort = settings?.reasoning_effort ?? workspace?.reasoning_effort ?? 'high';
   const activeModel = workspace?.selected_model || workspace?.selected_provider || 'Model';
 
@@ -389,17 +397,42 @@ export function Composer({
                   <ChevronDown className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
                 </button>
               </DropdownTrigger>
-              <DropdownContent align="end" side="top">
+              <DropdownContent align="end" side="top" className="w-[268px]">
                 <DropdownLabel>{t('composer.permissionMode')}</DropdownLabel>
-                {INTERACTION_MODES.map((mode) => (
-                  <DropdownItem
-                    key={mode}
-                    onSelect={() => onUpdateSettings({ interaction_mode: mode })}
-                  >
-                    <span>{t(`mode.${mode}`)}</span>
-                    {activeMode === mode ? <Check className="h-3.5 w-3.5" /> : null}
-                  </DropdownItem>
-                ))}
+                {PERMISSION_MODES.map((mode) => {
+                  const isSelected = activeMode === mode;
+                  return (
+                    <DropdownItem
+                      key={mode}
+                      onSelect={() => onUpdateSettings({ interaction_mode: mode })}
+                      className="items-start py-2"
+                    >
+                      <div className="min-w-0 flex-1 pr-2">
+                        <div
+                          className="text-[13px] leading-snug"
+                          style={{
+                            fontWeight: isSelected ? 500 : 400,
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          {t(`mode.${mode}`)}
+                        </div>
+                        <div
+                          className="mt-0.5 text-[11.5px] leading-snug"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {t(`mode.${mode}Desc`)}
+                        </div>
+                      </div>
+                      {isSelected ? (
+                        <Check
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                          style={{ color: 'var(--text-primary)' }}
+                        />
+                      ) : null}
+                    </DropdownItem>
+                  );
+                })}
               </DropdownContent>
             </DropdownRoot>
 

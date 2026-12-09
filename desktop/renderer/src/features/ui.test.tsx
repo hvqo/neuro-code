@@ -264,6 +264,22 @@ describe('Composer', () => {
     expect(screen.getByText('56.9k')).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
   });
+
+  it('offers only Default / Auto Review / Unrestricted permission tiers without Plan mode', async () => {
+    const user = userEvent.setup();
+    useLayoutStore.getState().setLanguage('zh-CN');
+    const onUpdateSettings = vi.fn();
+    render(<Composer {...baseProps} onUpdateSettings={onUpdateSettings} />);
+
+    await user.click(screen.getByRole('button', { name: '权限模式' }));
+    expect(screen.getByRole('menuitem', { name: /默认/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /自动审查/ })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /无限制执行/ })).toBeInTheDocument();
+    expect(screen.queryByText('计划模式')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('menuitem', { name: /无限制执行/ }));
+    expect(onUpdateSettings).toHaveBeenCalledWith({ interaction_mode: 'auto' });
+  });
 });
 
 describe('TraceTab localization and toast deduplication', () => {

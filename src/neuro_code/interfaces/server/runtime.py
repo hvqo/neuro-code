@@ -329,7 +329,10 @@ class SessionController:
         if self._binding is None:
             return
         if interaction_mode is not None:
-            self._binding.runner.set_interaction_mode(interaction_mode)
+            self._binding.runner.set_interaction_mode(
+                interaction_mode,
+                unrestricted_auto=interaction_mode is InteractionMode.AUTO,
+            )
         if reasoning_effort is not None:
             self._binding.runner.set_reasoning_effort(reasoning_effort)
 
