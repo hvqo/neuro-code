@@ -154,9 +154,9 @@ function createMockBackendFetch() {
 }
 
 describe('Pure text NeuroLogo', () => {
-  it('renders plain English Neuro Code wordmark with no SVG icon', () => {
+  it('renders plain English Neuro wordmark with no SVG icon', () => {
     const { container } = render(<NeuroLogo size="lg" />);
-    expect(screen.getByText('Neuro Code')).toBeInTheDocument();
+    expect(screen.getByText('Neuro')).toBeInTheDocument();
     expect(container.querySelector('svg')).toBeNull();
   });
 });

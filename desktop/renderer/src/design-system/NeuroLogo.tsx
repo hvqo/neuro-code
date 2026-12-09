@@ -5,7 +5,7 @@ export interface NeuroLogoProps extends HTMLAttributes<HTMLSpanElement> {
 }
 
 /**
- * Pure typographic English wordmark for Neuro Code (no decorative box or icon).
+ * Pure typographic English wordmark ("Neuro") for Neuro Code (no decorative box or icon).
  */
 export function NeuroLogo({ size = 'sm', className = '', style, ...props }: NeuroLogoProps) {
   const fontSize = size === 'lg' ? '30px' : '14.5px';
@@ -22,7 +22,7 @@ export function NeuroLogo({ size = 'sm', className = '', style, ...props }: Neur
       }}
       {...props}
     >
-      Neuro Code
+      Neuro
     </span>
   );
 }
