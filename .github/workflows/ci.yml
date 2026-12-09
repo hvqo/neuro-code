@@ -413,6 +413,36 @@ jobs:
             ${{ runner.temp }}/neuro-code-w5-compatibility.json
           if-no-files-found: error
 
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7.0.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: desktop/package-lock.json
+      - name: Install desktop dependencies
+        run: npm ci
+      - name: Verify generated server contract types
+        run: npm run check:types
+      - name: Typecheck renderer and Electron main
+        run: npm run typecheck
+      - name: Run desktop unit tests
+        run: npm test
+      - name: Build desktop renderer and Electron bundles
+        run: npm run build
+
   quality:
     runs-on: ubuntu-latest
     steps:
