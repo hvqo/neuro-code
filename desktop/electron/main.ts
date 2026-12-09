@@ -28,6 +28,7 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null;
 const initialWorkspace = process.env.NEURO_WORKSPACE?.trim() || path.resolve(__dirname, '../..');
 const distRoot = path.resolve(__dirname, '../dist');
+const devIcon = app.isPackaged ? undefined : path.join(app.getAppPath(), 'assets', 'icon.png');
 const sidecar = new PythonServerSidecar({
   workspace: initialWorkspace,
   sandbox: process.env.NEURO_SANDBOX?.trim() || undefined,
@@ -58,6 +59,7 @@ function createMainWindow(): BrowserWindow {
     show: false,
     backgroundColor: '#F7F7F8',
     title: 'Neuro Code',
+    icon: devIcon,
     webPreferences: {
       preload: path.resolve(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -118,6 +120,9 @@ function createMainWindow(): BrowserWindow {
 
 async function bootstrap(): Promise<void> {
   await app.whenReady();
+  if (devIcon) {
+    app.dock?.setIcon(devIcon);
+  }
   registerAppProtocol();
   registerIpcHandlers(() => mainWindow, sidecar);
   await sidecar.start();
