@@ -144,15 +144,15 @@ export function SettingsView() {
     <div
       role="region"
       aria-label="Settings"
-      className="neuro-shell-bg flex h-full w-full overflow-hidden"
+      className="neuro-shell-bg flex h-full w-full gap-2 overflow-hidden p-2"
     >
-      {/* Left Settings Navigation Rail (240px) */}
+      {/* Left Settings Navigation Rail (240px) — symmetric floating panel */}
       <aside
         aria-label="Settings navigation"
-        className="neuro-acrylic-shell flex h-full w-[240px] shrink-0 flex-col select-none"
+        className="neuro-acrylic-panel flex h-full w-[240px] shrink-0 flex-col overflow-hidden select-none"
       >
         <div
-          className={`drag-region flex h-12 shrink-0 items-center gap-2 px-3 ${
+          className={`neuro-acrylic-panel-header drag-region flex h-11 shrink-0 items-center gap-2 px-3 ${
             isMac ? 'pl-[76px]' : ''
           }`}
         >
@@ -167,7 +167,7 @@ export function SettingsView() {
           </button>
         </div>
 
-        <div className="px-3.5 pb-2 pt-1">
+        <div className="px-3.5 pb-2 pt-3">
           <div className="text-[18px] font-semibold tracking-[-0.02em]">{t('settings.title')}</div>
           <div
             className="mt-2.5 flex items-center gap-2 rounded-xl px-2.5 py-1.5"
@@ -207,7 +207,7 @@ export function SettingsView() {
                         onClick={() => setSection(item.id)}
                         className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13.5px] transition-[background-color,box-shadow,color] duration-150 ${
                           active
-                            ? 'bg-[var(--bg-surface-soft)] font-medium shadow-[var(--shadow-pill-active)]'
+                            ? 'bg-[var(--bg-active-nav)] font-medium'
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
                         style={{
@@ -227,7 +227,7 @@ export function SettingsView() {
       </aside>
 
       {/* Right Full-Height Rounded Acrylic Canvas */}
-      <main className="flex min-w-0 flex-1 p-2">
+      <main className="flex min-w-0 flex-1">
         <div className="neuro-acrylic-canvas flex min-w-0 flex-1 flex-col overflow-hidden">
           <header className="neuro-acrylic-header drag-region flex h-11 shrink-0 items-center justify-end px-3">
             {isElectronNonMac ? (

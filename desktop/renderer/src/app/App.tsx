@@ -71,9 +71,9 @@ function DesktopShell() {
       {activeView === 'settings' ? (
         <SettingsView />
       ) : (
-        <div className="neuro-shell-bg flex h-full w-full overflow-hidden">
+        <div className="neuro-shell-bg flex h-full w-full gap-2 overflow-hidden p-2">
           <Sidebar />
-          <main className="flex min-w-0 flex-1 gap-2 p-2">
+          <main className="flex min-w-0 flex-1 gap-2">
             <ConversationPane />
             <WorkbenchDrawer />
           </main>

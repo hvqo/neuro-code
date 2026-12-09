@@ -218,7 +218,7 @@ export function Sidebar() {
           indented ? 'pl-6' : 'pl-2.5'
         } ${
           selected
-            ? 'bg-[var(--bg-surface-soft)] shadow-[var(--shadow-pill-active)]'
+            ? 'bg-[var(--bg-active-nav)]'
             : 'hover:bg-[var(--bg-hover)]'
         }`}
       >
@@ -408,11 +408,11 @@ export function Sidebar() {
   return (
     <aside
       aria-label="Sidebar"
-      className="neuro-acrylic-shell flex h-full w-[268px] shrink-0 flex-col select-none"
+      className="neuro-acrylic-panel flex h-full w-[268px] shrink-0 flex-col overflow-hidden select-none"
     >
-      {/* Top-left minimalist navigation cluster */}
+      {/* Top-left minimalist navigation cluster aligned to h-11 across all 3 columns */}
       <div
-        className={`drag-region flex h-12 shrink-0 items-center justify-between px-3 ${
+        className={`neuro-acrylic-panel-header drag-region flex h-11 shrink-0 items-center justify-between px-3 ${
           isMac ? 'pl-[76px]' : ''
         }`}
       >
@@ -478,12 +478,17 @@ export function Sidebar() {
       </div>
 
       {/* Borderless top actions */}
-      <div className="space-y-1 px-2.5 pb-2">
+      <div className="space-y-1 px-2.5 pb-2 pt-2.5">
         <button
           type="button"
           onClick={() => createSessionMutation.mutate(undefined)}
-          className="neuro-card neuro-card-interactive flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 font-medium"
-          style={{ fontSize: 'var(--font-sidebar)', color: 'var(--text-primary)' }}
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 font-medium transition-[background-color,box-shadow] duration-150 hover:bg-[var(--bg-canvas)]"
+          style={{
+            fontSize: 'var(--font-sidebar)',
+            color: 'var(--text-primary)',
+            backgroundColor: 'var(--bg-surface-soft)',
+            boxShadow: '0 0 0 0.5px var(--border-hairline)',
+          }}
         >
           <Plus className="h-4 w-4" />
           {t('nav.newConversation')}

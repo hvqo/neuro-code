@@ -21,14 +21,14 @@ export function WorkbenchDrawer() {
   return (
     <aside
       aria-label="Engineering workbench"
-      className="neuro-acrylic-workbench flex h-full w-[440px] shrink-0 flex-col overflow-hidden"
+      className="neuro-acrylic-panel flex h-full w-[440px] shrink-0 flex-col overflow-hidden"
     >
       <TabsRoot
         value={tab}
         onValueChange={(value) => setTab(value as WorkbenchTab)}
         className="flex h-full flex-col"
       >
-        <div className="neuro-acrylic-header flex h-11 shrink-0 items-center justify-between px-3">
+        <div className="neuro-acrylic-panel-header flex h-11 shrink-0 items-center justify-between px-3">
           <TabsList>
             <TabsTrigger value="diff">{t('workbench.diff')}</TabsTrigger>
             <TabsTrigger value="terminal">{t('workbench.terminal')}</TabsTrigger>
