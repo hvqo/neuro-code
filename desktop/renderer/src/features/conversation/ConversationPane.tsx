@@ -52,9 +52,11 @@ export function ConversationPane() {
   );
   const clearError = useStreamStore((s) => s.clearError);
 
-  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const pinnedToBottomRef = useRef(true);
 
   useEffect(() => {
+    pinnedToBottomRef.current = true;
     if (activeSessionId) {
       ensureSessionSocket(activeSessionId);
     }
@@ -173,6 +175,7 @@ export function ConversationPane() {
         void queryClient.invalidateQueries({ queryKey: ['sessions'] });
       }
       const attachments = attachmentPaths.map((filePath) => ({ path: filePath }));
+      pinnedToBottomRef.current = true;
       await sendPrompt(targetSessionId, promptText, attachments);
     } catch (error) {
       notifyError('Failed to start conversation turn', error);
@@ -259,12 +262,23 @@ export function ConversationPane() {
         .some((m) => m.role === 'user'),
   );
 
+  const handleScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    pinnedToBottomRef.current = distanceFromBottom <= 64;
+  };
+
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const el = scrollContainerRef.current;
+    if (!el || !pinnedToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
   }, [
+    activeSessionId,
     messages.length,
     shouldShowPendingUserMessage,
     stream.streamingText,
+    stream.streamingReasoning,
     stream.toolActivities.length,
     stream.pendingApprovals.length,
     stream.pendingUserInputs.length,
@@ -350,9 +364,13 @@ export function ConversationPane() {
       <ConnectionBanner />
 
       {/* Main conversation stream or clean empty state */}
-      <div className="@container min-h-0 flex-1 overflow-y-auto px-4">
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="@container min-h-0 flex-1 overflow-y-auto px-4"
+      >
         {showEmptyState ? (
-          <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center pb-44 text-center">
+          <div className="mx-auto flex h-full max-w-[680px] flex-col items-center justify-center pb-6 text-center">
             <div className="mb-2.5">
               <NeuroLogo size="lg" />
             </div>
@@ -382,7 +400,7 @@ export function ConversationPane() {
             </div>
           </div>
         ) : (
-          <div className="mx-auto max-w-[780px] space-y-5 pb-44 pt-4">
+          <div className="mx-auto max-w-[780px] space-y-5 pb-8 pt-4">
             {messages.map((message, index) => {
               if (message.role === 'user') {
                 return (
@@ -525,21 +543,19 @@ export function ConversationPane() {
               </div>
             ) : null}
 
-            <div ref={scrollEndRef} />
           </div>
         )}
       </div>
 
-      {/* Floating frosted acrylic Composer dock hovering over scrolled conversation */}
+      {/* Dedicated bottom Composer dock in normal flow so streaming text is never covered */}
       <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10"
+        className="relative z-20 shrink-0 pt-2"
         style={{
           background:
-            'linear-gradient(to bottom, var(--composer-fade-top) 0%, var(--composer-fade-mid) 42%, var(--composer-fade-bottom) 85%)',
+            'linear-gradient(to bottom, var(--composer-fade-top) 0%, var(--composer-fade-bottom) 24px)',
         }}
       >
-        <div className="pointer-events-auto">
-          <Composer
+        <Composer
             workspace={workspaceQuery.data ?? null}
             settings={settingsQuery.data ?? null}
             providers={providers}
@@ -557,7 +573,6 @@ export function ConversationPane() {
             onCompact={() => compactMutation.mutate()}
             onOpenProviderSettings={() => openSettings('providers')}
           />
-        </div>
       </div>
     </section>
   );
