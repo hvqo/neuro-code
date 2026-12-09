@@ -20,6 +20,7 @@ import type { DesktopHttpClient } from '../transport/http';
 import { ApprovalCard } from './conversation/ApprovalCard';
 import { Composer } from './conversation/Composer';
 import { ToolActivityList } from './conversation/ToolActivityGroup';
+import { TurnProcessDisclosure } from './conversation/TurnProcessDisclosure';
 import { UserInputCard } from './conversation/UserInputCard';
 import { TraceTab } from './workbench/TraceTab';
 
@@ -430,5 +431,58 @@ describe('Panel resizing & safe width bounds', () => {
 
     fireEvent.doubleClick(handle);
     expect(onReset).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('TurnProcessDisclosure folding lifecycle', () => {
+  const sampleSteps = [
+    { kind: 'reasoning' as const, key: 'r1', text: 'Inspect repository structure first.' },
+    {
+      kind: 'tools' as const,
+      key: 'c1',
+      items: [
+        {
+          callId: 't1',
+          toolName: 'bash',
+          status: 'completed' as const,
+          intent: '查看源码目录结构',
+          arguments: { command: 'ls' },
+          output: 'src/',
+          isError: false,
+          error: null,
+          startedAt: 0,
+          completedAt: 120,
+          progressMessages: [],
+          isReadOnly: false,
+          isSubagent: false,
+        },
+      ],
+    },
+  ];
+
+  it('expands while working, auto-collapses when answer starts, and expands on user click', async () => {
+    const user = userEvent.setup();
+    useLayoutStore.getState().setLanguage('zh-CN');
+
+    const { rerender } = render(
+      <TurnProcessDisclosure steps={sampleSteps} working={true} startedAt={Date.now() - 5000} />,
+    );
+
+    // While working, process steps are expanded and visible.
+    expect(screen.getByText('查看源码目录结构')).toBeInTheDocument();
+
+    // Once answer begins (working flips to false), the work process folds automatically into one summary row.
+    rerender(
+      <TurnProcessDisclosure steps={sampleSteps} working={false} durationMs={90_000} />,
+    );
+    expect(screen.getByRole('button', { name: /用时 1分钟 30秒/ })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    expect(screen.queryByText('查看源码目录结构')).not.toBeInTheDocument();
+
+    // Clicking the summary row lets the user inspect the hidden process on demand.
+    await user.click(screen.getByRole('button', { name: /用时 1分钟 30秒/ }));
+    expect(screen.getByText('查看源码目录结构')).toBeInTheDocument();
   });
 });

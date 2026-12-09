@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ServerEventEnvelope } from '../transport/generated';
 import {
+  buildConversationBlocks,
   createEmptySessionStream,
   groupToolActivities,
   persistedToolCallsToActivities,
   reduceServerEvent,
+  splitLiveTurn,
   useStreamStore,
 } from './streamStore';
 
@@ -320,5 +322,92 @@ describe('streamStore reducer and grouping', () => {
 
     store.clearPendingUserMessage('sess-2');
     expect(useStreamStore.getState().sessions['sess-2']?.pendingUserMessage).toBeNull();
+  });
+
+  it('groups multi-step persisted assistant turns into one folded process + final answer', () => {
+    const blocks = buildConversationBlocks([
+      { role: 'user', content: '审查这个项目' },
+      {
+        role: 'assistant',
+        reasoning: '先看目录',
+        content: "I'll start by exploring the workspace.",
+        tool_calls: [
+          { call_id: 'c1', tool_name: 'list_dir', arguments: { path: '.' }, output: 'src/', is_error: false },
+        ],
+      },
+      {
+        role: 'assistant',
+        reasoning: '再读主文件',
+        content: '',
+        tool_calls: [
+          { call_id: 'c2', tool_name: 'read_file', arguments: { path: 'src/app.py' }, output: 'ok', is_error: false },
+        ],
+      },
+      {
+        role: 'assistant',
+        reasoning: '整理总结',
+        content: '一、仓库是什么\n这是一个 Python 项目。',
+        tool_calls: [],
+      },
+    ]);
+
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]?.kind).toBe('user');
+    expect(blocks[1]?.kind).toBe('assistant');
+    if (blocks[1]?.kind === 'assistant') {
+      expect(blocks[1].userOrdinal).toBe(0);
+      expect(blocks[1].turn.answer).toBe('一、仓库是什么\n这是一个 Python 项目。');
+      // Intermediate narration ("I'll start by exploring...") + all reasoning + both tool batches stay in process.
+      expect(blocks[1].turn.process.map((s) => s.kind)).toEqual([
+        'reasoning',
+        'text',
+        'tools',
+        'reasoning',
+        'tools',
+        'reasoning',
+      ]);
+    }
+  });
+
+  it('tracks live timeline order, separates final answer after last tool call, and records turn duration', () => {
+    let state = createEmptySessionStream();
+    state = {
+      ...state,
+      isStreaming: true,
+      turnStartedAt: 1000,
+      pendingUserMessage: { text: 'Inspect repo', attachments: [], baselineMessageCount: 0, userOrdinal: 0 },
+    };
+
+    state = reduceServerEvent(state, makeEnvelope(1, 'reasoning_delta', { text: 'Checking files' }), 1500);
+    state = reduceServerEvent(state, makeEnvelope(2, 'text_delta', { text: 'Exploring now...' }), 2000);
+    state = reduceServerEvent(
+      state,
+      makeEnvelope(3, 'tool_requested', { call_id: 't1', tool_name: 'list_dir', arguments: { path: '.' } }),
+      2200,
+    );
+    state = reduceServerEvent(
+      state,
+      makeEnvelope(4, 'tool_completed', { call_id: 't1', tool_name: 'list_dir', output: 'ok', is_error: false }),
+      2800,
+    );
+
+    // While tools ran with no text afterward, answer is empty and narration folded into process.
+    const midTurn = splitLiveTurn(state);
+    expect(midTurn.answer).toBe('');
+    expect(midTurn.process.map((s) => s.kind)).toEqual(['reasoning', 'text', 'tools']);
+
+    // Once final answer streams after the last tool call, answer separates out with timestamp.
+    state = reduceServerEvent(state, makeEnvelope(5, 'text_delta', { text: 'Final summary.' }), 4000);
+    const answering = splitLiveTurn(state);
+    expect(answering.answer).toBe('Final summary.');
+    expect(answering.answerStartedAt).toBe(4000);
+    expect(answering.process.map((s) => s.kind)).toEqual(['reasoning', 'text', 'tools']);
+
+    // Turn completion records elapsed duration for userOrdinal 0.
+    state = reduceServerEvent(state, makeEnvelope(6, 'turn_completed', { turn_id: 'turn-1' }), 6000);
+    expect(state.timeline).toEqual([]);
+    expect(state.turnDurations).toEqual([
+      { userOrdinal: 0, userText: 'Inspect repo', durationMs: 5000 },
+    ]);
   });
 });

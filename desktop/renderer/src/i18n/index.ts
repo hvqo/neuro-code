@@ -115,6 +115,11 @@ const EN = {
 
   // Conversation, Thinking, Trace, Terminal & Diff
   'conversation.working': 'Working…',
+  'process.working': 'Working',
+  'process.workedFor': 'Worked for',
+  'process.label': 'Thought & work process',
+  'process.toolCall': 'tool call',
+  'process.toolCalls': 'tool calls',
   'thinking.streaming': 'Thinking…',
   'thinking.label': 'Thinking',
   'thinking.thoughtFor': 'Thought for',
@@ -375,6 +380,11 @@ const ZH_CN: Record<TranslationKey, string> = {
   'workbench.noTrace': '运行一轮对话后即可查看链路耗时与缓存复用。',
 
   'conversation.working': '正在思考与处理…',
+  'process.working': '正在思考与处理',
+  'process.workedFor': '用时',
+  'process.label': '思考与处理过程',
+  'process.toolCall': '次工具调用',
+  'process.toolCalls': '次工具调用',
   'thinking.streaming': '思考中…',
   'thinking.label': '思考过程',
   'thinking.thoughtFor': '已思考',

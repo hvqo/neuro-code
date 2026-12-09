@@ -8,7 +8,8 @@ import { useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
 import {
   EMPTY_SESSION_STREAM,
-  persistedToolCallsToActivities,
+  buildConversationBlocks,
+  splitLiveTurn,
   useStreamStore,
 } from '../../stores/streamStore';
 import { notifyError, notifyInfo, notifySuccess } from '../../stores/toastStore';
@@ -16,8 +17,7 @@ import type { ContextUsageSchema, SettingsResponse } from '../../transport/gener
 import { ApprovalCard } from './ApprovalCard';
 import { Composer } from './Composer';
 import { MarkdownContent } from './MarkdownContent';
-import { ThinkingDisclosure } from './ThinkingDisclosure';
-import { ToolActivityList } from './ToolActivityGroup';
+import { TurnProcessDisclosure } from './TurnProcessDisclosure';
 import { UserInputCard } from './UserInputCard';
 
 export function ConversationPane() {
@@ -216,6 +216,23 @@ export function ConversationPane() {
   };
 
   const messages = detailQuery.data?.messages ?? [];
+  const conversationBlocks = useMemo(() => buildConversationBlocks(messages), [messages]);
+  const turnDurationByOrdinal = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const entry of stream.turnDurations) {
+      map.set(entry.userOrdinal, entry.durationMs);
+    }
+    return map;
+  }, [stream.turnDurations]);
+  const liveTurn = useMemo(
+    () => splitLiveTurn(stream),
+    [stream.timeline, stream.toolActivities],
+  );
+  const liveWorking = stream.isStreaming && !liveTurn.answer;
+  const liveProcessDurationMs =
+    !liveWorking && liveTurn.answerStartedAt !== null && stream.turnStartedAt !== null
+      ? Math.max(0, liveTurn.answerStartedAt - stream.turnStartedAt)
+      : null;
   const activeProvider = useMemo(
     () =>
       providers.find((p) => p.selected) ??
@@ -335,10 +352,10 @@ export function ConversationPane() {
           </div>
         ) : (
           <div className="mx-auto max-w-[780px] space-y-5 pb-8 pt-4">
-            {messages.map((message, index) => {
-              if (message.role === 'user') {
+            {conversationBlocks.map((block) => {
+              if (block.kind === 'user') {
                 return (
-                  <div key={`msg-${index}`} className="flex justify-end">
+                  <div key={block.key} className="flex justify-end">
                     <div
                       className="max-w-[82%] whitespace-pre-wrap rounded-[18px] px-4 py-2.5"
                       style={{
@@ -349,27 +366,25 @@ export function ConversationPane() {
                         boxShadow: '0 0 0 0.5px var(--border-hairline)',
                       }}
                     >
-                      {message.content}
+                      {block.message.content}
                     </div>
                   </div>
                 );
               }
-              if (message.role === 'assistant') {
-                const persistedTools = persistedToolCallsToActivities(message.tool_calls);
-                if (!message.reasoning && !message.content && persistedTools.length === 0) {
-                  return null;
-                }
-                return (
-                  <div key={`msg-${index}`} className="space-y-1">
-                    {message.reasoning ? (
-                      <ThinkingDisclosure reasoning={message.reasoning} elapsedMs={null} />
-                    ) : null}
-                    {persistedTools.length > 0 ? <ToolActivityList items={persistedTools} /> : null}
-                    {message.content ? <MarkdownContent content={message.content} /> : null}
-                  </div>
-                );
-              }
-              return null;
+              const recordedDuration =
+                block.userOrdinal !== null
+                  ? (turnDurationByOrdinal.get(block.userOrdinal) ?? null)
+                  : null;
+              return (
+                <div key={block.key} className="space-y-1.5">
+                  <TurnProcessDisclosure
+                    steps={block.turn.process}
+                    working={false}
+                    durationMs={recordedDuration}
+                  />
+                  {block.turn.answer ? <MarkdownContent content={block.turn.answer} /> : null}
+                </div>
+              );
             })}
 
             {/* Optimistic user message bubble visible immediately while turn is running */}
@@ -390,38 +405,16 @@ export function ConversationPane() {
               </div>
             ) : null}
 
-            {/* Live streaming turn projection */}
-            {stream.isStreaming ||
-            stream.streamingText ||
-            stream.streamingReasoning ||
-            stream.toolActivities.length > 0 ? (
-              <div className="space-y-2">
-                {stream.streamingReasoning ? (
-                  <ThinkingDisclosure
-                    reasoning={stream.streamingReasoning}
-                    elapsedMs={stream.thinkingElapsedMs}
-                    streaming={stream.isStreaming && !stream.streamingText}
-                  />
-                ) : null}
-
-                <ToolActivityList items={stream.toolActivities} />
-
-                {stream.streamingText ? (
-                  <MarkdownContent content={stream.streamingText} />
-                ) : stream.isStreaming && stream.toolActivities.length === 0 ? (
-                  <div className="flex items-center gap-2 py-1">
-                    <span
-                      className="h-1.5 w-1.5 animate-pulse rounded-full"
-                      style={{ backgroundColor: 'var(--text-secondary)' }}
-                    />
-                    <span
-                      className="neuro-shimmer text-[13px] font-medium tracking-[-0.01em]"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {t('conversation.working')}
-                    </span>
-                  </div>
-                ) : null}
+            {/* Live streaming turn projection: work process stays open while working, folds automatically when answer starts */}
+            {stream.isStreaming || liveTurn.process.length > 0 || liveTurn.answer ? (
+              <div className="space-y-1.5">
+                <TurnProcessDisclosure
+                  steps={liveTurn.process}
+                  working={liveWorking}
+                  startedAt={stream.turnStartedAt}
+                  durationMs={liveProcessDurationMs}
+                />
+                {liveTurn.answer ? <MarkdownContent content={liveTurn.answer} /> : null}
               </div>
             ) : null}
 

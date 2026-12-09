@@ -73,6 +73,34 @@ export interface PendingUserMessage {
   text: string;
   attachments: string[];
   baselineMessageCount: number;
+  /** Zero-based index of this prompt among the session's user messages. */
+  userOrdinal?: number;
+}
+
+/** Ordered live timeline entry so intermediate narration can be separated from the final answer. */
+export type StreamTimelineEntry =
+  | { kind: 'reasoning'; text: string; startedAt: number }
+  | { kind: 'text'; text: string; startedAt: number }
+  | { kind: 'tools'; callIds: string[]; startedAt: number };
+
+/** Wall-clock duration recorded for a completed turn, keyed to its user prompt. */
+export interface RecordedTurnDuration {
+  userOrdinal: number;
+  userText: string;
+  durationMs: number;
+}
+
+/** Renderable step inside a turn's collapsible work process. */
+export type TurnProcessStep =
+  | { kind: 'reasoning'; key: string; text: string }
+  | { kind: 'text'; key: string; text: string }
+  | { kind: 'tools'; key: string; items: ToolActivityItem[] };
+
+export interface SplitTurn {
+  /** Thinking, tool calls and intermediate narration that should fold away. */
+  process: TurnProcessStep[];
+  /** Final user-facing answer text (text emitted after the last tool batch). */
+  answer: string;
 }
 
 export interface SessionStreamState {
@@ -83,6 +111,9 @@ export interface SessionStreamState {
   streamingReasoning: string;
   thinkingElapsedMs: number | null;
   toolActivities: ToolActivityItem[];
+  timeline: StreamTimelineEntry[];
+  turnStartedAt: number | null;
+  turnDurations: RecordedTurnDuration[];
   pendingApprovals: ApprovalRequestedPayload[];
   pendingUserInputs: UserInputRequestedPayload[];
   liveContextUsage: ContextUsageUpdatedPayload | null;
@@ -102,6 +133,9 @@ export function createEmptySessionStream(): SessionStreamState {
     streamingReasoning: '',
     thinkingElapsedMs: null,
     toolActivities: [],
+    timeline: [],
+    turnStartedAt: null,
+    turnDurations: [],
     pendingApprovals: [],
     pendingUserInputs: [],
     liveContextUsage: null,
@@ -269,6 +303,164 @@ function upsertTool(
   return next;
 }
 
+function appendTimelineText(
+  timeline: StreamTimelineEntry[],
+  kind: 'reasoning' | 'text',
+  text: string,
+  nowMs: number,
+): StreamTimelineEntry[] {
+  if (!text) return timeline;
+  const last = timeline[timeline.length - 1];
+  if (last && last.kind === kind) {
+    const next = timeline.slice();
+    next[next.length - 1] = { ...last, text: last.text + text };
+    return next;
+  }
+  return [...timeline, { kind, text, startedAt: nowMs }];
+}
+
+function appendTimelineTools(
+  timeline: StreamTimelineEntry[],
+  previousItems: ToolActivityItem[],
+  nextItems: ToolActivityItem[],
+  nowMs: number,
+): StreamTimelineEntry[] {
+  if (nextItems.length === previousItems.length) return timeline;
+  const known = new Set(previousItems.map((item) => item.callId));
+  const added = nextItems.filter((item) => !known.has(item.callId)).map((item) => item.callId);
+  if (added.length === 0) return timeline;
+  const last = timeline[timeline.length - 1];
+  if (last && last.kind === 'tools') {
+    const next = timeline.slice();
+    next[next.length - 1] = { ...last, callIds: [...last.callIds, ...added] };
+    return next;
+  }
+  return [...timeline, { kind: 'tools', callIds: added, startedAt: nowMs }];
+}
+
+function withToolUpdate(
+  prev: SessionStreamState,
+  nextItems: ToolActivityItem[],
+  nowMs: number,
+): Pick<SessionStreamState, 'toolActivities' | 'timeline'> {
+  return {
+    toolActivities: nextItems,
+    timeline: appendTimelineTools(prev.timeline, prev.toolActivities, nextItems, nowMs),
+  };
+}
+
+/**
+ * Split an ordered list of turn steps into the foldable work process and the final answer.
+ * Text emitted after the last tool batch is treated as the answer; everything else
+ * (thinking, tool calls, intermediate narration) belongs to the process.
+ */
+export function splitTurnSteps(steps: TurnProcessStep[]): SplitTurn {
+  let lastToolIndex = -1;
+  steps.forEach((step, index) => {
+    if (step.kind === 'tools') lastToolIndex = index;
+  });
+  const process: TurnProcessStep[] = [];
+  const answerParts: string[] = [];
+  steps.forEach((step, index) => {
+    if (index > lastToolIndex && step.kind === 'text') {
+      answerParts.push(step.text);
+    } else {
+      process.push(step);
+    }
+  });
+  return { process, answer: answerParts.join('\n\n').trim() ? answerParts.join('\n\n') : '' };
+}
+
+/** Resolve the live timeline into renderable steps plus the time the answer began streaming. */
+export function splitLiveTurn(
+  state: Pick<SessionStreamState, 'timeline' | 'toolActivities'>,
+): SplitTurn & { answerStartedAt: number | null } {
+  const byId = new Map(state.toolActivities.map((item) => [item.callId, item]));
+  const steps: TurnProcessStep[] = [];
+  state.timeline.forEach((entry, index) => {
+    const key = `live-${index}`;
+    if (entry.kind === 'tools') {
+      const items = entry.callIds
+        .map((id) => byId.get(id))
+        .filter((item): item is ToolActivityItem => Boolean(item));
+      if (items.length > 0) steps.push({ kind: 'tools', key, items });
+    } else if (entry.text) {
+      steps.push({ kind: entry.kind, key, text: entry.text });
+    }
+  });
+  const split = splitTurnSteps(steps);
+
+  let lastToolIndex = -1;
+  state.timeline.forEach((entry, index) => {
+    if (entry.kind === 'tools') lastToolIndex = index;
+  });
+  const firstAnswer = state.timeline.find(
+    (entry, index) => index > lastToolIndex && entry.kind === 'text' && entry.text.trim(),
+  );
+  return { ...split, answerStartedAt: split.answer && firstAnswer ? firstAnswer.startedAt : null };
+}
+
+interface PersistedMessageLike {
+  role: string;
+  content: string;
+  reasoning?: string | null;
+  tool_calls?: SessionToolCallSchema[];
+}
+
+export type ConversationBlock<M extends PersistedMessageLike = PersistedMessageLike> =
+  | { kind: 'user'; key: string; message: M; userOrdinal: number }
+  | { kind: 'assistant'; key: string; userOrdinal: number | null; turn: SplitTurn };
+
+/**
+ * Group persisted history into user prompts and one folded assistant turn per prompt,
+ * mirroring how mainstream agents collapse the work process behind a single summary row.
+ */
+export function buildConversationBlocks<M extends PersistedMessageLike>(
+  messages: M[],
+): ConversationBlock<M>[] {
+  const blocks: ConversationBlock<M>[] = [];
+  let userOrdinal = -1;
+  let steps: TurnProcessStep[] = [];
+  let turnStartIndex = 0;
+
+  const flush = () => {
+    if (steps.length === 0) return;
+    const turn = splitTurnSteps(steps);
+    if (turn.process.length > 0 || turn.answer) {
+      blocks.push({
+        kind: 'assistant',
+        key: `turn-${turnStartIndex}`,
+        userOrdinal: userOrdinal >= 0 ? userOrdinal : null,
+        turn,
+      });
+    }
+    steps = [];
+  };
+
+  messages.forEach((message, index) => {
+    if (message.role === 'user') {
+      flush();
+      userOrdinal += 1;
+      blocks.push({ kind: 'user', key: `msg-${index}`, message, userOrdinal });
+      turnStartIndex = index + 1;
+      return;
+    }
+    if (message.role !== 'assistant') return;
+    if (message.reasoning?.trim()) {
+      steps.push({ kind: 'reasoning', key: `m${index}-r`, text: message.reasoning });
+    }
+    if (message.content?.trim()) {
+      steps.push({ kind: 'text', key: `m${index}-t`, text: message.content });
+    }
+    const tools = persistedToolCallsToActivities(message.tool_calls);
+    if (tools.length > 0) {
+      steps.push({ kind: 'tools', key: `m${index}-c`, items: tools });
+    }
+  });
+  flush();
+  return blocks;
+}
+
 export function reduceServerEvent(
   prev: SessionStreamState,
   envelope: ServerEventEnvelope,
@@ -283,6 +475,7 @@ export function reduceServerEvent(
         ...prev,
         isStreaming: true,
         streamingText: prev.streamingText + (p.text ?? ''),
+        timeline: appendTimelineText(prev.timeline, 'text', p.text ?? '', nowMs),
       };
     }
 
@@ -292,6 +485,7 @@ export function reduceServerEvent(
         ...prev,
         isStreaming: true,
         streamingReasoning: prev.streamingReasoning + (p.text ?? ''),
+        timeline: appendTimelineText(prev.timeline, 'reasoning', p.text ?? '', nowMs),
       };
     }
 
@@ -306,10 +500,7 @@ export function reduceServerEvent(
     case 'tool_requested': {
       const p = payload as unknown as ToolRequestedPayload;
       const toolName = p.tool_name ?? '';
-      return {
-        ...prev,
-        isStreaming: true,
-        toolActivities: upsertTool(
+      const nextItems = upsertTool(
           prev.toolActivities,
           p.call_id,
           (existing) => ({
@@ -328,17 +519,14 @@ export function reduceServerEvent(
             isSubagent: toolName === 'subagent',
           }),
           { allowAppendWhenEmptyId: true, fallbackToolName: toolName },
-        ),
-      };
+        );
+      return { ...prev, isStreaming: true, ...withToolUpdate(prev, nextItems, nowMs) };
     }
 
     case 'tool_started': {
       const p = payload as unknown as ToolStartedPayload;
       const toolName = p.tool_name ?? '';
-      return {
-        ...prev,
-        isStreaming: true,
-        toolActivities: upsertTool(
+      const nextItems = upsertTool(
           prev.toolActivities,
           p.call_id,
           (existing) => ({
@@ -357,16 +545,14 @@ export function reduceServerEvent(
             isSubagent: (existing?.toolName || toolName) === 'subagent',
           }),
           { fallbackToolName: toolName },
-        ),
-      };
+        );
+      return { ...prev, isStreaming: true, ...withToolUpdate(prev, nextItems, nowMs) };
     }
 
     case 'tool_progress': {
       const p = payload as unknown as ToolProgressPayload;
       const toolName = p.tool_name ?? '';
-      return {
-        ...prev,
-        toolActivities: upsertTool(
+      const nextItems = upsertTool(
           prev.toolActivities,
           p.call_id,
           (existing) => {
@@ -389,16 +575,14 @@ export function reduceServerEvent(
             };
           },
           { fallbackToolName: toolName },
-        ),
-      };
+        );
+      return { ...prev, ...withToolUpdate(prev, nextItems, nowMs) };
     }
 
     case 'tool_completed': {
       const p = payload as unknown as ToolCompletedPayload;
       const toolName = p.tool_name ?? '';
-      return {
-        ...prev,
-        toolActivities: upsertTool(
+      const nextItems = upsertTool(
           prev.toolActivities,
           p.call_id,
           (existing) => ({
@@ -417,16 +601,14 @@ export function reduceServerEvent(
             isSubagent: (existing?.toolName || toolName) === 'subagent',
           }),
           { fallbackToolName: toolName },
-        ),
-      };
+        );
+      return { ...prev, ...withToolUpdate(prev, nextItems, nowMs) };
     }
 
     case 'tool_failed': {
       const p = payload as unknown as ToolFailedPayload;
       const toolName = p.tool_name ?? '';
-      return {
-        ...prev,
-        toolActivities: upsertTool(
+      const nextItems = upsertTool(
           prev.toolActivities,
           p.call_id,
           (existing) => ({
@@ -445,8 +627,8 @@ export function reduceServerEvent(
             isSubagent: (existing?.toolName || toolName) === 'subagent',
           }),
           { fallbackToolName: toolName },
-        ),
-      };
+        );
+      return { ...prev, ...withToolUpdate(prev, nextItems, nowMs) };
     }
 
     case 'approval_requested': {
@@ -542,6 +724,18 @@ export function reduceServerEvent(
 
     case 'turn_completed': {
       const p = payload as unknown as TurnCompletedPayload;
+      const ordinal = prev.pendingUserMessage?.userOrdinal;
+      const recorded =
+        prev.turnStartedAt !== null && typeof ordinal === 'number' && prev.pendingUserMessage
+          ? [
+              ...prev.turnDurations.filter((entry) => entry.userOrdinal !== ordinal),
+              {
+                userOrdinal: ordinal,
+                userText: prev.pendingUserMessage.text,
+                durationMs: Math.max(0, nowMs - prev.turnStartedAt),
+              },
+            ].slice(-200)
+          : prev.turnDurations;
       return {
         ...prev,
         isStreaming: false,
@@ -549,6 +743,9 @@ export function reduceServerEvent(
         streamingReasoning: '',
         thinkingElapsedMs: null,
         toolActivities: [],
+        timeline: [],
+        turnStartedAt: null,
+        turnDurations: recorded,
         pendingApprovals: [],
         pendingUserInputs: [],
         isCompacting: false,
@@ -623,6 +820,8 @@ export const useStreamStore = create<StreamStoreState>((set) => ({
             streamingReasoning: '',
             thinkingElapsedMs: null,
             toolActivities: [],
+            timeline: [],
+            turnStartedAt: Date.now(),
             pendingApprovals: [],
             pendingUserInputs: [],
             lastError: null,

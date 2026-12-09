@@ -649,3 +649,13 @@ kbd,
 .neuro-markdown a:hover {
   text-decoration-color: var(--text-primary);
 }
+
+.neuro-process-narration .neuro-markdown {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.neuro-process-narration .neuro-markdown p {
+  margin: 0.3em 0;
+}

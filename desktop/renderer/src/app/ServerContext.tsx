@@ -276,10 +276,13 @@ export function ServerProvider({
           queryKeys.sessionDetail(sessionId),
         );
         const baselineMessageCount = cachedDetail?.messages.length ?? 0;
+        const userOrdinal =
+          cachedDetail?.messages.filter((message) => message.role === 'user').length ?? 0;
         useStreamStore.getState().beginTurn(sessionId, {
           text,
           attachments: attachments.map((a) => a.path),
           baselineMessageCount,
+          userOrdinal,
         });
       } else {
         notifyError(
