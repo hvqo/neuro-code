@@ -22,7 +22,7 @@ export function WorkbenchDrawer() {
   return (
     <aside
       aria-label="Engineering workbench"
-      className="neuro-acrylic-panel flex h-full shrink-0 flex-col overflow-hidden"
+      className="neuro-workbench-sheet flex h-full shrink-0 flex-col overflow-hidden"
       style={{ width: `${workbenchWidth}px` }}
     >
       <TabsRoot
@@ -30,7 +30,10 @@ export function WorkbenchDrawer() {
         onValueChange={(value) => setTab(value as WorkbenchTab)}
         className="flex h-full flex-col"
       >
-        <div className="neuro-acrylic-panel-header flex h-11 shrink-0 items-center justify-between px-3">
+        <div
+          className="flex h-10 shrink-0 items-center justify-between px-3"
+          style={{ borderBottom: '1px solid var(--border-hairline)' }}
+        >
           <TabsList>
             <TabsTrigger value="diff">{t('workbench.diff')}</TabsTrigger>
             <TabsTrigger value="terminal">{t('workbench.terminal')}</TabsTrigger>

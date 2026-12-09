@@ -111,17 +111,17 @@ export function PanelResizeHandle({
       onDoubleClick={onReset}
       onKeyDown={handleKeyDown}
       title={onReset ? `${ariaLabel} (double-click to reset)` : ariaLabel}
-      className="no-drag group relative z-10 flex w-2 shrink-0 cursor-col-resize items-center justify-center outline-none select-none"
+      className="no-drag group relative z-20 w-0 shrink-0 cursor-col-resize outline-none select-none"
     >
-      {/* Expanded invisible hit zone overlapping 2px onto each panel edge for effortless grabbing */}
-      <span className="absolute inset-y-0 -left-0.5 -right-0.5" aria-hidden="true" />
-      {/* Subtle monochrome pill indicator visible on hover / keyboard focus / drag */}
+      {/* Centered 8px invisible grab zone straddling the 1px panel seam */}
+      <span className="absolute inset-y-0 -left-1 w-2" aria-hidden="true" />
+      {/* Subtle hairline highlight visible on hover / keyboard focus / drag */}
       <span
         aria-hidden="true"
-        className={`pointer-events-none w-[3px] rounded-full transition-[height,opacity,background-color] duration-150 ${
+        className={`pointer-events-none absolute inset-y-0 -left-[1px] w-[2px] transition-opacity duration-150 ${
           dragging
-            ? 'h-14 opacity-100'
-            : 'h-9 opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
         }`}
         style={{
           backgroundColor: dragging ? 'var(--text-secondary)' : 'var(--border-strong)',

@@ -15,6 +15,7 @@
     radial-gradient(ellipse 65% 55% at 92% 100%, rgba(15, 23, 42, 0.02), transparent 60%),
     #eff1f5;
   --bg-canvas: #ffffff;
+  --bg-workbench: #f8f9fb;
   --bg-surface-soft: #eef2f6;
   --bg-surface-subtle: #f6f8fb;
   --bg-surface-well: #f4f6f9;
@@ -99,6 +100,7 @@
     radial-gradient(ellipse 65% 55% at 92% 100%, rgba(255, 255, 255, 0.025), transparent 58%),
     #0b0c10;
   --bg-canvas: #16181e;
+  --bg-workbench: #12141a;
   --bg-surface-soft: rgba(255, 255, 255, 0.06);
   --bg-surface-subtle: #1c1f26;
   --bg-surface-well: #111318;
@@ -282,6 +284,26 @@ kbd,
 
 .neuro-shell-bg {
   background: var(--bg-shell-backdrop);
+}
+
+/* Restrained main conversation sheet: ONLY panel with subtle border & corner */
+.neuro-main-sheet {
+  background-color: var(--bg-canvas);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.neuro-main-sheet-framed {
+  background-color: var(--bg-canvas);
+  border-top: 1px solid var(--border-hairline);
+  border-left: 1px solid var(--border-hairline);
+  border-top-left-radius: 12px;
+}
+
+/* Restrained right workbench pane: single crisp hairline boundary, no extra box chrome */
+.neuro-workbench-sheet {
+  background-color: var(--bg-workbench);
+  border-top: 1px solid var(--border-hairline);
+  border-left: 1px solid var(--border-hairline);
 }
 
 .neuro-acrylic-shell,

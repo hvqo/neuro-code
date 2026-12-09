@@ -32,8 +32,8 @@ export const MAX_WORKBENCH_WIDTH = 720;
 export const MAX_WORKBENCH_RATIO = 0.48;
 
 export const MIN_CENTER_WIDTH = 420;
-const SHELL_OUTER_PADDING = 16; // p-2 left + right
-const RESIZE_HANDLE_WIDTH = 8; // w-2 per visible divider
+const SHELL_OUTER_PADDING = 0; // Seamless edge-to-edge chrome (no outer card frame)
+const RESIZE_HANDLE_WIDTH = 0; // Zero-width hairline seam handles
 
 function getViewportWidth(): number {
   if (typeof window === 'undefined' || !Number.isFinite(window.innerWidth) || window.innerWidth <= 0) {

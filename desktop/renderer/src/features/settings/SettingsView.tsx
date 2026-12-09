@@ -144,22 +144,15 @@ export function SettingsView() {
     <div
       role="region"
       aria-label="Settings"
-      className="neuro-shell-bg flex h-full w-full gap-2 overflow-hidden p-2"
+      className="neuro-shell-bg flex h-full w-full flex-col overflow-hidden"
     >
-      {/* Left Settings Navigation Rail (240px) — symmetric floating panel */}
-      <aside
-        aria-label="Settings navigation"
-        className="neuro-acrylic-panel flex h-full w-[240px] shrink-0 flex-col overflow-hidden select-none"
-      >
-        <div
-          className={`neuro-acrylic-panel-header drag-region flex h-11 shrink-0 items-center gap-2 px-3 ${
-            isMac ? 'pl-[76px]' : ''
-          }`}
-        >
+      {/* Unified full-width top bar matching main workspace */}
+      <header className="drag-region flex h-[42px] shrink-0 items-center justify-between px-3 select-none">
+        <div className={`no-drag flex items-center gap-2 ${isMac ? 'pl-[64px]' : ''}`}>
           <button
             type="button"
             onClick={closeSettings}
-            className="no-drag inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-[14px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1.5 text-[14px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-primary)' }}
           >
             <ArrowLeft className="h-4 w-4" />
@@ -167,98 +160,103 @@ export function SettingsView() {
           </button>
         </div>
 
-        <div className="px-3.5 pb-2 pt-3">
-          <div className="text-[18px] font-semibold tracking-[-0.02em]">{t('settings.title')}</div>
-          <div
-            className="mt-2.5 flex items-center gap-2 rounded-xl px-2.5 py-1.5"
-            style={{ backgroundColor: 'var(--bg-surface-soft)' }}
-          >
-            <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-            <input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder={t('settings.searchPlaceholder')}
-              aria-label={t('settings.searchPlaceholder')}
-              className="w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--text-muted)]"
-            />
+        {isElectronNonMac ? (
+          <div className="no-drag flex items-center gap-0.5">
+            <Button
+              variant="icon"
+              size="sm"
+              aria-label="Minimize window"
+              onClick={() => void window.neuroDesktop?.windowControls.minimize()}
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </Button>
+            <Button
+              variant="icon"
+              size="sm"
+              aria-label="Maximize window"
+              onClick={() => void window.neuroDesktop?.windowControls.toggleMaximize()}
+            >
+              <Square className="h-3 w-3" />
+            </Button>
+            <Button
+              variant="icon"
+              size="sm"
+              aria-label="Close window"
+              onClick={() => void window.neuroDesktop?.windowControls.close()}
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
           </div>
-        </div>
+        ) : null}
+      </header>
 
-        <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
-          {GROUPS.map((groupKey) => {
-            const items = filteredItems.filter((item) => item.groupKey === groupKey);
-            if (items.length === 0) return null;
-            return (
-              <div key={groupKey} className="mb-4">
-                <div
-                  className="mb-1 px-2.5 text-[11.5px] font-medium uppercase tracking-wider"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {t(groupKey)}
-                </div>
-                <div className="space-y-0.5">
-                  {items.map((item) => {
-                    const Icon = item.icon;
-                    const active = activeSection === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => setSection(item.id)}
-                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13.5px] transition-[background-color,box-shadow,color] duration-150 ${
-                          active
-                            ? 'bg-[var(--bg-active-nav)] font-medium'
-                            : 'hover:bg-[var(--bg-hover)]'
-                        }`}
-                        style={{
-                          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        <span className="truncate">{t(item.labelKey)}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            );
-          })}
-        </nav>
-      </aside>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Settings Navigation Rail (240px) — borderless on shell chrome */}
+        <aside
+          aria-label="Settings navigation"
+          className="flex h-full w-[240px] shrink-0 flex-col overflow-hidden select-none"
+        >
+          <div className="px-3.5 pb-2 pt-1">
+            <div className="text-[18px] font-semibold tracking-[-0.02em]">{t('settings.title')}</div>
+            <div
+              className="mt-2.5 flex items-center gap-2 rounded-xl px-2.5 py-1.5"
+              style={{ backgroundColor: 'var(--bg-active-nav)' }}
+            >
+              <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <input
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder={t('settings.searchPlaceholder')}
+                aria-label={t('settings.searchPlaceholder')}
+                className="w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--text-muted)]"
+              />
+            </div>
+          </div>
 
-      {/* Right Full-Height Rounded Acrylic Canvas */}
-      <main className="flex min-w-0 flex-1">
-        <div className="neuro-acrylic-canvas flex min-w-0 flex-1 flex-col overflow-hidden">
-          <header className="neuro-acrylic-header drag-region flex h-11 shrink-0 items-center justify-end px-3">
-            {isElectronNonMac ? (
-              <div className="no-drag flex items-center gap-0.5">
-                <Button
-                  variant="icon"
-                  size="sm"
-                  aria-label="Minimize window"
-                  onClick={() => void window.neuroDesktop?.windowControls.minimize()}
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="icon"
-                  size="sm"
-                  aria-label="Maximize window"
-                  onClick={() => void window.neuroDesktop?.windowControls.toggleMaximize()}
-                >
-                  <Square className="h-3 w-3" />
-                </Button>
-                <Button
-                  variant="icon"
-                  size="sm"
-                  aria-label="Close window"
-                  onClick={() => void window.neuroDesktop?.windowControls.close()}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            ) : null}
-          </header>
+          <nav className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
+            {GROUPS.map((groupKey) => {
+              const items = filteredItems.filter((item) => item.groupKey === groupKey);
+              if (items.length === 0) return null;
+              return (
+                <div key={groupKey} className="mb-4">
+                  <div
+                    className="mb-1 px-2.5 text-[11.5px] font-medium uppercase tracking-wider"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {t(groupKey)}
+                  </div>
+                  <div className="space-y-0.5">
+                    {items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeSection === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSection(item.id)}
+                          className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13.5px] transition-[background-color,box-shadow,color] duration-150 ${
+                            active
+                              ? 'bg-[var(--bg-active-nav)] font-medium'
+                              : 'hover:bg-[var(--bg-hover)]'
+                          }`}
+                          style={{
+                            color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{t(item.labelKey)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Right Full-Height Restrained White Sheet */}
+        <main className="neuro-main-sheet-framed flex min-w-0 flex-1 flex-col overflow-hidden">
 
           <ConnectionBanner />
 
@@ -310,8 +308,8 @@ export function SettingsView() {
               {activeSection === 'shortcuts' ? <ShortcutsSection /> : null}
             </div>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   );
 }

@@ -1,10 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Minus, PanelLeft, PanelRight, Square, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ConnectionBanner } from '../../app/ConnectionBanner';
 import { useServer } from '../../app/ServerContext';
 import { NeuroLogo } from '../../design-system/NeuroLogo';
-import { Button, Tooltip } from '../../design-system/primitives';
 import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
@@ -37,9 +35,6 @@ export function ConversationPane() {
   const t = useT();
 
   const sidebarOpen = useLayoutStore((s) => s.sidebarOpen);
-  const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
-  const workbenchOpen = useLayoutStore((s) => s.workbenchOpen);
-  const toggleWorkbench = useLayoutStore((s) => s.toggleWorkbench);
   const activeSessionId = useLayoutStore((s) => s.activeSessionId);
   const selectSession = useLayoutStore((s) => s.selectSession);
   const openSettings = useLayoutStore((s) => s.openSettings);
@@ -290,77 +285,16 @@ export function ConversationPane() {
     !stream.isStreaming &&
     !stream.streamingText &&
     stream.toolActivities.length === 0;
-  const isElectronNonMac =
-    Boolean(window.neuroDesktop) && connection?.platform !== 'darwin';
 
   const starterSuggestions = [t('empty.prompt1'), t('empty.prompt2'), t('empty.prompt3')];
 
   return (
     <section
       aria-label="Conversation workspace"
-      className="neuro-acrylic-canvas relative flex min-w-0 flex-1 flex-col overflow-hidden"
+      className={`${
+        sidebarOpen ? 'neuro-main-sheet-framed' : 'neuro-main-sheet'
+      } relative flex min-w-0 flex-1 flex-col overflow-hidden`}
     >
-      {/* Frosted acrylic sticky header: crisp 0.5px bottom hairline + blur behind scrolled chat */}
-      <header className="neuro-acrylic-header drag-region z-20 flex h-11 shrink-0 items-center justify-between px-3">
-        <div className="no-drag flex items-center gap-1.5">
-          {!sidebarOpen ? (
-            <Tooltip content={t('nav.expandSidebar')}>
-              <Button
-                variant="icon"
-                size="sm"
-                aria-label={t('nav.expandSidebar')}
-                onClick={toggleSidebar}
-              >
-                <PanelLeft className="h-4 w-4" />
-              </Button>
-            </Tooltip>
-          ) : null}
-        </div>
-
-        <div className="no-drag flex items-center gap-1">
-          <Tooltip content={t('nav.toggleWorkbench')}>
-            <Button
-              variant="icon"
-              size="sm"
-              aria-label={t('nav.toggleWorkbench')}
-              aria-pressed={workbenchOpen}
-              onClick={toggleWorkbench}
-            >
-              <PanelRight className="h-4 w-4" />
-            </Button>
-          </Tooltip>
-
-          {isElectronNonMac ? (
-            <div className="ml-1 flex items-center gap-0.5 pl-1">
-              <Button
-                variant="icon"
-                size="sm"
-                aria-label="Minimize window"
-                onClick={() => void window.neuroDesktop?.windowControls.minimize()}
-              >
-                <Minus className="h-3.5 w-3.5" />
-              </Button>
-              <Button
-                variant="icon"
-                size="sm"
-                aria-label="Maximize window"
-                onClick={() => void window.neuroDesktop?.windowControls.toggleMaximize()}
-              >
-                <Square className="h-3 w-3" />
-              </Button>
-              <Button
-                variant="icon"
-                size="sm"
-                aria-label="Close window"
-                onClick={() => void window.neuroDesktop?.windowControls.close()}
-              >
-                <X className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      </header>
-
       <ConnectionBanner />
 
       {/* Main conversation stream or clean empty state */}

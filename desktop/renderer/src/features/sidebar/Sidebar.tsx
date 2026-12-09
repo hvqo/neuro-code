@@ -1,25 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft,
-  ArrowRight,
   ChevronDown,
   ChevronRight,
   Folder,
   FolderPlus,
   GitFork,
   MoreHorizontal,
-  PanelLeft,
   Pencil,
   Plug,
   Plus,
-  Search,
   Settings,
   Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useServer } from '../../app/ServerContext';
-import { NeuroLogo } from '../../design-system/NeuroLogo';
 import {
   Button,
   Dialog,
@@ -38,22 +33,16 @@ import type { ProjectSummarySchema, SessionSummarySchema } from '../../transport
 import { formatRelativeTime } from './relativeTime';
 
 export function Sidebar() {
-  const { client, connection } = useServer();
+  const { client } = useServer();
   const queryClient = useQueryClient();
   const t = useT();
 
   const sidebarOpen = useLayoutStore((s) => s.sidebarOpen);
   const sidebarWidth = useLayoutStore((s) => s.sidebarWidth);
-  const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
   const activeSessionId = useLayoutStore((s) => s.activeSessionId);
   const selectSession = useLayoutStore((s) => s.selectSession);
-  const historyIndex = useLayoutStore((s) => s.historyIndex);
-  const historyLength = useLayoutStore((s) => s.history.length);
-  const goBack = useLayoutStore((s) => s.goBack);
-  const goForward = useLayoutStore((s) => s.goForward);
   const collapsedProjects = useLayoutStore((s) => s.collapsedProjects);
   const toggleProjectCollapsed = useLayoutStore((s) => s.toggleProjectCollapsed);
-  const setSearchOpen = useLayoutStore((s) => s.setSearchOpen);
   const openSettings = useLayoutStore((s) => s.openSettings);
   const setSkillsOpen = useLayoutStore((s) => s.setSkillsOpen);
   const setMcpOpen = useLayoutStore((s) => s.setMcpOpen);
@@ -202,8 +191,6 @@ export function Sidebar() {
       ungroupedSessions.push(session);
     }
   }
-
-  const isMac = connection?.platform === 'darwin';
 
   const labelForSession = (session: SessionSummarySchema): string =>
     session.title?.trim() || session.snippet?.trim() || t('nav.untitledConversation');
@@ -409,87 +396,19 @@ export function Sidebar() {
   return (
     <aside
       aria-label="Sidebar"
-      className="neuro-acrylic-panel flex h-full shrink-0 flex-col overflow-hidden select-none"
+      className="flex h-full shrink-0 flex-col overflow-hidden select-none"
       style={{ width: `${sidebarWidth}px` }}
     >
-      {/* Top-left minimalist navigation cluster aligned to h-11 across all 3 columns */}
-      <div
-        className={`neuro-acrylic-panel-header drag-region flex h-11 shrink-0 items-center justify-between px-3 ${
-          isMac ? 'pl-[76px]' : ''
-        }`}
-      >
-        <div className="no-drag flex min-w-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => selectSession(null)}
-            aria-label="Neuro Code Home"
-            className="inline-flex cursor-pointer items-center rounded-lg px-1.5 py-1 transition-colors hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            <NeuroLogo size="sm" />
-          </button>
-
-          <Tooltip content={t('nav.collapseSidebar')}>
-            <Button
-              variant="icon"
-              size="sm"
-              aria-label={t('nav.collapseSidebar')}
-              onClick={toggleSidebar}
-            >
-              <PanelLeft className="h-4 w-4" />
-            </Button>
-          </Tooltip>
-
-          <Tooltip content={t('nav.back')}>
-            <Button
-              variant="icon"
-              size="sm"
-              aria-label={t('nav.back')}
-              disabled={historyIndex <= 0}
-              onClick={goBack}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-            </Button>
-          </Tooltip>
-
-          <Tooltip content={t('nav.forward')}>
-            <Button
-              variant="icon"
-              size="sm"
-              aria-label={t('nav.forward')}
-              disabled={historyIndex >= historyLength - 1}
-              onClick={goForward}
-            >
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Button>
-          </Tooltip>
-        </div>
-
-        <div className="no-drag shrink-0">
-          <Tooltip content={`${t('nav.search')} (${isMac ? '⌘K' : 'Ctrl+K'})`}>
-            <Button
-              variant="icon"
-              size="sm"
-              aria-label={t('nav.search')}
-              onClick={() => setSearchOpen(true)}
-            >
-              <Search className="h-4 w-4" />
-            </Button>
-          </Tooltip>
-        </div>
-      </div>
-
-      {/* Borderless top actions */}
-      <div className="space-y-1 px-2.5 pb-2 pt-2.5">
+      {/* Borderless top actions sitting directly on calm shell chrome */}
+      <div className="space-y-1 px-2.5 pb-2 pt-1">
         <button
           type="button"
           onClick={() => createSessionMutation.mutate(undefined)}
-          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 font-medium transition-[background-color,box-shadow] duration-150 hover:bg-[var(--bg-canvas)]"
+          className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 font-medium transition-colors duration-150 hover:bg-[var(--bg-active)]"
           style={{
             fontSize: 'var(--font-sidebar)',
             color: 'var(--text-primary)',
-            backgroundColor: 'var(--bg-surface-soft)',
-            boxShadow: '0 0 0 0.5px var(--border-hairline)',
+            backgroundColor: 'var(--bg-active-nav)',
           }}
         >
           <Plus className="h-4 w-4" />

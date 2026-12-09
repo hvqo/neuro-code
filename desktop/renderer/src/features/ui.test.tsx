@@ -392,13 +392,13 @@ describe('Panel resizing & safe width bounds', () => {
     expect(clampWorkbenchWidth(100, 1440, true, 268)).toBe(MIN_WORKBENCH_WIDTH);
     // Workbench cannot exceed 48% of viewport on 1200px screen (576px) or starve center (<420px).
     const maxRightOn1200 = clampWorkbenchWidth(950, 1200, true, 268);
-    expect(maxRightOn1200).toBeLessThanOrEqual(1200 - 16 - 16 - 268 - MIN_CENTER_WIDTH);
+    expect(maxRightOn1200).toBeLessThanOrEqual(1200 - 268 - MIN_CENTER_WIDTH);
 
     // Shrinking the viewport reconciles both side panels so center keeps >= MIN_CENTER_WIDTH.
     const reconciled = reconcilePanelWidths(360, 560, true, true, 1040);
     expect(reconciled.sidebarWidth).toBeGreaterThanOrEqual(MIN_SIDEBAR_WIDTH);
     expect(reconciled.workbenchWidth).toBeGreaterThanOrEqual(MIN_WORKBENCH_WIDTH);
-    expect(1040 - 32 - reconciled.sidebarWidth - reconciled.workbenchWidth).toBeGreaterThanOrEqual(
+    expect(1040 - reconciled.sidebarWidth - reconciled.workbenchWidth).toBeGreaterThanOrEqual(
       MIN_CENTER_WIDTH,
     );
   });

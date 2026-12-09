@@ -18,6 +18,7 @@ import {
 import { queryClient } from '../stores/queryClient';
 import { notifyError } from '../stores/toastStore';
 import { ServerProvider, useServer } from './ServerContext';
+import { TitleBar } from './TitleBar';
 
 function DesktopShell() {
   const { client } = useServer();
@@ -102,34 +103,37 @@ function DesktopShell() {
       {activeView === 'settings' ? (
         <SettingsView />
       ) : (
-        <div className="neuro-shell-bg flex h-full w-full overflow-hidden p-2">
-          <Sidebar />
-          {sidebarOpen ? (
-            <PanelResizeHandle
-              side="left"
-              ariaLabel={language === 'zh-CN' ? '调整左侧栏宽度' : 'Resize sidebar'}
-              value={sidebarWidth}
-              min={MIN_SIDEBAR_WIDTH}
-              max={getMaxSidebarWidth(viewportWidth, workbenchOpen, workbenchWidth)}
-              onResize={(next) => setSidebarWidth(next, viewportWidth)}
-              onReset={resetSidebarWidth}
-            />
-          ) : null}
-          <main className="flex min-w-0 flex-1">
-            <ConversationPane />
-            {workbenchOpen ? (
+        <div className="neuro-shell-bg flex h-full w-full flex-col overflow-hidden">
+          <TitleBar />
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <Sidebar />
+            {sidebarOpen ? (
               <PanelResizeHandle
-                side="right"
-                ariaLabel={language === 'zh-CN' ? '调整右侧工作台宽度' : 'Resize workbench'}
-                value={workbenchWidth}
-                min={MIN_WORKBENCH_WIDTH}
-                max={getMaxWorkbenchWidth(viewportWidth, sidebarOpen, sidebarWidth)}
-                onResize={(next) => setWorkbenchWidth(next, viewportWidth)}
-                onReset={resetWorkbenchWidth}
+                side="left"
+                ariaLabel={language === 'zh-CN' ? '调整左侧栏宽度' : 'Resize sidebar'}
+                value={sidebarWidth}
+                min={MIN_SIDEBAR_WIDTH}
+                max={getMaxSidebarWidth(viewportWidth, workbenchOpen, workbenchWidth)}
+                onResize={(next) => setSidebarWidth(next, viewportWidth)}
+                onReset={resetSidebarWidth}
               />
             ) : null}
-            <WorkbenchDrawer />
-          </main>
+            <main className="flex min-w-0 flex-1 overflow-hidden">
+              <ConversationPane />
+              {workbenchOpen ? (
+                <PanelResizeHandle
+                  side="right"
+                  ariaLabel={language === 'zh-CN' ? '调整右侧工作台宽度' : 'Resize workbench'}
+                  value={workbenchWidth}
+                  min={MIN_WORKBENCH_WIDTH}
+                  max={getMaxWorkbenchWidth(viewportWidth, sidebarOpen, sidebarWidth)}
+                  onResize={(next) => setWorkbenchWidth(next, viewportWidth)}
+                  onReset={resetWorkbenchWidth}
+                />
+              ) : null}
+              <WorkbenchDrawer />
+            </main>
+          </div>
         </div>
       )}
 
