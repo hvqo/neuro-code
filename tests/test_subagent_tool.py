@@ -61,12 +61,6 @@ from neuro_code.domain.session_tasks import (
 from neuro_code.domain.tools import ToolDefinition, ToolExecutionMode
 from neuro_code.infrastructure.tools.registry import default_tool_registry
 from neuro_code.infrastructure.tools.subagent import SubagentTool
-from neuro_code.interfaces.tui.app import NeuroCodeApp
-from neuro_code.interfaces.tui.tool_activity import (
-    ToolCallSnapshot,
-    present_tool_activity_peek,
-    present_tool_inspector,
-)
 from neuro_code.shared.errors import (
     ConfigurationError,
     ProviderError,
@@ -74,7 +68,6 @@ from neuro_code.shared.errors import (
     SubagentTimeoutError,
     ToolError,
 )
-from neuro_code.shared.ui_language import UiLanguage
 
 
 def _write_test_config(state_dir: Path) -> None:
@@ -1134,153 +1127,6 @@ class SubagentToolEndToEndTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(len(links), 1)
                 finally:
                     await app.close()
-
-
-class SubagentTuiToolCardTests(unittest.IsolatedAsyncioTestCase):
-    def test_subagent_peek_and_inspector_render_live_progress_and_metadata(self) -> None:
-        running_call = ToolCallSnapshot(
-            call_id="sub-1",
-            name="subagent",
-            arguments={"prompt": "Inspect auth middleware", "focus_paths": ["src/auth"]},
-            phase="running",
-            progress_detail="step 2/8 · grep",
-        )
-        running_peek = present_tool_activity_peek(
-            title="Inspecting repository",
-            calls=(running_call,),
-            selected_index=0,
-            language=UiLanguage.ENGLISH,
-        )
-        self.assertIn("Inspect auth middleware", running_peek.selected_summary)
-        self.assertTrue(any("step 2/8 · grep" in line.text for line in running_peek.lines))
-
-        completed_call = ToolCallSnapshot(
-            call_id="sub-1",
-            name="subagent",
-            arguments={"prompt": "Inspect auth middleware", "focus_paths": ["src/auth"]},
-            phase="completed",
-            duration="1.2s",
-            content="Found JWT middleware in src/auth/jwt.py.",
-            metadata={
-                "steps": 3,
-                "child_session_id": "child-abc",
-                "task_id": "subagent-xyz",
-                "focus_paths": ["src/auth"],
-                "truncated": False,
-            },
-        )
-        completed_peek_zh = present_tool_activity_peek(
-            title="正在检查仓库",
-            calls=(completed_call,),
-            selected_index=0,
-            language=UiLanguage.SIMPLIFIED_CHINESE,
-        )
-        self.assertTrue(any("3 步" in line.text for line in completed_peek_zh.lines))
-
-        inspector = present_tool_inspector(completed_call, language=UiLanguage.ENGLISH)
-        self.assertIn("child-abc", inspector.meta)
-        self.assertIn("subagent-xyz", inspector.meta)
-        self.assertIn("3", inspector.meta)
-
-    async def test_tui_tool_card_updates_live_for_parallel_subagents(self) -> None:
-        class _DummyRunner:
-            session_id = "session-tui"
-            provider_name = "fixture"
-            model_name = "fixture-model"
-            reasoning_effort = None
-            interaction_mode = None
-            auto_mode_unrestricted = False
-            plan = None
-            plan_comments = ()
-            messages: tuple[object, ...] = ()
-
-            async def run(self, prompt: str, **kwargs: Any) -> AgentRunResult:
-                del prompt, kwargs
-                return AgentRunResult("session-tui", "done", (), (), (), 1)
-
-        app = NeuroCodeApp(
-            cast(Any, _DummyRunner()),
-            provider_name="fixture",
-            model_name="fixture-model",
-            cwd=Path("."),
-        )
-        async with app.run_test():
-            await app._handle_event(
-                AgentEvent.create(
-                    1,
-                    AgentEventKind.TOOL_REQUESTED,
-                    {"id": "sub-1", "name": "subagent", "arguments": {"prompt": "Inspect auth"}},
-                )
-            )
-            await app._handle_event(
-                AgentEvent.create(
-                    2,
-                    AgentEventKind.TOOL_REQUESTED,
-                    {"id": "sub-2", "name": "subagent", "arguments": {"prompt": "Inspect billing"}},
-                )
-            )
-            await app._handle_event(
-                AgentEvent.create(
-                    3, AgentEventKind.TOOL_STARTED, {"id": "sub-1", "name": "subagent"}
-                )
-            )
-            await app._handle_event(
-                AgentEvent.create(
-                    4, AgentEventKind.TOOL_STARTED, {"id": "sub-2", "name": "subagent"}
-                )
-            )
-            await app._handle_event(
-                AgentEvent.create(
-                    4,
-                    AgentEventKind.TOOL_PROGRESS,
-                    {"id": "sub-1", "name": "subagent", "detail": "step 1/8 · read_file"},
-                )
-            )
-            await app._handle_event(
-                AgentEvent.create(
-                    4,
-                    AgentEventKind.TOOL_PROGRESS,
-                    {"id": "sub-2", "name": "subagent", "detail": "step 2/8 · grep"},
-                )
-            )
-            group = app._tool_activity_groups[-1]
-            running_text = app._tool_activity_text(group)
-            self.assertIn("Ran 2 subagents", running_text)
-            self.assertIn("step 1/8 · read_file", running_text)
-            self.assertIn("step 2/8 · grep", running_text)
-
-            await app._handle_event(
-                AgentEvent.create(
-                    5,
-                    AgentEventKind.TOOL_COMPLETED,
-                    {
-                        "id": "sub-1",
-                        "name": "subagent",
-                        "content": "Auth summary",
-                        "is_error": False,
-                        "metadata": {"steps": 2, "child_session_id": "c-1", "task_id": "t-1"},
-                        "duration_seconds": 0.4,
-                    },
-                )
-            )
-            await app._handle_event(
-                AgentEvent.create(
-                    6,
-                    AgentEventKind.TOOL_COMPLETED,
-                    {
-                        "id": "sub-2",
-                        "name": "subagent",
-                        "content": "Billing summary",
-                        "is_error": False,
-                        "metadata": {"steps": 3, "child_session_id": "c-2", "task_id": "t-2"},
-                        "duration_seconds": 0.6,
-                    },
-                )
-            )
-            done_text = app._tool_activity_text(group)
-            self.assertIn("Ran 2 subagents", done_text)
-            self.assertNotIn("step 1/8 · read_file", done_text)
-            self.assertNotIn("step 2/8 · grep", done_text)
 
 
 if __name__ == "__main__":

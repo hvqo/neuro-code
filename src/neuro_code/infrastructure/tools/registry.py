@@ -196,17 +196,14 @@ def default_tool_registry(
     from neuro_code.infrastructure.tools.filesystem_discovery import (
         GlobTool,
         ListDirTool,
-        ListTreeTool,
     )
     from neuro_code.infrastructure.tools.filesystem_mutation import (
         ApplyPatchTool,
         SearchReplaceTool,
+        WriteFileTool,
     )
-    from neuro_code.infrastructure.tools.filesystem_read import ReadFilesTool, ReadFileTool
-    from neuro_code.infrastructure.tools.filesystem_search import (
-        GrepManyTool,
-        GrepTool,
-    )
+    from neuro_code.infrastructure.tools.filesystem_read import ReadFileTool
+    from neuro_code.infrastructure.tools.filesystem_search import GrepTool
     from neuro_code.infrastructure.tools.git_inspection import GitInspectTool
     from neuro_code.infrastructure.tools.interaction import AskUserTool
     from neuro_code.infrastructure.tools.lsp import LspTool
@@ -221,7 +218,6 @@ def default_tool_registry(
 
     tools: list[Tool] = [
         ReadFileTool(),
-        ReadFilesTool(),
         SkillTool(),
         UpdatePlanTool(),
     ]
@@ -234,29 +230,26 @@ def default_tool_registry(
     if user_interaction is not None:
         tools.append(AskUserTool())
     if client_file_system is None:
-        tools[2:2] = [
+        tools[1:1] = [
             ListDirTool(),
-            ListTreeTool(),
             GlobTool(),
             GrepTool(),
-            GrepManyTool(),
             WorkspaceDiffTool(),
         ]
         if git_inspection is not None:
             tools.append(GitInspectTool(git_inspection))
     if sandbox_profile.workspace_writable and client_file_system is None:
+        tools.append(WriteFileTool())
         tools.append(SearchReplaceTool())
         tools.append(ApplyPatchTool())
-    elif (
-        sandbox_profile.workspace_writable
-        and client_file_system is not None
-        and client_file_system.supports_read
-        and client_file_system.supports_write
-    ):
-        # Delegated ACP filesystems can only express one-file text updates.
+    elif sandbox_profile.workspace_writable and client_file_system is not None:
+        # Delegated ACP filesystems can express one-file text writes/updates.
         # Do not expose the local transactional patch contract to a model that
         # cannot actually perform add/delete/move or multi-file operations.
-        tools.append(SearchReplaceTool())
+        if client_file_system.supports_write:
+            tools.append(WriteFileTool())
+        if client_file_system.supports_read and client_file_system.supports_write:
+            tools.append(SearchReplaceTool())
     tools.append(BashTool(background_enabled=enable_background_tasks))
     if client_terminal is not None and not sandbox_profile.enabled:
         tools.extend(

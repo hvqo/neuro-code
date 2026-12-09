@@ -20,11 +20,3 @@ class UiTheme(StrEnum):
     NORD = "nord"
     MATRIX = "matrix"
     ONE_DARK = "one-dark"
-
-    @classmethod
-    def from_textual_name(cls, name: str) -> "UiTheme":
-        return cls.SYSTEM if name == "textual-ansi" else cls(name.removeprefix("neuro-code-"))
-
-    @property
-    def textual_name(self) -> str:
-        return "textual-ansi" if self is UiTheme.SYSTEM else f"neuro-code-{self.value}"

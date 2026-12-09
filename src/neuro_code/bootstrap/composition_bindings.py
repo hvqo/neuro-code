@@ -521,7 +521,7 @@ class CompositionBindingMixin(CompositionRootMixin):
         user_interaction: UserInteractionPort | None = None,
         final_output_gate_enabled: bool = True,
         normal_requirements_enabled: bool = True,
-        enable_local_attached_terminals: bool = False,
+        enable_local_attached_terminals: bool | None = None,
         enable_configured_mcp: bool = True,
         inherited_permission_rules: Sequence[PermissionRule] = (),
     ) -> ConversationBinding:
@@ -574,7 +574,12 @@ class CompositionBindingMixin(CompositionRootMixin):
 
         precreated_local_process_sandbox: LocalProcessSandbox | None = None
         interactive_terminals: LocalInteractiveTerminalManager | None = None
-        if enable_local_attached_terminals and client_terminal is None:
+        use_interactive_terminals = (
+            self.settings.enable_interactive_terminals
+            if enable_local_attached_terminals is None
+            else enable_local_attached_terminals
+        )
+        if use_interactive_terminals and client_terminal is None:
             precreated_local_process_sandbox = self._local_process_sandbox_factory(
                 selected_config.sandbox_profile,
                 selected_config.cwd,

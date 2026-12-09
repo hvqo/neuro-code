@@ -20,51 +20,11 @@ from neuro_code.application.settings import ApplicationSettings
 from neuro_code.application.tools.service import (
     SessionToolOutputArtifactApplicationService,
 )
-from neuro_code.domain.sessions import SessionSnapshot
 from neuro_code.domain.workspace.instructions import InstructionDiscoveryResult
 from neuro_code.domain.workspace.skills import SkillDiscoveryResult
 
 if TYPE_CHECKING:
     from neuro_code.application.ports.configuration import AppConfig
-
-
-class ImportedRustSession(Protocol):
-    """CLI-facing view of an imported historical session.
-
-    表示 CLI 使用的已导入历史会话视图.
-    """
-
-    @property
-    def snapshot(self) -> SessionSnapshot: ...
-
-    @property
-    def total_records(self) -> int: ...
-
-    @property
-    def invalid_records(self) -> int: ...
-
-    @property
-    def unsupported_records(self) -> int: ...
-
-    @property
-    def preserved_context_records(self) -> int: ...
-
-    @property
-    def recovered_context_records(self) -> int: ...
-
-    @property
-    def deduplicated_context_records(self) -> int: ...
-
-    @property
-    def invalid_embedded_records(self) -> int: ...
-
-    @property
-    def unsupported_embedded_records(self) -> int: ...
-
-    @property
-    def imported_messages(self) -> int: ...
-
-    def to_dict(self) -> dict[str, object]: ...
 
 
 class CliServices(Protocol):
@@ -99,19 +59,17 @@ class CliServices(Protocol):
         store: SessionStore,
     ) -> SessionToolOutputArtifactApplicationService: ...
 
-    async def load_rust_session(self, source: Path) -> ImportedRustSession: ...
-
     async def run_acp(
         self,
         args: argparse.Namespace,
         settings: ApplicationSettings,
     ) -> int: ...
 
-    async def run_tui(
+    async def run_server(
         self,
         args: argparse.Namespace,
         settings: ApplicationSettings,
     ) -> int: ...
 
 
-__all__ = ["CliServices", "ImportedRustSession"]
+__all__ = ["CliServices"]

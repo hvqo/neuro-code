@@ -42,8 +42,6 @@ from neuro_code.infrastructure.tools.filesystem_security import (
 from neuro_code.shared.async_utils import run_blocking
 from neuro_code.shared.errors import ToolError
 
-MAX_TREE_DEPTH = 8
-MAX_TREE_ENTRIES = 2000
 MAX_GLOB_RESULTS = 2000
 MAX_GLOB_PATTERN_LENGTH = 500
 MAX_FILE_SCAN_ENTRIES = 100_000
@@ -358,60 +356,13 @@ class _WorkspaceFileSelector:
             tuple(files), scan_limited, ignored_directories, ignored_links, scanned_entries
         )
 
-    def tree_entries(
-        self, *, max_depth: int, max_entries: int
-    ) -> tuple[list[tuple[Path, bool, int]], bool, int, int]:
-        entries: list[tuple[Path, bool, int]] = []
-        entry_limited = False
-        ignored_directories = 0
-        ignored_links = 0
-        base_rules = self._base_rules()
-
-        def visit(directory: Path, depth: int, rules: tuple[_GitIgnoreRule, ...]) -> None:
-            nonlocal entry_limited, ignored_directories, ignored_links
-            try:
-                children = sorted(
-                    directory.iterdir(), key=lambda item: (item.name.casefold(), item.name)
-                )
-            except OSError:
-                return
-            local_rules = self._rules_for(directory, rules)
-            for child in children:
-                if len(entries) >= max_entries:
-                    entry_limited = True
-                    return
-                if _is_link_like(child):
-                    ignored_links += 1
-                    continue
-                try:
-                    is_directory = child.is_dir()
-                except OSError:
-                    continue
-                if is_directory and child.name.casefold() in _DEFAULT_IGNORED_DIRECTORY_NAMES:
-                    ignored_directories += 1
-                    continue
-                if self._ignored(child, is_directory=is_directory, rules=local_rules):
-                    if is_directory:
-                        ignored_directories += 1
-                    continue
-                entries.append((child, is_directory, depth))
-                if is_directory and depth < max_depth:
-                    visit(child, depth + 1, local_rules)
-                    if entry_limited:
-                        return
-
-        if not self._root.is_dir():
-            raise ToolError(f"not a directory: {self._root}")
-        visit(self._root, 1, base_rules)
-        return entries, entry_limited, ignored_directories, ignored_links
-
 
 class ListDirTool:
     definition = ToolDefinition(
         name="list_dir",
         description=(
             "List files and directories directly beneath a workspace path. "
-            "Use list_tree for a bounded structure overview and glob for a known pattern."
+            "Use glob to locate files matching a path pattern across subdirectories."
         ),
         input_schema={
             "type": "object",
@@ -469,115 +420,6 @@ class ListDirTool:
         return ToolResult("\n".join(entries), metadata={"path": str(path), "count": len(entries)})
 
 
-class ListTreeTool:
-    """List a deterministic, bounded workspace tree without following links.
-
-    以确定、有界且不跟随链接的方式列出工作区目录树。
-    """
-
-    definition = ToolDefinition(
-        name="list_tree",
-        description=(
-            "List a bounded workspace directory tree, skipping common metadata, "
-            "dependency, cache, and build directories. Use glob to locate files "
-            "matching a known pattern."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "path": {"type": "string", "default": "."},
-                "max_depth": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": MAX_TREE_DEPTH,
-                },
-                "max_entries": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": MAX_TREE_ENTRIES,
-                },
-                "respect_git_ignore": {"type": "boolean", "default": True},
-            },
-            "additionalProperties": False,
-        },
-    )
-    side_effecting = False
-
-    def prepare_filesystem_targets(
-        self,
-        arguments: Mapping[str, Any],
-        context: ToolContext,
-        /,
-    ) -> FilesystemAccessPlan | None:
-        raw_path = arguments.get("path", ".")
-        if not isinstance(raw_path, str):
-            raise ToolError("path must be a string")
-        return _prepare_local_targets(
-            "list_tree",
-            context,
-            (FilesystemTargetRequest(raw_path, FilesystemAccessOperation.LIST, must_exist=True),),
-        )
-
-    async def execute(self, arguments: Mapping[str, Any], context: ToolContext) -> ToolResult:
-        raw_path = arguments.get("path", ".")
-        if not isinstance(raw_path, str):
-            raise ToolError("path must be a string")
-        _ensure_no_link_components(context, raw_path)
-        max_depth = _require_bounded_integer(
-            arguments.get("max_depth", 3),
-            field_name="max_depth",
-            minimum=1,
-            maximum=MAX_TREE_DEPTH,
-        )
-        max_entries = _require_bounded_integer(
-            arguments.get("max_entries", 500),
-            field_name="max_entries",
-            minimum=1,
-            maximum=MAX_TREE_ENTRIES,
-        )
-        respect_git_ignore = arguments.get("respect_git_ignore", True)
-        if not isinstance(respect_git_ignore, bool):
-            raise ToolError("respect_git_ignore must be a boolean")
-        root = _resolve_path(
-            context,
-            raw_path,
-            must_exist=True,
-            operation=FilesystemAccessOperation.LIST,
-        )
-        if not root.is_dir():
-            raise ToolError(f"not a directory: {root}")
-        _track_primary_workspace_path(context, root)
-        selector = _WorkspaceFileSelector(
-            context,
-            root,
-            respect_git_ignore=respect_git_ignore,
-        )
-        raw_entries, entry_limited, ignored_directories, ignored_links = await run_blocking(
-            selector.tree_entries,
-            max_depth=max_depth,
-            max_entries=max_entries,
-        )
-        entries = [
-            f"{'  ' * (depth - 1)}{path.name}{'/' if is_directory else ''}"
-            for path, is_directory, depth in raw_entries
-        ]
-        rendered = "\n".join(entries) if entries else "[empty tree]"
-        content, byte_limited = _safe_bounded_output(rendered, context)
-        return ToolResult(
-            content,
-            metadata={
-                "path": str(root),
-                "count": len(entries),
-                "max_depth": max_depth,
-                "entry_limited": entry_limited,
-                "byte_limited": byte_limited,
-                "ignored_directories": ignored_directories,
-                "ignored_links": ignored_links,
-                "respect_git_ignore": respect_git_ignore,
-            },
-        )
-
-
 class GlobTool:
     """Find workspace files by path pattern without following links."""
 
@@ -586,7 +428,7 @@ class GlobTool:
         description=(
             "Find workspace files by a bounded path pattern. Use glob when you know "
             "the filename or path shape but not its exact location; use grep for "
-            "file contents and list_tree for a structural overview."
+            "file contents and list_dir for a single directory listing."
         ),
         input_schema={
             "type": "object",
@@ -682,4 +524,4 @@ class GlobTool:
         )
 
 
-__all__ = ["GlobTool", "ListDirTool", "ListTreeTool"]
+__all__ = ["GlobTool", "ListDirTool"]

@@ -19,6 +19,7 @@ reason, when ``uv`` is unavailable or ``--no-uv`` is given; CI still runs them.
 from __future__ import annotations
 
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
+_WINDOWS_DEFAULT_MAX_XDIST_WORKERS = 6
 
 _PASS = "pass"
 _FAIL = "fail"
@@ -47,7 +49,11 @@ class Step:
 def _pytest_command(python: str, *, serial: bool = False) -> tuple[str, ...]:
     command: list[str] = [python, "-m", "pytest"]
     if not serial and importlib.util.find_spec("xdist") is not None:
-        command.extend(("-n", "auto", "--dist", "worksteal"))
+        if sys.platform == "win32" and not os.environ.get("PYTEST_XDIST_AUTO_NUM_WORKERS"):
+            workers = str(min(_WINDOWS_DEFAULT_MAX_XDIST_WORKERS, os.cpu_count() or 1))
+        else:
+            workers = "auto"
+        command.extend(("-n", workers, "--dist", "worksteal"))
     command.extend(("--cov=neuro_code", "--cov-report=term-missing"))
     return tuple(command)
 
@@ -57,8 +63,8 @@ def _steps(python: str, *, serial: bool = False) -> tuple[Step, ...]:
 
     return (
         Step("lock", ("uv", "lock", "--check"), requires="uv"),
-        Step("docs-parity", (python, "scripts/check_docs_parity.py")),
         Step("docs-consistency", (python, "scripts/check_docs_consistency.py")),
+        Step("server-contracts", (python, "scripts/export_server_contracts.py", "--check")),
         Step(
             "agent-memory",
             (python, "scripts/agent_memory_status.py", "--check"),

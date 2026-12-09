@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from neuro_code.application.ports.model import ModelCapabilitySet
 from neuro_code.application.ports.provider_services import (
     DEFAULT_PROVIDER_SERVICE_CATALOG,
+    SUPPORTED_DIALECTS,
     SUPPORTED_PROTOCOLS,
     ProtocolSupportStatus,
 )
@@ -87,12 +88,14 @@ class ManagedProviderProfile:
             raise ConfigurationError("provider protocol must not be empty")
         if self.protocol not in SUPPORTED_PROTOCOLS:
             raise ConfigurationError(f"unsupported provider protocol: {self.protocol}")
-        if self.dialect not in {"standard", "xai", "deepseek-v4"}:
+        if self.dialect not in SUPPORTED_DIALECTS:
             raise ConfigurationError(f"unsupported provider dialect: {self.dialect}")
         if self.dialect == "xai" and self.protocol != "openai-responses":
             raise ConfigurationError("xAI dialect requires protocol 'openai-responses'")
-        if self.dialect == "deepseek-v4" and self.protocol != "openai-chat":
-            raise ConfigurationError("DeepSeek V4 dialect requires protocol 'openai-chat'")
+        if self.dialect in {"deepseek-v4", "kimi", "glm", "minimax"} and (
+            self.protocol != "openai-chat"
+        ):
+            raise ConfigurationError(f"{self.dialect} dialect requires protocol 'openai-chat'")
         if self.service_id is not None and not self.service_id.strip():
             raise ConfigurationError("provider service_id must not be empty")
         if not isinstance(self.capability_overrides, ModelCapabilitySet):

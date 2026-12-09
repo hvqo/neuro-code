@@ -1,6 +1,6 @@
-"""Import and export command handlers for persisted sessions.
+"""Export command handler for persisted sessions.
 
-持久化 session 的导入与导出命令处理器.
+持久化 session 的导出命令处理器.
 
 The application session services own persistence semantics; this adapter owns
 only file/stdout selection and the established CLI projections.
@@ -11,10 +11,6 @@ from __future__ import annotations
 import argparse
 import json
 
-from neuro_code.application.sessions.lifecycle import (
-    ImportSessionRequest,
-    SessionLifecycleService,
-)
 from neuro_code.application.sessions.service import (
     ExportSessionRequest,
     SessionApplicationService,
@@ -59,26 +55,4 @@ async def export_session(args: argparse.Namespace, services: CliServices) -> int
     return 0
 
 
-async def import_session(args: argparse.Namespace, services: CliServices) -> int:
-    config = services.load_config(args.cwd)
-    imported = await services.load_rust_session(args.source)
-    store = await services.create_session_store(config)
-    await SessionLifecycleService(store).import_session(ImportSessionRequest(imported.snapshot))
-    if args.json:
-        print(json.dumps(imported.to_dict(), ensure_ascii=False, indent=2))
-    else:
-        print(
-            f"Imported upstream Rust session {imported.snapshot.summary.id}: "
-            f"{imported.imported_messages}/{imported.total_records} messages, "
-            f"{imported.preserved_context_records} context records preserved "
-            f"({imported.recovered_context_records} recovered, "
-            f"{imported.deduplicated_context_records} duplicates skipped), "
-            f"{imported.invalid_records} invalid and "
-            f"{imported.unsupported_records} unsupported records skipped; "
-            f"{imported.invalid_embedded_records} invalid and "
-            f"{imported.unsupported_embedded_records} unsupported embedded items ignored."
-        )
-    return 0
-
-
-__all__ = ["export_session", "import_session"]
+__all__ = ["export_session"]

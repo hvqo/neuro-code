@@ -264,7 +264,7 @@ class PermissionManager:
     """
 
     _READ_ONLY_TOOLS = frozenset({"read_file", "list_dir", "grep", "read_project_memory"})
-    _EDIT_TOOLS = frozenset({"search_replace", "apply_patch"})
+    _EDIT_TOOLS = frozenset({"write_file", "search_replace", "apply_patch"})
 
     def __init__(
         self,

@@ -44,6 +44,7 @@ class ApplicationSettings:
     execution_budget_source: ExecutionBudgetSource | None = None
     verification_command: str | None = None
     interactive_preferences: AgentPreferences | None = None
+    enable_interactive_terminals: bool = False
     _execution_budget: ExecutionBudget = field(init=False, repr=False)
 
     def __post_init__(self) -> None:

@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+from unittest.mock import patch
 
 from neuro_code.application.permissions.contracts import PermissionApproval, PermissionRequest
 from neuro_code.application.permissions.policy import (
@@ -14,6 +16,7 @@ from neuro_code.application.permissions.policy import (
     PermissionMode,
     PermissionRule,
 )
+from neuro_code.application.ports.model import ModelProvider
 from neuro_code.application.ports.sandbox import (
     LocalProcessLifecycleCapability,
     LocalProcessSandbox,
@@ -34,6 +37,8 @@ from neuro_code.application.runtime.context_builder import ContextBuilder
 from neuro_code.application.runtime.tool_pipeline import ToolExecutor
 from neuro_code.application.sessions.binding import ConversationBindingResourceScope
 from neuro_code.application.sessions.terminal_sessions import LocalInteractiveTerminalManager
+from neuro_code.application.settings import ApplicationSettings
+from neuro_code.bootstrap.composition import ApplicationComposition
 from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
 from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.messages import ToolCall
@@ -50,6 +55,7 @@ from neuro_code.infrastructure.tools.interactive_terminal import (
 )
 from neuro_code.infrastructure.tools.registry import ToolRegistry, default_tool_registry
 from neuro_code.infrastructure.workspace.paths import FilesystemWorkspacePathResolver
+from neuro_code.interfaces.cli.parser import build_parser
 from neuro_code.shared.errors import TerminalError, ToolError
 
 
@@ -651,6 +657,100 @@ class InteractiveTerminalToolTests(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(result.content)
             self.assertEqual(len(payload["data"].encode("utf-8")), 8)
             self.assertEqual(payload["data"], "ready\nla")
+
+    async def test_interactive_terminal_tools_are_gated_behind_opt_in_by_default(self) -> None:
+        pty_tool_names = {
+            "create_terminal",
+            "terminal_output",
+            "terminal_write",
+            "terminal_resize",
+            "terminal_wait",
+            "terminal_kill",
+        }
+        self.assertFalse(ApplicationSettings().enable_interactive_terminals)
+        self.assertFalse(build_parser().parse_args([]).enable_interactive_terminals)
+        self.assertTrue(
+            build_parser()
+            .parse_args(["--enable-interactive-terminals"])
+            .enable_interactive_terminals
+        )
+
+        class _StubProvider:
+            provider_name = "fixture"
+            model_name = "fixture-model"
+            affinity_fingerprint = "fixture:fixture-model"
+            context_window_tokens = 128_000
+
+            async def stream(self, *args: Any, **kwargs: Any) -> Any:
+                del args, kwargs
+                if False:
+                    yield None
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = _canonical_path(directory)
+            state_dir = root / ".state"
+            state_dir.mkdir(parents=True, exist_ok=True)
+            (state_dir / "config.toml").write_text(
+                '[routing]\ndefault = "fixture"\n\n'
+                "[providers.fixture]\n"
+                'protocol = "openai-chat"\n'
+                'model = "fixture-model"\n'
+                'base_url = "https://fixture.invalid/v1"\n'
+                'api_key_env = "FIXTURE_KEY"\n',
+                encoding="utf-8",
+            )
+            env = {
+                **os.environ,
+                "HOME": str(root),
+                "NEURO_CODE_HOME": str(state_dir),
+                "FIXTURE_KEY": "fixture-secret",
+            }
+            with patch.dict("os.environ", env, clear=True):
+                default_app = await ApplicationComposition.open(
+                    ApplicationSettings(cwd=root, sandbox="off"),
+                    provider_factory=lambda config, failover: cast(ModelProvider, _StubProvider()),
+                )
+                try:
+                    default_binding = await default_app.create_binding()
+                    try:
+                        self.assertIsNone(default_binding.interactive_terminals)
+                        assert default_binding.capabilities is not None
+                        self.assertTrue(
+                            pty_tool_names.isdisjoint(
+                                default_binding.capabilities.allowed_tool_names
+                            )
+                        )
+                    finally:
+                        await default_binding.close()
+                finally:
+                    await default_app.close()
+
+                opted_in_app = await ApplicationComposition.open(
+                    ApplicationSettings(
+                        cwd=root,
+                        sandbox="off",
+                        enable_interactive_terminals=True,
+                    ),
+                    provider_factory=lambda config, failover: cast(ModelProvider, _StubProvider()),
+                )
+                try:
+                    opted_in_binding = await opted_in_app.create_binding()
+                    try:
+                        self.assertIsNotNone(opted_in_binding.interactive_terminals)
+                        assert opted_in_binding.capabilities is not None
+                        self.assertTrue(
+                            pty_tool_names.issubset(
+                                opted_in_binding.capabilities.allowed_tool_names
+                            )
+                        )
+                    finally:
+                        await opted_in_binding.close()
+                finally:
+                    await opted_in_app.close()
+
+
+def _canonical_path(directory: str) -> Path:
+    return Path(directory).resolve()
 
 
 def _context_builder() -> ContextBuilder:

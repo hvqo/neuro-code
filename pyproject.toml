@@ -27,12 +27,10 @@ dependencies = [
   "mcp>=1.28.1,<2",
   "pydantic>=2.10,<3",
   "regex>=2024.11.6,<2027",
-  "textual>=1.0,<2",
   "websockets>=13,<16",
 ]
 
 [project.optional-dependencies]
-tui = []
 socks = ["httpx[socks]>=0.28,<1"]
 dev = [
   "mypy>=1.14",
@@ -42,8 +40,6 @@ dev = [
   "pytest-cov>=6.0",
   "pytest-xdist>=3.6",
   "ruff>=0.9",
-  "textual>=1.0,<2",
-  "types-Pygments>=2.19",
   "types-regex>=2026.9.10.20260911",
 ]
 

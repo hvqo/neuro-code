@@ -50,7 +50,7 @@ MAX_WORKSPACE_DIFF_FILES = 200
 MAX_WORKSPACE_DIFF_BYTES = 200_000
 MAX_WORKSPACE_DIFF_CONTEXT_LINES = 20
 MAX_WORKSPACE_DIFF_PATHS = 100
-_STRUCTURED_EDIT_TOOLS = frozenset({"apply_patch", "search_replace"})
+_STRUCTURED_EDIT_TOOLS = frozenset({"apply_patch", "search_replace", "write_file"})
 
 
 @dataclass(slots=True)

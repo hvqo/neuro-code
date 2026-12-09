@@ -58,7 +58,7 @@ class ExecutionEfficiencyControllerTests(unittest.TestCase):
         controller = ExecutionEfficiencyController()
 
         self.assertIsNone(controller.observe_tool_batch((_fact("read_file", action="a"),)))
-        update = controller.observe_tool_batch((_fact("grep_many", action="b"),))
+        update = controller.observe_tool_batch((_fact("grep", action="b"),))
 
         assert update is not None
         self.assertEqual(update.phase, ExecutionPhase.EXPLORE)
@@ -98,7 +98,7 @@ class ExecutionEfficiencyControllerTests(unittest.TestCase):
         self.assertEqual(follow_up.explore_backtracks_before_finalize, 1)
         self.assertEqual(controller.evidence_count, 2)
         resumed = controller.observe_tool_batch(
-            (_fact("read_file", action="next"), _fact("grep_many", action="next-search"))
+            (_fact("read_file", action="next"), _fact("grep", action="next-search"))
         )
         self.assertIsNone(resumed)
         self.assertEqual(controller.phase, ExecutionPhase.EXPLORE)
@@ -257,8 +257,8 @@ class ExecutionEfficiencyControllerTests(unittest.TestCase):
         batch = controller.observe_tool_batch(
             (
                 _fact("read_file", action="module-c"),
-                _fact("grep_many", action="symbols"),
-                _fact("list_tree", action="tests"),
+                _fact("grep", action="symbols"),
+                _fact("list_dir", action="tests"),
             ),
             **planless_state,
         )
@@ -320,7 +320,7 @@ class ExecutionEfficiencyControllerTests(unittest.TestCase):
     def test_composite_reads_and_multi_call_batches_are_not_singleton_rounds(self) -> None:
         composite_controller = ExecutionEfficiencyController()
         composite = composite_controller.observe_tool_batch(
-            (_fact("read_files", action="multi-files", composite=True),)
+            (_fact("read_file", action="multi-files", composite=True),)
         )
         self.assertIsNone(composite)
         self.assertEqual(composite_controller.phase, ExecutionPhase.EXPLORE)
@@ -330,7 +330,7 @@ class ExecutionEfficiencyControllerTests(unittest.TestCase):
         batch = batch_controller.observe_tool_batch(
             (
                 _fact("read_file", action="one"),
-                _fact("grep_many", action="two"),
+                _fact("grep", action="two"),
             )
         )
         self.assertIsNone(batch)

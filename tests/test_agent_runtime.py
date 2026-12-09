@@ -64,7 +64,7 @@ from neuro_code.application.ports.workspace_changes import (
     WorkspaceChangeReport,
     WorkspaceFileChange,
 )
-from neuro_code.application.runtime.agent import AgentRuntime
+from neuro_code.application.runtime.agent import DEFAULT_SYSTEM_PROMPT, AgentRuntime
 from neuro_code.application.runtime.context_builder import ContextBuilder
 from neuro_code.application.runtime.final_response import ResponseSource
 from neuro_code.application.runtime.finalization import AgentFinalizer
@@ -906,11 +906,30 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             message for message in result.messages if message.role is Role.SYSTEM
         )
         self.assertIn("multiple read-only operations are independent", request_system.content)
-        self.assertIn("list_tree, grep_many, and read_files", request_system.content)
-        self.assertIn("batch-read the related evidence", request_system.content)
+        self.assertIn("parallel read_file, grep, glob", request_system.content)
         self.assertIn("workspace_diff before verification", request_system.content)
         self.assertIn("dependent operations sequential", request_system.content)
         self.assertNotIn("multiple read-only operations are independent", persisted_system.content)
+
+    def test_default_system_prompt_covers_core_tool_and_verification_discipline(self) -> None:
+        lines = DEFAULT_SYSTEM_PROMPT.splitlines()
+        self.assertGreaterEqual(len(lines), 15)
+        self.assertLessEqual(len(lines), 35)
+        for token in (
+            "read_file",
+            "grep",
+            "glob",
+            "lsp",
+            "search_replace",
+            "apply_patch",
+            "write_file",
+            "subagent",
+            "workspace_diff",
+            "shell redirection",
+            "Never claim",
+            "blocker",
+        ):
+            self.assertIn(token, DEFAULT_SYSTEM_PROMPT)
 
     async def test_controlled_runtime_projects_budget_guidance_and_typed_telemetry(self) -> None:
         provider = ScriptedProvider(((ModelTextDelta("done"), ModelCompleted("stop")),))
@@ -1255,7 +1274,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             store = SqliteSessionStore(root / "sessions.db")
             await store.initialize()
             session_id = await store.create_session(str(root), "scripted", "fixture-model")
-            tool = CollectionFixtureTool("inspect", "fresh repository evidence")
+            tool = CollectionFixtureTool("inspect", "fresh repository evidence " * 30)
             provider = ScriptedProvider(
                 (
                     (
@@ -1293,7 +1312,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 provider_context_window=ProviderContextWindow(
                     "scripted",
                     "fixture-model",
-                    500,
+                    1_200,
                     "profile-v1:scripted",
                 ),
             )
@@ -1435,14 +1454,14 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                         primary.model_name,
                         primary.context_affinity,
                         lambda: primary,
-                        context_window_tokens=1_000,
+                        context_window_tokens=2_400,
                     ),
                     ProviderCandidate(
                         fallback.provider_name,
                         fallback.model_name,
                         fallback.context_affinity,
                         lambda: fallback,
-                        context_window_tokens=500,
+                        context_window_tokens=1_200,
                     ),
                 )
             )
@@ -1462,7 +1481,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
             runtime = AgentRuntime(
                 provider=provider,
                 tools=MinimalToolCollection(
-                    (CollectionFixtureTool("inspect", "fresh repository evidence"),)
+                    (CollectionFixtureTool("inspect", "fresh repository evidence " * 30),)
                 ),
                 workspace_change_observer=EmptyWorkspaceChangeObserver(),
                 permissions=PermissionManager(),
@@ -1474,7 +1493,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 provider_context_window=ProviderContextWindow(
                     "primary",
                     "primary-model",
-                    1_000,
+                    2_400,
                     "profile-v1:primary",
                 ),
             )
@@ -1940,9 +1959,9 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     (
                         ModelToolCall(
                             ToolCall(
-                                "tree",
-                                "list_tree",
-                                {"path": ".", "max_depth": 2, "max_entries": 100},
+                                "discover",
+                                "glob",
+                                {"pattern": "*.py", "path": "."},
                             )
                         ),
                         ModelCompleted("tool_calls"),
@@ -1950,26 +1969,38 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     (
                         ModelToolCall(
                             ToolCall(
-                                "search",
-                                "grep_many",
+                                "search-1",
+                                "grep",
                                 {
-                                    "queries": ["class Evidence", "value ="],
+                                    "query": "class Evidence",
                                     "path": ".",
                                     "include_globs": ["*.py"],
-                                    "max_results_per_query": 20,
-                                    "max_total_results": 40,
+                                },
+                            )
+                        ),
+                        ModelToolCall(
+                            ToolCall(
+                                "search-2",
+                                "grep",
+                                {
+                                    "query": "value =",
+                                    "path": ".",
+                                    "include_globs": ["*.py"],
                                 },
                             )
                         ),
                         ModelCompleted("tool_calls"),
                     ),
                     (
-                        ModelToolCall(
-                            ToolCall(
-                                "batch-read",
-                                "read_files",
-                                {"files": [{"path": name} for name in file_names]},
+                        *(
+                            ModelToolCall(
+                                ToolCall(
+                                    f"batch-read-{index}",
+                                    "read_file",
+                                    {"path": name},
+                                )
                             )
+                            for index, name in enumerate(file_names)
                         ),
                         ModelCompleted("tool_calls"),
                     ),
@@ -2001,14 +2032,16 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.steps, 5)
         self.assertEqual(len(provider.calls), 5)
         self.assertLess(result.steps, len(file_names))
-        batch_result = next(
-            message
+        batch_results = {
+            message.tool_call_id: message
             for message in provider.calls[3].messages
-            if message.role is Role.TOOL and message.tool_call_id == "batch-read"
-        )
-        self.assertEqual(batch_result.content.count("status: success"), len(file_names))
-        self.assertIn("module_00.py", batch_result.content)
-        self.assertIn("module_11.py", batch_result.content)
+            if message.role is Role.TOOL
+            and message.tool_call_id is not None
+            and message.tool_call_id.startswith("batch-read-")
+        }
+        self.assertEqual(len(batch_results), len(file_names))
+        self.assertIn("class Evidence0:", batch_results["batch-read-0"].content)
+        self.assertIn("class Evidence11:", batch_results["batch-read-11"].content)
 
     async def test_planless_next_steps_are_unknown_and_do_not_block_finalization(self) -> None:
         session_id = "planless-review-session"
@@ -2161,7 +2194,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         local_discovery = MetadataFixtureTool(
-            "list_tree",
+            "list_dir",
             ToolResult("workspace contains project A; project B source is absent"),
         )
         public_search = MetadataFixtureTool(
@@ -2171,7 +2204,7 @@ class AgentRuntimeTests(unittest.IsolatedAsyncioTestCase):
         provider = ScriptedProvider(
             (
                 (
-                    ModelToolCall(ToolCall("local", "list_tree", {"path": "."})),
+                    ModelToolCall(ToolCall("local", "list_dir", {"path": "."})),
                     ModelCompleted("tool_calls"),
                 ),
                 (

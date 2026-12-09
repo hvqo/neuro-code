@@ -30,18 +30,15 @@ MAX_SUBAGENT_CAPABILITY_MCP_SERVERS = 32
 _READ_TOOL_NAMES = frozenset(
     {
         "read_file",
-        "read_files",
         "list_dir",
-        "list_tree",
         "glob",
         "grep",
-        "grep_many",
         "workspace_diff",
         "skill",
         "lsp",
     }
 )
-_WRITE_TOOL_NAMES = frozenset({"search_replace", "apply_patch"})
+_WRITE_TOOL_NAMES = frozenset({"write_file", "search_replace", "apply_patch"})
 _BASH_TOOL_NAMES = frozenset({"bash"})
 _TERMINAL_TOOL_NAMES = frozenset(
     {
@@ -70,17 +67,14 @@ _NETWORK_TOOL_NAMES = frozenset(
 WRITABLE_SUBAGENT_READ_TOOL_NAMES = frozenset(
     {
         "read_file",
-        "read_files",
         "list_dir",
-        "list_tree",
         "glob",
         "grep",
-        "grep_many",
         "skill",
         "lsp",
     }
 )
-WRITABLE_SUBAGENT_WRITE_TOOL_NAMES = frozenset({"search_replace", "apply_patch"})
+WRITABLE_SUBAGENT_WRITE_TOOL_NAMES = frozenset({"write_file", "search_replace", "apply_patch"})
 WRITABLE_SUBAGENT_FORBIDDEN_TOOL_NAMES = frozenset(
     {
         "bash",

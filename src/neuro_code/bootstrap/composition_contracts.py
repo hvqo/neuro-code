@@ -111,7 +111,7 @@ class CompositionRootMixin:
             user_interaction: UserInteractionPort | None = None,
             final_output_gate_enabled: bool = True,
             normal_requirements_enabled: bool = True,
-            enable_local_attached_terminals: bool = False,
+            enable_local_attached_terminals: bool | None = None,
             enable_configured_mcp: bool = True,
             inherited_permission_rules: Sequence[PermissionRule] = (),
         ) -> ConversationBinding: ...

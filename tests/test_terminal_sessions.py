@@ -38,7 +38,7 @@ from neuro_code.domain.terminal import (
     TerminalSize,
 )
 from neuro_code.infrastructure.workspace.paths import FilesystemWorkspacePathResolver
-from neuro_code.shared.errors import PermissionDenied, TerminalError, ToolError
+from neuro_code.shared.errors import PermissionDenied, SandboxError, TerminalError, ToolError
 from tests.fakes import FakeWorkspacePathResolver
 
 
@@ -1073,6 +1073,46 @@ class LocalInteractiveTerminalManagerTests(unittest.IsolatedAsyncioTestCase):
                     size=TerminalSize(80, 24),
                     output_capacity=100,
                 )
+
+    async def test_sandbox_error_reason_is_preserved_in_terminal_error(self) -> None:
+        class _FailingSandbox(_FakeLocalProcessSandbox):
+            def spawn_terminal(
+                self,
+                request: SandboxedProcessRequest,
+                *,
+                size: TerminalSize,
+                on_output: TerminalOutputHandler,
+                on_eof: TerminalEofHandler,
+                on_error: TerminalErrorHandler,
+            ) -> TerminalPlatformSession:
+                del request, size, on_output, on_eof, on_error
+                raise SandboxError("Windows sandbox setup is not READY")
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            platform = _FakeTerminalPlatform()
+            manager = LocalInteractiveTerminalManager(
+                workspace=root,
+                workspace_path_resolver=FilesystemWorkspacePathResolver(),
+                permissions=PermissionManager(mode=PermissionMode.BYPASS),
+                sandbox_profile=SandboxProfile.WORKSPACE,
+                local_process_sandbox=_FailingSandbox(platform),
+            )
+            try:
+                with self.assertRaisesRegex(
+                    TerminalError, "blocked by sandbox: Windows sandbox setup is not READY"
+                ):
+                    await manager.create_exec(
+                        "call-sandbox-err",
+                        "python",
+                        (),
+                        cwd=".",
+                        env={},
+                        size=TerminalSize(80, 24),
+                        output_capacity=100,
+                    )
+            finally:
+                await manager.shutdown()
 
 
 if __name__ == "__main__":

@@ -8,8 +8,8 @@ boundaries while using a Python-native internal architecture.
 
 The implementation is pre-alpha. The headless agent runtime, an initial
 minimal Textual TUI, and a partial ACP v1 stdio core are supported vertical
-slices; remaining interface and protocol work is tracked in the
-[compatibility matrix](compatibility-matrix.md).
+slices; see the [architecture overview](architecture.md) for current system
+boundaries and extension mechanisms.
 
 ## Install and launch
 
@@ -172,7 +172,7 @@ interactive terminal input/resize/PTY methods, and arbitrary custom
 extensions remain unsupported. The bounded private artifact, subagent,
 lifecycle, MCP, and compaction extensions are intentionally outside the
 standard ACP capability advertisement. See the
-[compatibility matrix](compatibility-matrix.md) and
+[architecture overview](architecture.md) and
 [ADR 0035](adr/0035-partial-acp-v1-stdio.md) plus
 [ADR 0036](adr/0036-durable-acp-session-load.md) and
 [ADR 0037](adr/0037-workspace-scoped-acp-session-list.md), plus
@@ -348,15 +348,13 @@ ordinary budget to N model calls, N tool rounds, and 4N tool calls; it no longer
 leaves a separate fixed tool ceiling. Finalizer attempts remain independently
 bounded. See [ADR 0105](adr/0105-unified-execution-budget-and-replan-guidance.md).
 
-Repository inspection also exposes bounded `read_files`, `list_tree`, and
-`grep_many` tools alongside the compatible single-file operations. They keep
-tool execution sequential while reducing model/tool round trips: batch reads
-isolate per-file errors, tree traversal skips links and common generated
-directories, and multi-query search applies deterministic path ordering plus
-per-query, total-result, scanned-file, and UTF-8 byte limits. All paths still
-pass through the workspace resolver, model-visible output is redacted, and an
-ACP client with text-read capability can serve each explicit `read_files`
-request. See [ADR 0106](adr/0106-bounded-batch-repository-inspection.md).
+Repository inspection exposes orthogonal `read_file`, `list_dir`, `glob`, and
+`grep` tools that the tool scheduler runs concurrently in bounded read-only
+batches when requested in the same model step. Directory traversal skips links
+and common generated directories, and search applies deterministic path ordering
+plus per-file, total-result, scanned-file, and UTF-8 byte limits. All paths pass
+through the workspace resolver, model-visible output is redacted, and an ACP
+client with text-read capability can serve each `read_file` request.
 
 Use `Shift+Tab` to cycle `normal`, `accept-edits`, `plan`, and `auto`, or use
 `/mode MODE` to select directly. `normal` automatically permits reads and asks
@@ -843,7 +841,7 @@ them, or set `NEURO_CODE_LIVE_PROXY_MODE=explicit` together with the ephemeral
 is useful when a local `ALL_PROXY` uses a URL scheme rejected by HTTPX; never
 place proxy credentials in project configuration.
 
-Resume, list, rename, export, and import sessions:
+Resume, list, rename, and export sessions:
 
 ```bash
 neuro-code -p "Continue the work" --resume SESSION_ID
@@ -852,7 +850,6 @@ neuro-code sessions search "sqlite migration"
 neuro-code sessions search "sqlite migration" --json --include-content --limit 20
 neuro-code sessions rename SESSION_ID "Manual session title" --json
 neuro-code export SESSION_ID --format markdown --output transcript.md
-neuro-code import-session /path/to/upstream/session --json
 ```
 
 The JSON forms of `sessions` and `sessions search` add a bounded
@@ -860,33 +857,11 @@ The JSON forms of `sessions` and `sessions search` add a bounded
 only the status, reason, finalized/recoverable flags, and completion timestamp;
 plain-text session listings remain unchanged.
 
-`import-session` accepts either a supported upstream Rust session directory or
-its `summary.json`. It reads the JSONL files without modifying them and
-atomically creates a new SQLite session while preserving the source session
-ID, workspace, model, and timestamps. A duplicate session ID is rejected
-rather than overwritten. The JSON report identifies skipped corrupt or
-unsupported records. Ordered reasoning/backend-tool records and image URLs are
-preserved structurally. JSON export schema version 4 exposes the complete
-`conversation_items` sequence alongside its ordinary `messages` projection.
-It also reports the canonical saved sandbox profile and optional title, or
-`null` for a legacy sandbox profile. A recognized built-in profile and
-`generated_title` from an upstream summary are preserved;
-an unsupported custom profile is rejected instead of silently downgraded.
-Legacy assistant `raw_output`, singular reasoning, and v0
-`reasoning_content` are upgraded in memory; backend-tool IDs prevent an
-embedded copy from duplicating an earlier standalone record. The import report
-counts recovered, deduplicated, malformed, and unsupported embedded records.
-Supported image references are replayed through native provider blocks:
-OpenAI-compatible and Gemini user messages, plus Anthropic user and tool-result
-messages. Invalid references and unsupported roles receive an explicit image
-placeholder. Resuming an imported upstream session against the official xAI
-HTTPS endpoint replays visible reasoning and ordered backend-tool summaries
-only when the stored source marker is trusted. Opaque encrypted Responses state
-is never copied into Chat Completions, and non-affine providers receive only
-the ordinary-message projection. Selecting an `openai-responses` profile with
-the xAI dialect instead replays validated reasoning and supported backend-tool
-items natively, strips output-only
-reasoning status on input, and continues to reject non-affine opaque state.
+JSON export schema version 4 exposes the complete `conversation_items` sequence
+alongside its ordinary `messages` projection, plus the canonical saved sandbox
+profile and optional title. Supported image references are replayed through
+native provider blocks for OpenAI-compatible, Gemini, and Anthropic adapters;
+invalid references and unsupported roles receive an explicit image placeholder.
 
 Headless Bash permissions accept the compatible `Bash(...)` spelling. Every
 command in a simple chain is evaluated independently, so allowing `git status`

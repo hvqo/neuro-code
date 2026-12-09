@@ -23,11 +23,7 @@ def test_quality_workflow_enforces_two_decimal_coverage_boundary() -> None:
 
 
 def test_quality_workflow_keeps_documentation_gates() -> None:
-    """The documentation gates must stay part of the required CI quality job.
-
-    文档门禁必须保留在 CI 的 quality job 中:否则它们会在无人察觉时消失,
-    复述的易变事实又会与源码漂移。
-    """
+    """The lightweight documentation consistency gate stays in the CI quality job."""
 
     workflows = (
         _PROJECT_ROOT / ".github" / "workflows" / "ci.yml",
@@ -39,6 +35,7 @@ def test_quality_workflow_keeps_documentation_gates() -> None:
         "python scripts/check_all.py --quick" in path.read_text(encoding="utf-8")
         for path in workflows
     )
-    assert "scripts/check_docs_parity.py" in completion_script
+    assert "scripts/check_docs_parity.py" not in completion_script
+    assert not (_PROJECT_ROOT / "scripts" / "check_docs_parity.py").exists()
     assert "scripts/check_docs_consistency.py" in completion_script
     assert (_PROJECT_ROOT / "scripts" / "check_docs_consistency.py").is_file()

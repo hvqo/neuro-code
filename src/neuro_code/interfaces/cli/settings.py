@@ -102,6 +102,7 @@ def _application_settings(
         ),
         resume_id=getattr(args, "resume", None),
         verification_command=getattr(args, "verify_command", None),
+        enable_interactive_terminals=bool(getattr(args, "enable_interactive_terminals", False)),
     )
 
 

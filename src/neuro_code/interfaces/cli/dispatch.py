@@ -23,7 +23,7 @@ from neuro_code.interfaces.cli.inspection import (
 )
 from neuro_code.interfaces.cli.parser import build_parser
 from neuro_code.interfaces.cli.sandbox import run_sandbox_command
-from neuro_code.interfaces.cli.session_io import export_session, import_session
+from neuro_code.interfaces.cli.session_io import export_session
 from neuro_code.interfaces.cli.sessions import run_sessions_command
 from neuro_code.interfaces.cli.settings import (
     _application_settings,
@@ -35,6 +35,10 @@ from neuro_code.shared.errors import ConfigurationError, NeuroCodeError
 
 async def _run_acp(args: argparse.Namespace, services: CliServices) -> int:
     return await services.run_acp(args, _application_settings(args))
+
+
+async def _run_server(args: argparse.Namespace, services: CliServices) -> int:
+    return await services.run_server(args, _application_settings(args))
 
 
 def run(argv: Sequence[str] | None, *, services: CliServices) -> int:
@@ -60,16 +64,17 @@ def run(argv: Sequence[str] | None, *, services: CliServices) -> int:
             return asyncio.run(run_sessions_command(args, services))
         if args.command == "export":
             return asyncio.run(export_session(args, services))
-        if args.command == "import-session":
-            return asyncio.run(import_session(args, services))
         if args.command == "acp":
             return asyncio.run(_run_acp(args, services))
+        if args.command == "server":
+            return asyncio.run(_run_server(args, services))
         if args.command == "subagent":
             return asyncio.run(run_subagent(args, services))
         if args.command == "subagents":
             return asyncio.run(run_subagent_lifecycle(args, services))
         if args.command in {None, "code"} and args.prompt is None:
-            return asyncio.run(services.run_tui(args, _application_settings(args)))
+            parser.print_help()
+            return 0
         return asyncio.run(run_agent(args, services))
     except KeyboardInterrupt:
         print("interrupted", file=sys.stderr)

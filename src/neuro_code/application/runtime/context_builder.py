@@ -38,12 +38,11 @@ from neuro_code.domain.workspace.instructions import InstructionDiscoveryResult
 from neuro_code.domain.workspace.skills import SkillDiscoveryResult
 
 BATCH_FIRST_RUNTIME_GUIDANCE = """Runtime evidence-gathering guidance:
-When multiple read-only operations are independent, batch them in one model step. For repository
-work, use list_tree, grep_many, and read_files to map the repository, find relevant symbols, and
-batch-read the related evidence before follow-up. Use glob for known filename/path patterns. Review
-edits with workspace_diff before verification; keep dependent operations sequential. Prefer
-workspace evidence. For required public facts absent locally, use web_search; if unavailable,
-state the blocker and mark them unverified. Do not silently substitute shell web scraping."""
+When multiple read-only operations are independent, batch parallel read_file, grep, glob,
+list_dir, or lsp calls in one model step before follow-up. Review edits with
+workspace_diff before verification; keep dependent operations sequential. Prefer workspace
+evidence. For required public facts absent locally, use web_search; if unavailable, state
+the blocker and mark them unverified. Do not silently substitute shell web scraping."""
 
 REPLAN_RUNTIME_GUIDANCE = """Runtime supervision guidance:
 The current approach is repeating results without sufficient progress. Change strategy. Avoid

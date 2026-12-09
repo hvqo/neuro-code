@@ -12,7 +12,6 @@ from neuro_code.application.ports.model import ModelToolPolicy
 from neuro_code.application.ports.tools import ToolContext
 from neuro_code.application.ports.user_interaction import (
     InteractionUnavailable,
-    UserInputOption,
     UserInputRequest,
     UserInputResponse,
 )
@@ -29,7 +28,6 @@ from neuro_code.domain.conversation.messages import ToolCall
 from neuro_code.domain.tools import ToolDefinition, ToolResult
 from neuro_code.infrastructure.tools.interaction import AskUserTool
 from neuro_code.infrastructure.tools.registry import ToolRegistry, default_tool_registry
-from neuro_code.interfaces.tui.interaction import TuiUserInteraction
 from neuro_code.shared.errors import ToolError
 from tests.fakes import EmptyWorkspaceChangeObserver
 
@@ -306,27 +304,6 @@ class UserInteractionTests(unittest.IsolatedAsyncioTestCase):
                 for event in events
             )
         )
-
-    async def test_tui_adapter_resolves_option_and_free_text(self) -> None:
-        interaction = TuiUserInteraction()
-        request = UserInputRequest(
-            "request-1",
-            "Choose",
-            (UserInputOption("1", "Keep"), UserInputOption("2", "Break")),
-            False,
-        )
-        task = asyncio.create_task(interaction.request(request))
-        await asyncio.sleep(0)
-        self.assertTrue(interaction.resolve(request.request_id, "2"))
-        response = await task
-        self.assertEqual(response.selected_option, "2")
-
-        text_request = UserInputRequest("request-2", "Explain", allow_free_text=True)
-        text_task = asyncio.create_task(interaction.request(text_request))
-        await asyncio.sleep(0)
-        interaction.resolve(text_request.request_id, "because it is safer")
-        text_response = await text_task
-        self.assertEqual(text_response.text, "because it is safer")
 
     async def test_cli_noninteractive_adapter_fails_closed(self) -> None:
         from neuro_code.interfaces.cli.interaction import CliUserInteraction

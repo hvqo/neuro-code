@@ -54,8 +54,8 @@ async def run_agent(args: argparse.Namespace, services: CliServices) -> int:
     """Run one bounded headless Agent turn and project its result."""
     if not args.prompt:
         raise ConfigurationError(
-            "the agent subcommand requires -p/--single; run neuro without a subcommand "
-            "for the interactive TUI"
+            "the agent subcommand requires -p/--single; use neuro-code server for the "
+            "desktop daemon or neuro-code acp for ACP"
         )
     application = await services.open_application(_application_settings(args))
     try:
@@ -64,7 +64,9 @@ async def run_agent(args: argparse.Namespace, services: CliServices) -> int:
         binding = await application.create_binding(
             resume_id=args.resume,
             user_interaction=CliUserInteraction(interactive=args.output_format == "plain"),
-            enable_local_attached_terminals=True,
+            enable_local_attached_terminals=bool(
+                getattr(args, "enable_interactive_terminals", False)
+            ),
         )
         last_context_notice: str | None = None
         context_notice_text = {

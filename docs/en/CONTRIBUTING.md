@@ -1,10 +1,7 @@
 # Contributing to Neuro Code
 
-[简体中文](../zh-CN/CONTRIBUTING.md) · **English**
-
-Neuro Code is a behavioral reimplementation, not a mechanical translation.
-Before changing a compatibility-sensitive path, identify its source evidence
-in the pinned Rust tree and update the compatibility matrix.
+Neuro Code is a Python-native modular monolith. Follow the layer boundaries,
+security invariants, and verification workflow below when making changes.
 
 ## Required checks
 
@@ -12,7 +9,7 @@ in the pinned Rust tree and update the compatibility matrix.
 uv run python scripts/check_all.py
 ```
 
-`scripts/check_all.py` runs the lock check, documentation parity and consistency,
+`scripts/check_all.py` runs the lock check, documentation consistency,
 Ruff, format, mypy, pytest with coverage, and the build. It accepts `--quick` to
 skip the slow test run and build, and `--no-uv` to skip uv-only steps. Adding a
 gate means editing that script, not several hand-written copies.
@@ -48,10 +45,11 @@ application nor test code loads `.env` implicitly.
 - Never log credentials, authorization headers, raw secret files, or full HTTP
   request bodies.
 - Explicit sandbox profiles fail closed.
-- Every behavior change includes tests, compatibility status, and documentation
-  or an ADR when the external contract changes.
-- Every Markdown file under `docs/en/` has a Chinese counterpart at the same
-  relative path under `docs/zh-CN/`, and vice versa.
+- Every behavior change includes tests. Update `docs/en/architecture.md` or add
+  a single-language English ADR under `docs/en/adr/` only when changing an
+  architectural boundary, persistence schema, or external protocol contract.
+- Only `README.md` and `docs/zh-CN/README.md` are maintained bilingually;
+  internal engineering documentation lives in English under `docs/en/`.
 
 ## Source provenance
 
