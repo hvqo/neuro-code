@@ -218,7 +218,7 @@ export function Sidebar() {
           indented ? 'pl-6' : 'pl-2.5'
         } ${
           selected
-            ? 'bg-[var(--bg-canvas)] shadow-[var(--shadow-pill-active)]'
+            ? 'bg-[var(--bg-surface-soft)] shadow-[var(--shadow-pill-active)]'
             : 'hover:bg-[var(--bg-hover)]'
         }`}
       >

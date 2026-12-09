@@ -207,7 +207,7 @@ export function SettingsView() {
                         onClick={() => setSection(item.id)}
                         className={`flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] px-2.5 py-2 text-left text-[13.5px] transition-[background-color,box-shadow,color] duration-150 ${
                           active
-                            ? 'bg-[var(--bg-canvas)] font-medium shadow-[var(--shadow-pill-active)]'
+                            ? 'bg-[var(--bg-surface-soft)] font-medium shadow-[var(--shadow-pill-active)]'
                             : 'hover:bg-[var(--bg-hover)]'
                         }`}
                         style={{
