@@ -6,6 +6,9 @@ import type {
   CreateSessionRequest,
   CreateSessionResponse,
   CreateTerminalRequest,
+  CreateWorktreeRequest,
+  WorktreeListResponse,
+  WorktreeSummarySchema,
   ErrorResponse,
   ExtensionsResponse,
   ForkSessionResponse,
@@ -159,6 +162,23 @@ export class DesktopHttpClient {
     return this.request<void>('DELETE', `/api/v1/projects/${encodeURIComponent(projectId)}`, {
       expectEmpty: true,
     });
+  }
+
+  listWorktrees(): Promise<WorktreeListResponse> {
+    return this.request('GET', '/api/v1/worktrees');
+  }
+
+  createWorktree(body: CreateWorktreeRequest = {}): Promise<WorktreeSummarySchema> {
+    return this.request('POST', '/api/v1/worktrees', { body });
+  }
+
+  getWorktree(id: string): Promise<WorktreeSummarySchema> {
+    return this.request('GET', '/api/v1/worktrees/' + encodeURIComponent(id));
+  }
+
+  deleteWorktree(id: string, force = false): Promise<void> {
+    return this.request('DELETE', '/api/v1/worktrees/' + encodeURIComponent(id) +
+      (force ? '?force=true' : ''), { expectEmpty: true });
   }
 
   // Sessions

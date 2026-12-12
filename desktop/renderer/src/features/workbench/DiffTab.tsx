@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
+import { CleanupDialog, type CleanupTarget, unavailable, useActiveSession } from '../worktrees';
 import { useServer } from '../../app/ServerContext';
 import { Button } from '../../design-system/primitives';
 import { useT } from '../../i18n';
@@ -35,11 +37,7 @@ function UnifiedDiffView({ diffText, emptyText }: { diffText: string; emptyText:
           fg = 'var(--text-muted)';
         }
         return (
-          <div
-            key={idx}
-            className="whitespace-pre px-3"
-            style={{ backgroundColor: bg, color: fg }}
-          >
+          <div key={idx} className="whitespace-pre px-3" style={{ backgroundColor: bg, color: fg }}>
             {line || ' '}
           </div>
         );
@@ -52,6 +50,8 @@ export function DiffTab() {
   const { client } = useServer();
   const queryClient = useQueryClient();
   const t = useT();
+  const session = useActiveSession();
+  const [cleanup, setCleanup] = useState<CleanupTarget | null>(null);
   const activeSessionId = useLayoutStore((s) => s.activeSessionId);
   const stream = useStreamStore((s) =>
     activeSessionId ? (s.sessions[activeSessionId] ?? EMPTY_SESSION_STREAM) : EMPTY_SESSION_STREAM,
@@ -82,7 +82,7 @@ export function DiffTab() {
         unified_diff: combined,
       };
     },
-    enabled: Boolean(client),
+    enabled: Boolean(client && !unavailable(session)),
   });
 
   const undoQuery = useQuery({
@@ -91,20 +91,19 @@ export function DiffTab() {
       if (!client || !activeSessionId) return null;
       return client.getSessionUndo(activeSessionId);
     },
-    enabled: Boolean(client && activeSessionId),
+    enabled: Boolean(client && activeSessionId && !unavailable(session)),
   });
 
   const undoMutation = useMutation({
-    mutationFn: async () => {
-      if (!client || !activeSessionId) throw new Error('No active session');
-      return client.executeSessionUndo(activeSessionId);
+    mutationFn: async (sessionId: string) => {
+      if (!client) throw new Error('Server unavailable');
+      return client.executeSessionUndo(sessionId);
     },
-    onSuccess: (res) => {
-      if (activeSessionId) {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.diff(activeSessionId) });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.undo(activeSessionId) });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
-      }
+    onSuccess: (res, sessionId) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.diff(sessionId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.undo(sessionId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
       if (res.rolled_back) {
         notifySuccess('Workspace rolled back to previous checkpoint');
       } else {
@@ -121,11 +120,42 @@ export function DiffTab() {
   const canUndo =
     Boolean(activeSessionId) && undoAvailable && !stream.isStreaming && !undoMutation.isPending;
 
+  if (unavailable(session))
+    return (
+      <p className="p-4 text-sm">
+        {session?.worktree_branch} ·{' '}
+        {session?.worktree_state === 'removed' ? t('worktree.removed') : t('worktree.unavailable')}
+      </p>
+    );
+
   const files = diffQuery.data?.files ?? [];
   const unifiedDiff = diffQuery.data?.unified_diff ?? '';
 
   return (
     <div className="flex h-full flex-col">
+      {session?.worktree_id && (
+        <div className="flex items-center justify-between gap-1 border-b border-[var(--border-hairline)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
+          <span className="truncate" title={session.worktree_path ?? session.cwd}>
+            {t('worktree.name')} · {session.worktree_branch}
+          </span>
+          {!stream.isStreaming && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={undoMutation.isPending}
+              onClick={() =>
+                setCleanup({
+                  id: session.worktree_id!,
+                  branch: session.worktree_branch ?? session.cwd,
+                })
+              }
+            >
+              {t('worktree.cleanup')}
+            </Button>
+          )}
+        </div>
+      )}
+      {cleanup && <CleanupDialog target={cleanup} close={() => setCleanup(null)} />}
       <div
         className="flex items-center justify-between border-b px-3.5 py-2.5"
         style={{ borderColor: 'var(--border-hairline)' }}
@@ -147,7 +177,7 @@ export function DiffTab() {
             variant="secondary"
             size="sm"
             disabled={!canUndo}
-            onClick={() => undoMutation.mutate()}
+            onClick={() => activeSessionId && undoMutation.mutate(activeSessionId)}
           >
             <RotateCcw className="h-3.5 w-3.5" />
             {undoMutation.isPending ? t('workbench.rollingBack') : t('workbench.undo')}
@@ -178,7 +208,13 @@ export function DiffTab() {
       ) : null}
 
       <div className="min-h-0 flex-1 overflow-auto py-2">
-        <UnifiedDiffView diffText={unifiedDiff} emptyText={t('workbench.cleanWorkingTree')} />
+        {diffQuery.error ? (
+          <p role="alert" className="p-3 text-xs">
+            {diffQuery.error.message}
+          </p>
+        ) : (
+          <UnifiedDiffView diffText={unifiedDiff} emptyText={t('workbench.cleanWorkingTree')} />
+        )}
       </div>
     </div>
   );

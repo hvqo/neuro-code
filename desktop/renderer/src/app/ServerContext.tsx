@@ -229,6 +229,7 @@ export function ServerProvider({
             void queryClient.invalidateQueries({ queryKey: queryKeys.undo(sessionId) });
             void queryClient.invalidateQueries({ queryKey: queryKeys.trace(sessionId) });
             void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
             void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
           } else if (envelope.type === 'workspace_undo_state') {
             void queryClient.invalidateQueries({ queryKey: queryKeys.undo(sessionId) });

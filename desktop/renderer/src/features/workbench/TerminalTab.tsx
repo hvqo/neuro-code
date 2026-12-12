@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { RotateCw, Settings } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { unavailable, useActiveSession } from '../worktrees';
 import { useServer } from '../../app/ServerContext';
 import { Button } from '../../design-system/primitives';
 import { translate, useT } from '../../i18n';
@@ -37,6 +38,9 @@ function xtermThemeFor(theme: DesktopTheme) {
 
 export function TerminalTab() {
   const { client, connection } = useServer();
+  const session = useActiveSession();
+  const sessionId = useLayoutStore((s) => s.activeSessionId);
+  const blocked = unavailable(session) || Boolean(sessionId && !session);
   const theme = useLayoutStore((s) => s.theme);
   const openSettings = useLayoutStore((s) => s.openSettings);
   const t = useT();
@@ -45,7 +49,9 @@ export function TerminalTab() {
   const fitRef = useRef<FitAddon | null>(null);
   const socketRef = useRef<TerminalSocketClient | null>(null);
 
-  const [status, setStatus] = useState<'connecting' | 'connected' | 'exited' | 'error'>('connecting');
+  const [status, setStatus] = useState<'connecting' | 'connected' | 'exited' | 'error'>(
+    'connecting',
+  );
   const [exitCode, setExitCode] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [instanceKey, setInstanceKey] = useState(0);
@@ -61,7 +67,7 @@ export function TerminalTab() {
   }, []);
 
   useEffect(() => {
-    if (!client || !connection || !containerRef.current) return;
+    if (blocked || !client || !connection || !containerRef.current) return;
     let disposed = false;
 
     const container = containerRef.current;
@@ -117,13 +123,24 @@ export function TerminalTab() {
       const rows = Math.max(5, term.rows || 24);
 
       client
-        .createTerminal({ columns: cols, rows })
+        .createTerminal({ columns: cols, rows, session_id: sessionId })
         .then((created) => {
-          if (disposed) return;
           const sock = new TerminalSocketClient({
             wsBaseUrl: connection.wsBaseUrl,
             token: connection.token,
             terminalId: created.terminal_id,
+            // If the session switched before the POST completed, attach once to release the PTY.
+            webSocketFactory: (url) => {
+              const ws = new WebSocket(url);
+              ws.addEventListener(
+                'open',
+                () => {
+                  if (disposed) sock.close();
+                },
+                { once: true },
+              );
+              return ws;
+            },
             onOutput: (event) => {
               term.write(event.data);
             },
@@ -143,8 +160,9 @@ export function TerminalTab() {
               }
             },
           });
-          socketRef.current = sock;
           sock.connect();
+          if (disposed) return;
+          socketRef.current = sock;
           setStatus('connected');
           requestAnimationFrame(() => {
             safeFit();
@@ -188,26 +206,42 @@ export function TerminalTab() {
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [client, connection, instanceKey]);
+  }, [client, connection, instanceKey, sessionId, blocked]);
 
   const isSandboxError = Boolean(errorMsg && /sandbox|provenance/i.test(errorMsg));
 
   return (
     <div className="flex h-full flex-col">
       <div
+        className="truncate border-b border-[var(--border-hairline)] px-3.5 py-2 text-xs text-[var(--text-secondary)]"
+        title={session?.cwd ?? connection?.workspace}
+      >
+        {sessionId && !session
+          ? t('terminal.starting')
+          : (session?.worktree_id
+              ? t('worktree.name') + ' (' + session.worktree_branch + ')'
+              : t('composer.local')) +
+            ' · ' +
+            (session?.cwd ?? connection?.workspace ?? '')}
+      </div>
+      <div
         className="flex items-center justify-between gap-2 border-b px-3.5 py-2"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
         <span className="truncate text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-          {status === 'connected'
-            ? t('terminal.connected')
-            : status === 'connecting'
-              ? t('terminal.starting')
-              : status === 'exited'
-                ? `${t('terminal.exited')}${exitCode !== null ? ` (${exitCode})` : ''}`
-                : errorMsg || t('terminal.error')}
+          {blocked
+            ? session
+              ? t('worktree.unavailable')
+              : t('terminal.starting')
+            : status === 'connected'
+              ? t('terminal.connected')
+              : status === 'connecting'
+                ? t('terminal.starting')
+                : status === 'exited'
+                  ? `${t('terminal.exited')}${exitCode !== null ? ` (${exitCode})` : ''}`
+                  : errorMsg || t('terminal.error')}
         </span>
-        <Button variant="ghost" size="sm" onClick={restartTerminal}>
+        <Button variant="ghost" size="sm" disabled={blocked} onClick={restartTerminal}>
           <RotateCw className="h-3.5 w-3.5" />
           {t('workbench.newTerminal')}
         </Button>

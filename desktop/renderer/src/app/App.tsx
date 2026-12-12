@@ -1,4 +1,4 @@
-import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ToastViewport } from '../design-system/ToastViewport';
 import { PanelResizeHandle, TooltipProvider } from '../design-system/primitives';
@@ -16,13 +16,10 @@ import {
   useLayoutStore,
 } from '../stores/layoutStore';
 import { queryClient } from '../stores/queryClient';
-import { notifyError } from '../stores/toastStore';
-import { ServerProvider, useServer } from './ServerContext';
+import { ServerProvider } from './ServerContext';
 import { TitleBar } from './TitleBar';
 
 function DesktopShell() {
-  const { client } = useServer();
-  const qc = useQueryClient();
   const activeView = useLayoutStore((s) => s.activeView);
   const setSearchOpen = useLayoutStore((s) => s.setSearchOpen);
   const openSettings = useLayoutStore((s) => s.openSettings);
@@ -79,24 +76,14 @@ function DesktopShell() {
         toggleWorkbench();
       } else if (mod && key === 'n') {
         event.preventDefault();
-        if (!client) {
-          notifyError('Cannot create conversation', 'Backend is not connected.');
-          return;
-        }
-        void client
-          .createSession({})
-          .then((created) => {
-            void qc.invalidateQueries({ queryKey: ['sessions'] });
-            selectSession(created.session.id);
-          })
-          .catch((error) => notifyError('Failed to create conversation', error));
+        selectSession(null);
       } else if (key === 'escape' && useLayoutStore.getState().activeView === 'settings') {
         closeSettings();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [client, closeSettings, openSettings, qc, selectSession, setSearchOpen, toggleSidebar, toggleWorkbench]);
+  }, [closeSettings, openSettings, selectSession, setSearchOpen, toggleSidebar, toggleWorkbench]);
 
   return (
     <>

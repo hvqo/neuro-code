@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Folder,
   FolderPlus,
+  GitBranch,
   GitFork,
   MoreHorizontal,
   Pencil,
@@ -30,6 +31,7 @@ import { queryKeys } from '../../stores/queryClient';
 import { useStreamStore } from '../../stores/streamStore';
 import { notifyError, notifySuccess } from '../../stores/toastStore';
 import type { ProjectSummarySchema, SessionSummarySchema } from '../../transport/generated';
+import { CleanupDialog, type CleanupTarget, useWorktrees } from '../worktrees';
 import { formatRelativeTime } from './relativeTime';
 
 export function Sidebar() {
@@ -49,11 +51,16 @@ export function Sidebar() {
 
   const streamingSessions = useStreamStore((s) => s.sessions);
 
+  const trees = useWorktrees();
+  const [manage, setManage] = useState(false);
+  const [cleanup, setCleanup] = useState<CleanupTarget | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
-  const [renameTarget, setRenameTarget] = useState<
-    { kind: 'project' | 'session'; id: string; value: string } | null
-  >(null);
+  const [renameTarget, setRenameTarget] = useState<{
+    kind: 'project' | 'session';
+    id: string;
+    value: string;
+  } | null>(null);
 
   const projectsQuery = useQuery({
     queryKey: queryKeys.projects,
@@ -83,6 +90,18 @@ export function Sidebar() {
       selectSession(created.session.id);
     },
     onError: (error) => notifyError('Failed to create conversation', error),
+  });
+
+  const startTree = useMutation({
+    mutationFn: (id?: string) =>
+      client!.createSession({ execution_mode: 'worktree', worktree_id: id }),
+    onSuccess: ({ session }) => {
+      void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
+      selectSession(session.id);
+      setManage(false);
+    },
+    onError: (error) => notifyError(t('worktree.createFailed'), error),
   });
 
   const createProjectMutation = useMutation({
@@ -165,6 +184,7 @@ export function Sidebar() {
       return client.deleteSession(sessionId);
     },
     onSuccess: (_data, deletedId) => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
       if (activeSessionId === deletedId) {
         selectSession(null);
       }
@@ -204,11 +224,7 @@ export function Sidebar() {
         key={session.id}
         className={`group flex items-center justify-between gap-1 rounded-[9px] py-1.5 pr-1.5 transition-[background-color,box-shadow] duration-150 ${
           indented ? 'pl-6' : 'pl-2.5'
-        } ${
-          selected
-            ? 'bg-[var(--bg-active-nav)]'
-            : 'hover:bg-[var(--bg-hover)]'
-        }`}
+        } ${selected ? 'bg-[var(--bg-active-nav)]' : 'hover:bg-[var(--bg-hover)]'}`}
       >
         <button
           type="button"
@@ -231,6 +247,22 @@ export function Sidebar() {
             }}
           >
             {label}
+            {session.worktree_id && (
+              <span
+                className="flex items-center gap-1 text-[11px] font-normal text-[var(--text-muted)]"
+                title={session.worktree_path ?? ''}
+              >
+                <GitBranch className="h-3 w-3 shrink-0" />
+                <span className="truncate">{session.worktree_branch ?? session.worktree_id}</span>
+                {session.worktree_state !== 'ready' && (
+                  <span>
+                    {session.worktree_state === 'removed'
+                      ? t('worktree.removed')
+                      : t('worktree.unavailable')}
+                  </span>
+                )}
+              </span>
+            )}
           </span>
         </button>
 
@@ -267,11 +299,25 @@ export function Sidebar() {
                     <Pencil className="h-3.5 w-3.5" /> {t('action.rename')}
                   </span>
                 </DropdownItem>
-                <DropdownItem onSelect={() => forkSessionMutation.mutate(session.id)}>
-                  <span className="flex items-center gap-2">
-                    <GitFork className="h-3.5 w-3.5" /> {t('action.fork')}
-                  </span>
-                </DropdownItem>
+                {session.worktree_id ? (
+                  <DropdownItem
+                    disabled={isRunning || session.worktree_state !== 'ready'}
+                    onSelect={() =>
+                      setCleanup({
+                        id: session.worktree_id!,
+                        branch: session.worktree_branch ?? session.cwd,
+                      })
+                    }
+                  >
+                    {t('worktree.cleanup')}
+                  </DropdownItem>
+                ) : (
+                  <DropdownItem onSelect={() => forkSessionMutation.mutate(session.id)}>
+                    <span className="flex items-center gap-2">
+                      <GitFork className="h-3.5 w-3.5" /> {t('action.fork')}
+                    </span>
+                  </DropdownItem>
+                )}
                 {session.project_id ? (
                   <DropdownItem
                     onSelect={() =>
@@ -327,9 +373,15 @@ export function Sidebar() {
             className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
           >
             {collapsed ? (
-              <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <ChevronRight
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+              <ChevronDown
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--text-muted)' }}
+              />
             )}
             <Folder className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-secondary)' }} />
             <span className="truncate font-medium" style={{ fontSize: 'var(--font-sidebar)' }}>
@@ -403,7 +455,7 @@ export function Sidebar() {
       <div className="space-y-1 px-2.5 pb-2 pt-1">
         <button
           type="button"
-          onClick={() => createSessionMutation.mutate(undefined)}
+          onClick={() => selectSession(null)}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-[10px] px-2.5 py-2 font-medium transition-colors duration-150 hover:bg-[var(--bg-active)]"
           style={{
             fontSize: 'var(--font-sidebar)',
@@ -414,6 +466,33 @@ export function Sidebar() {
           <Plus className="h-4 w-4" />
           {t('nav.newConversation')}
         </button>
+
+        <div
+          className="flex items-center text-[var(--text-secondary)]"
+          style={{ fontSize: 'var(--font-sidebar)' }}
+        >
+          <button
+            type="button"
+            disabled={!trees.data?.git_available || startTree.isPending}
+            title={trees.data?.git_available ? undefined : t('worktree.disabled')}
+            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-1.5 hover:bg-[var(--bg-hover)] disabled:opacity-40"
+            onClick={() => startTree.mutate(undefined)}
+          >
+            <GitBranch className="h-4 w-4 shrink-0" />
+            <span className="truncate">{t('worktree.new')}</span>
+          </button>
+          <Button
+            variant="icon"
+            size="sm"
+            aria-label={t('worktree.manage')}
+            onClick={() => {
+              setManage(true);
+              void trees.refetch();
+            }}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </div>
 
         <button
           type="button"
@@ -458,9 +537,7 @@ export function Sidebar() {
           </Tooltip>
         </div>
 
-        <div className="space-y-1">
-          {projects.map((project) => renderProjectGroup(project))}
-        </div>
+        <div className="space-y-1">{projects.map((project) => renderProjectGroup(project))}</div>
 
         {ungroupedSessions.length > 0 ? (
           <div className="mt-4 space-y-0.5">
@@ -535,9 +612,7 @@ export function Sidebar() {
           if (!open) setRenameTarget(null);
         }}
         title={
-          renameTarget?.kind === 'project'
-            ? t('nav.renameProject')
-            : t('nav.renameConversation')
+          renameTarget?.kind === 'project' ? t('nav.renameProject') : t('nav.renameConversation')
         }
         maxWidthClass="max-w-sm"
       >
@@ -573,6 +648,61 @@ export function Sidebar() {
           </form>
         ) : null}
       </Dialog>
+      <Dialog
+        open={manage}
+        onOpenChange={setManage}
+        title={t('worktree.manage')}
+        description={trees.data?.git_available ? undefined : t('worktree.disabled')}
+      >
+        <div className="max-h-80 overflow-y-auto">
+          {trees.data?.worktrees.map((tree) => (
+            <div
+              key={tree.worktree_id}
+              className="flex items-center gap-2 border-t border-[var(--border-hairline)] py-2"
+            >
+              <button
+                type="button"
+                className="min-w-0 flex-1 text-left text-[13px]"
+                title={tree.path}
+                disabled={tree.state !== 'ready' || startTree.isPending}
+                onClick={() => {
+                  if (tree.session_id) {
+                    selectSession(tree.session_id);
+                    setManage(false);
+                  } else startTree.mutate(tree.worktree_id);
+                }}
+              >
+                <span className="block truncate font-mono">{tree.branch ?? tree.worktree_id}</span>
+                <span className="block truncate text-xs text-[var(--text-muted)]">{tree.path}</span>
+                <span className="text-xs">
+                  {tree.state !== 'ready'
+                    ? t('worktree.unavailable')
+                    : tree.changed_files + ' ' + t('worktree.changes')}
+                  {!tree.session_id && tree.state === 'ready' && ' · ' + t('worktree.open')}
+                </span>
+              </button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={
+                  tree.state !== 'ready' ||
+                  Boolean(tree.session_id && streamingSessions[tree.session_id]?.isStreaming)
+                }
+                onClick={() => {
+                  setManage(false);
+                  setCleanup({ id: tree.worktree_id, branch: tree.branch ?? tree.path });
+                }}
+              >
+                {t('worktree.cleanup')}
+              </Button>
+            </div>
+          ))}
+          {!trees.isFetching && !trees.data?.worktrees.length && (
+            <p className="text-sm">{t('worktree.empty')}</p>
+          )}
+        </div>
+      </Dialog>
+      {cleanup && <CleanupDialog target={cleanup} close={() => setCleanup(null)} />}
     </aside>
   );
 }

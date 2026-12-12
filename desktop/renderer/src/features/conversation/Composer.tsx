@@ -29,6 +29,8 @@ import { useT } from '../../i18n';
 import { notifyError } from '../../stores/toastStore';
 import type {
   ContextUsageSchema,
+  CreateSessionRequest,
+  SessionSummarySchema,
   ProviderProfileSchema,
   SettingsResponse,
   WorkspaceMetadataResponse,
@@ -37,6 +39,12 @@ import { workspaceBasename } from '../sidebar/relativeTime';
 
 export interface ComposerProps {
   workspace: WorkspaceMetadataResponse | null;
+  session?: SessionSummarySchema;
+  canChooseEnvironment?: boolean;
+  gitAvailable?: boolean;
+  sending?: boolean;
+  execution?: CreateSessionRequest;
+  onExecutionChange?: (execution: CreateSessionRequest) => void;
   settings: SettingsResponse | null;
   providers: ProviderProfileSchema[];
   contextUsage: ContextUsageSchema | null;
@@ -84,6 +92,12 @@ function formatCompactTokens(tokens: number): string {
 
 export function Composer({
   workspace,
+  session,
+  canChooseEnvironment = !session,
+  gitAvailable = Boolean(workspace?.git),
+  sending = false,
+  execution = {},
+  onExecutionChange,
   settings,
   providers,
   contextUsage,
@@ -119,9 +133,15 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [text]);
 
+  const bound = session?.execution_mode === 'worktree';
+  const choosing = canChooseEnvironment && !bound;
+  const draftTree = choosing && execution.execution_mode === 'worktree';
+  const unavailable = bound && session.worktree_state !== 'ready';
+  const disabled = unavailable || sending || (draftTree && !gitAvailable);
+
   const handleSubmit = () => {
     const trimmed = text.trim();
-    if (!trimmed || isStreaming) return;
+    if (!trimmed || isStreaming || disabled) return;
     onSend(trimmed, attachments);
     setText('');
     setAttachments([]);
@@ -181,34 +201,87 @@ export function Composer({
 
   return (
     <div className="mx-auto w-full max-w-[780px] px-4 pb-4 pt-1">
-      {/* Upper recessed frosted capsule strip: Local · <workspace> · <branch> */}
-      <div className="mb-1.5 flex items-center justify-start px-1.5">
-        <button
-          type="button"
-          onClick={onSelectWorkspace}
-          title={workspace?.workspace || 'Switch workspace directory'}
-          className="neuro-acrylic-card inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 transition-[background-color,box-shadow] duration-150 hover:bg-[var(--bg-hover)]"
-          style={{
-            fontSize: 'var(--font-composer-control)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <Monitor className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-          <span>{t('composer.local')}</span>
-          <span style={{ color: 'var(--text-muted)' }}>·</span>
-          <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
-            {workspaceLabel}
-          </span>
-          {branchLabel ? (
-            <>
-              <span style={{ color: 'var(--text-muted)' }}>·</span>
-              <span className="inline-flex min-w-0 items-center gap-1 font-mono text-[12px]">
-                <GitBranch className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                <span className="truncate">{branchLabel}</span>
+      <div
+        className="mb-1.5 flex min-w-0 flex-wrap items-center gap-1.5 px-1.5 text-[var(--text-secondary)]"
+        style={{ fontSize: 'var(--font-composer-control)' }}
+      >
+        <div className="neuro-acrylic-card inline-flex max-w-full items-center gap-1 rounded-full p-1">
+          {bound ? (
+            <span
+              title={session.worktree_path ?? session.cwd}
+              className="inline-flex min-w-0 items-center gap-1.5 px-2"
+            >
+              <Lock className="h-3 w-3 shrink-0" />
+              {t('worktree.name')} ·
+              <span className="truncate font-mono">
+                {session.worktree_branch ?? session.worktree_id}
               </span>
+            </span>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={!choosing || sending}
+                aria-pressed={!draftTree}
+                onClick={() => onExecutionChange?.({})}
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 aria-pressed:bg-[var(--bg-active-nav)]"
+              >
+                <Monitor className="h-3.5 w-3.5" />
+                {t('composer.local')}
+              </button>
+              {choosing && (
+                <span title={gitAvailable ? undefined : t('worktree.disabled')}>
+                  <button
+                    type="button"
+                    disabled={!gitAvailable || sending}
+                    aria-pressed={draftTree}
+                    onClick={() => onExecutionChange?.({ execution_mode: 'worktree' })}
+                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 aria-pressed:bg-[var(--bg-active-nav)] disabled:opacity-40"
+                  >
+                    <GitBranch className="h-3.5 w-3.5" />
+                    {t('worktree.name')}
+                  </button>
+                </span>
+              )}
+              <button
+                type="button"
+                title={workspace?.workspace}
+                onClick={onSelectWorkspace}
+                className="inline-flex min-w-0 items-center gap-1.5 rounded-full px-2 py-0.5 hover:bg-[var(--bg-hover)]"
+              >
+                <span className="truncate font-medium text-[var(--text-primary)]">
+                  {workspaceLabel}
+                </span>
+                {!draftTree && branchLabel && (
+                  <>
+                    <GitBranch className="h-3 w-3 shrink-0" />
+                    <span className="truncate font-mono text-xs">{branchLabel}</span>
+                  </>
+                )}
+              </button>
             </>
-          ) : null}
-        </button>
+          )}
+        </div>
+        {draftTree && (
+          <input
+            aria-label={t('worktree.branch')}
+            placeholder={t('worktree.auto')}
+            className="neuro-acrylic-card w-40 rounded-full px-3 py-1 font-mono text-xs"
+            maxLength={512}
+            value={execution.branch_name ?? ''}
+            disabled={sending}
+            onChange={(e) =>
+              onExecutionChange?.({ execution_mode: 'worktree', branch_name: e.target.value })
+            }
+          />
+        )}
+        {unavailable && (
+          <span role="status">
+            {session.worktree_state === 'removed'
+              ? t('worktree.removed')
+              : t('worktree.unavailable')}
+          </span>
+        )}
       </div>
 
       {/* Lower main translucent acrylic floating composer card (20px radius) */}
@@ -321,7 +394,10 @@ export function Composer({
                   <span className="shrink-0 uppercase" style={{ color: 'var(--text-secondary)' }}>
                     {activeEffort}
                   </span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <ChevronDown
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
                 </button>
               </DropdownTrigger>
               <DropdownContent align="start" side="top" className="w-64">
@@ -469,7 +545,10 @@ export function Composer({
                     </span>
                     <span className="tabular-nums font-medium">{meterLabel}</span>
                   </div>
-                  <div className="tabular-nums text-[12.5px]" style={{ color: 'var(--text-muted)' }}>
+                  <div
+                    className="tabular-nums text-[12.5px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
                     {hasWindow
                       ? `${estimatedTokens.toLocaleString()} / ${windowTokens.toLocaleString()} tokens`
                       : `${estimatedTokens.toLocaleString()} tokens`}
@@ -488,12 +567,7 @@ export function Composer({
             </PopoverRoot>
 
             {isStreaming ? (
-              <Button
-                variant="circle"
-                size="md"
-                aria-label={t('composer.stop')}
-                onClick={onCancel}
-              >
+              <Button variant="circle" size="md" aria-label={t('composer.stop')} onClick={onCancel}>
                 <Square className="h-3 w-3 fill-current" />
               </Button>
             ) : (
@@ -501,7 +575,7 @@ export function Composer({
                 variant="circle"
                 size="md"
                 aria-label={t('composer.send')}
-                disabled={!text.trim()}
+                disabled={!text.trim() || disabled}
                 onClick={handleSubmit}
               >
                 <ArrowUp className="h-4 w-4" />

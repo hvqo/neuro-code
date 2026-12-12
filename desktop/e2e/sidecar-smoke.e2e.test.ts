@@ -212,6 +212,7 @@ beforeAll(async () => {
     NO_PROXY: '127.0.0.1,localhost',
   };
   git('init', '--quiet');
+  git('config', '--local', 'core.autocrlf', 'false');
   git('config', '--local', 'user.name', 'Desktop E2E');
   git('config', '--local', 'user.email', 'desktop@example.invalid');
   await writeFile(file, original);
@@ -267,79 +268,104 @@ it('serves public health and requires the stdin bearer token for workspace metad
   expect((await http.getSettings()).state_dir).toBe(await realpath(path.join(root, 'state')));
 });
 
-it('approves a streamed write once, inspects the Git diff and undoes the checkpoint', async () => {
-  const project = await http.createProject({ name: 'Smoke', cwd: workspace });
-  const { session } = await http.createSession({ project_id: project.id });
-  expect(session.project_id).toBe(project.id);
-  const events: ServerEventEnvelope[] = [];
-  const client = new SessionSocketClient({
-    wsBaseUrl,
-    token,
-    sessionId: session.id,
-    webSocketFactory,
-    onEvent: (event) => events.push(event),
-  });
-  chat = client;
-  const waitFor = (type: ServerEventEnvelope['type']) =>
-    vi.waitUntil(
-      () => {
-        const failure = events.find((event) =>
-          ['turn_failed', 'turn_cancelled', 'error', 'tool_failed'].includes(event.type),
-        );
-        if (failure) throw new Error(JSON.stringify(failure));
-        return events.find((event) => event.type === type);
-      },
-      { timeout: 20_000 },
+it.each(['local', 'worktree'] as const)(
+  'approves a streamed write, checks diff and undoes in %s mode',
+  async (execution_mode) => {
+    chatRequests.length = 0;
+    const project = await http.createProject({ name: 'Smoke ' + execution_mode, cwd: workspace });
+    const { session } = await http.createSession({ project_id: project.id, execution_mode });
+    expect(session.project_id).toBe(project.id);
+    expect(session.execution_mode).toBe(execution_mode);
+    const target = path.join(session.cwd, 'hello.txt');
+    if (execution_mode === 'worktree') {
+      expect(session.worktree_state).toBe('ready');
+      expect(session.worktree_branch).toMatch(/^neuro\//);
+      expect(session.worktree_path).toBe(session.cwd);
+      expect(await realpath(session.cwd)).not.toBe(await realpath(workspace));
+    }
+    const events: ServerEventEnvelope[] = [];
+    const client = new SessionSocketClient({
+      wsBaseUrl,
+      token,
+      sessionId: session.id,
+      webSocketFactory,
+      onEvent: (event) => events.push(event),
+    });
+    chat = client;
+    const waitFor = (type: ServerEventEnvelope['type']) =>
+      vi.waitUntil(
+        () => {
+          const failure = events.find((event) =>
+            ['turn_failed', 'turn_cancelled', 'error', 'tool_failed'].includes(event.type),
+          );
+          if (failure) throw new Error(JSON.stringify(failure));
+          return events.find((event) => event.type === type);
+        },
+        { timeout: 20_000 },
+      );
+
+    client.connect();
+    await vi.waitUntil(() => client.getStatus() === 'connected', { timeout: 5_000 });
+    expect(client.sendPrompt('Update hello.txt using write_file.')).toBe(true);
+    const approval = await waitFor('approval_requested');
+    expect(approval.payload).toMatchObject({ tool_name: 'write_file', call_id: callId });
+    const approvalId = approval.payload?.approval_id;
+    if (typeof approvalId !== 'string') throw new Error('Missing approval ID');
+    expect(await readFile(target, 'utf8')).toBe(original);
+    expect(client.sendApprovalResponse(approvalId, 'allow_once')).toBe(true);
+    await waitFor('turn_completed');
+    client.close();
+
+    // v1 has no turn_started frame. The tool request must precede approval.
+    const milestones = [
+      'tool_requested',
+      'approval_requested',
+      'approval_resolved',
+      'tool_completed',
+      'text_delta',
+      'turn_completed',
+    ];
+    const types = events.map((event) => event.type);
+    expect([...new Set(types.filter((type) => milestones.includes(type)))]).toEqual(milestones);
+    expect(events.find((event) => event.type === 'approval_resolved')?.payload).toMatchObject({
+      approval_id: approvalId,
+      allowed: true,
+      decision: 'allow_once',
+    });
+    expect(events.find((event) => event.type === 'tool_completed')?.payload).toMatchObject({
+      tool_name: 'write_file',
+      call_id: callId,
+      is_error: false,
+    });
+    const deltas = events.filter((event) => event.type === 'text_delta');
+    expect(deltas.map((event) => event.payload?.text).join('')).toBe(reply);
+    expect(chatRequests).toEqual(['write', 'reply']);
+    expect(await readFile(target, 'utf8')).toBe(updated);
+
+    const diff = await http.getSessionDiff(session.id);
+    expect(diff.files).toContainEqual(
+      expect.objectContaining({ path: 'hello.txt', status: 'modified' }),
     );
-
-  client.connect();
-  await vi.waitUntil(() => client.getStatus() === 'connected', { timeout: 5_000 });
-  expect(client.sendPrompt('Update hello.txt using write_file.')).toBe(true);
-  const approval = await waitFor('approval_requested');
-  expect(approval.payload).toMatchObject({ tool_name: 'write_file', call_id: callId });
-  const approvalId = approval.payload?.approval_id;
-  if (typeof approvalId !== 'string') throw new Error('Missing approval ID');
-  expect(await readFile(file, 'utf8')).toBe(original);
-  expect(client.sendApprovalResponse(approvalId, 'allow_once')).toBe(true);
-  await waitFor('turn_completed');
-  client.close();
-
-  // v1 has no turn_started frame. The tool request must precede approval.
-  const milestones = [
-    'tool_requested',
-    'approval_requested',
-    'approval_resolved',
-    'tool_completed',
-    'text_delta',
-    'turn_completed',
-  ];
-  const types = events.map((event) => event.type);
-  expect([...new Set(types.filter((type) => milestones.includes(type)))]).toEqual(milestones);
-  expect(events.find((event) => event.type === 'approval_resolved')?.payload).toMatchObject({
-    approval_id: approvalId,
-    allowed: true,
-    decision: 'allow_once',
-  });
-  expect(events.find((event) => event.type === 'tool_completed')?.payload).toMatchObject({
-    tool_name: 'write_file',
-    call_id: callId,
-    is_error: false,
-  });
-  const deltas = events.filter((event) => event.type === 'text_delta');
-  expect(deltas.map((event) => event.payload?.text).join('')).toBe(reply);
-  expect(chatRequests).toEqual(['write', 'reply']);
-  expect(await readFile(file, 'utf8')).toBe(updated);
-
-  const diff = await http.getSessionDiff(session.id);
-  expect(diff.files).toContainEqual(
-    expect.objectContaining({ path: 'hello.txt', status: 'modified' }),
-  );
-  expect(git('diff', '--', 'hello.txt')).toContain('+updated by e2e');
-  expect((await http.getSessionUndo(session.id)).available).toBe(true);
-  expect((await http.executeSessionUndo(session.id)).rolled_back).toBe(true);
-  expect(await readFile(file, 'utf8')).toBe(original);
-  expect(git('status', '--porcelain')).toBe('');
-});
+    if (execution_mode === 'worktree') {
+      expect(await readFile(file, 'utf8')).toBe(original);
+      expect(git('status', '--porcelain')).toBe('');
+    }
+    expect(git('-C', session.cwd, 'diff', '--', 'hello.txt')).toContain('+updated by e2e');
+    expect((await http.getSessionUndo(session.id)).available).toBe(true);
+    expect((await http.executeSessionUndo(session.id)).rolled_back).toBe(true);
+    expect(await readFile(target, 'utf8')).toBe(original);
+    expect(git('status', '--porcelain')).toBe('');
+    expect(git('-C', session.cwd, 'status', '--porcelain')).toBe('');
+    if (execution_mode === 'worktree') {
+      const id = session.worktree_id;
+      if (!id) throw new Error('Missing worktree ID');
+      expect(await http.getWorktree(id)).toMatchObject({ session_id: session.id, is_dirty: false });
+      await http.deleteWorktree(id);
+      expect(existsSync(session.cwd)).toBe(false);
+      expect((await http.listWorktrees()).worktrees).toEqual([]);
+    }
+  },
+);
 
 it('executes input on a real PTY, resizes and exits the shell', async () => {
   const { terminal_id, process_id } = await http.createTerminal({ args: windows ? ['/d'] : [] });

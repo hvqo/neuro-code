@@ -15,6 +15,7 @@ export const queryClient = new QueryClient({
 
 export const queryKeys = {
   workspace: ['workspace'] as const,
+  worktrees: ['worktrees'] as const,
   projects: ['projects'] as const,
   sessions: (params?: { projectId?: string; query?: string }) =>
     ['sessions', params?.projectId ?? null, params?.query ?? ''] as const,

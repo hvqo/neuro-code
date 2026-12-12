@@ -13,7 +13,12 @@ import {
   useStreamStore,
 } from '../../stores/streamStore';
 import { notifyError, notifyInfo, notifySuccess } from '../../stores/toastStore';
-import type { ContextUsageSchema, SettingsResponse } from '../../transport/generated';
+import { unavailable, useWorktrees } from '../worktrees';
+import type {
+  ContextUsageSchema,
+  CreateSessionRequest,
+  SettingsResponse,
+} from '../../transport/generated';
 import { ApprovalCard } from './ApprovalCard';
 import { Composer } from './Composer';
 import { MarkdownContent } from './MarkdownContent';
@@ -40,7 +45,15 @@ export function ConversationPane() {
   const openSettings = useLayoutStore((s) => s.openSettings);
   const language = useLayoutStore((s) => s.language);
 
+  const [execution, setExecution] = useState<CreateSessionRequest>({});
+  const [creating, setCreating] = useState(false);
+  const trees = useWorktrees();
   const [draftSeed, setDraftSeed] = useState<{ id: number; text: string } | null>(null);
+
+  useEffect(() => {
+    setExecution({});
+    setDraftSeed(null);
+  }, [activeSessionId, connection?.workspace]);
 
   const stream = useStreamStore((s) =>
     activeSessionId ? (s.sessions[activeSessionId] ?? EMPTY_SESSION_STREAM) : EMPTY_SESSION_STREAM,
@@ -161,10 +174,22 @@ export function ConversationPane() {
       return;
     }
 
+    if (blocked) return;
     try {
       let targetSessionId = activeSessionId;
-      if (!targetSessionId) {
-        const created = await client.createSession({});
+      const newTree = canChooseEnvironment && execution.execution_mode === 'worktree';
+      if (!targetSessionId || newTree) {
+        setCreating(true);
+        const created = await client.createSession(
+          newTree
+            ? {
+                execution_mode: 'worktree',
+                branch_name: execution.branch_name?.trim() || undefined,
+                project_id: detailQuery.data?.session.project_id,
+              }
+            : {},
+        );
+        void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
         targetSessionId = created.session.id;
         selectSession(targetSessionId);
         void queryClient.invalidateQueries({ queryKey: ['sessions'] });
@@ -173,7 +198,15 @@ export function ConversationPane() {
       pinnedToBottomRef.current = true;
       await sendPrompt(targetSessionId, promptText, attachments);
     } catch (error) {
-      notifyError('Failed to start conversation turn', error);
+      setDraftSeed({ id: Date.now(), text: promptText });
+      notifyError(
+        execution.execution_mode === 'worktree'
+          ? t('worktree.createFailed')
+          : 'Failed to start conversation turn',
+        error,
+      );
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -216,6 +249,21 @@ export function ConversationPane() {
   };
 
   const messages = detailQuery.data?.messages ?? [];
+  const canChooseEnvironment =
+    !activeSessionId ||
+    Boolean(
+      detailQuery.data &&
+      detailQuery.data.session.execution_mode !== 'worktree' &&
+      !messages.length &&
+      !stream.isStreaming &&
+      !stream.pendingUserMessage,
+    );
+  const gitAvailable = trees.data?.git_available ?? false;
+  const blocked =
+    creating ||
+    Boolean(activeSessionId && !detailQuery.data) ||
+    unavailable(detailQuery.data?.session) ||
+    (canChooseEnvironment && execution.execution_mode === 'worktree' && !gitAvailable);
   const conversationBlocks = useMemo(() => buildConversationBlocks(messages), [messages]);
   const turnDurationByOrdinal = useMemo(() => {
     const map = new Map<number, number>();
@@ -224,10 +272,7 @@ export function ConversationPane() {
     }
     return map;
   }, [stream.turnDurations]);
-  const liveTurn = useMemo(
-    () => splitLiveTurn(stream),
-    [stream.timeline, stream.toolActivities],
-  );
+  const liveTurn = useMemo(() => splitLiveTurn(stream), [stream.timeline, stream.toolActivities]);
   const liveWorking = stream.isStreaming && !liveTurn.answer;
   const liveProcessDurationMs =
     !liveWorking && liveTurn.answerStartedAt !== null && stream.turnStartedAt !== null
@@ -269,9 +314,7 @@ export function ConversationPane() {
 
   const shouldShowPendingUserMessage = Boolean(
     stream.pendingUserMessage &&
-      !messages
-        .slice(stream.pendingUserMessage.baselineMessageCount)
-        .some((m) => m.role === 'user'),
+    !messages.slice(stream.pendingUserMessage.baselineMessageCount).some((m) => m.role === 'user'),
   );
 
   const handleScroll = () => {
@@ -339,6 +382,7 @@ export function ConversationPane() {
                 <button
                   key={suggestion}
                   type="button"
+                  disabled={blocked}
                   onClick={() => handleStarterClick(suggestion)}
                   className="neuro-card neuro-card-interactive cursor-pointer rounded-[12px] px-4 py-3.5 text-left text-[13.5px] leading-relaxed"
                   style={{
@@ -389,7 +433,10 @@ export function ConversationPane() {
 
             {/* Optimistic user message bubble visible immediately while turn is running */}
             {shouldShowPendingUserMessage && stream.pendingUserMessage ? (
-              <div className="neuro-surface-enter flex justify-end" data-testid="pending-user-message">
+              <div
+                className="neuro-surface-enter flex justify-end"
+                data-testid="pending-user-message"
+              >
                 <div
                   className="max-w-[82%] whitespace-pre-wrap rounded-[18px] px-4 py-2.5"
                   style={{
@@ -469,7 +516,6 @@ export function ConversationPane() {
                 ))}
               </div>
             ) : null}
-
           </div>
         )}
       </div>
@@ -483,23 +529,30 @@ export function ConversationPane() {
         }}
       >
         <Composer
-            workspace={workspaceQuery.data ?? null}
-            settings={settingsQuery.data ?? null}
-            providers={providers}
-            contextUsage={contextUsage}
-            isStreaming={stream.isStreaming}
-            isCompacting={stream.isCompacting || compactMutation.isPending}
-            draftSeed={draftSeed}
-            onSend={(promptText, paths) => void handleSend(promptText, paths)}
-            onCancel={() => {
-              if (activeSessionId) cancelTurn(activeSessionId);
-            }}
-            onSelectWorkspace={() => void handleSelectWorkspace()}
-            onSwitchProvider={(profile) => switchProvider.mutate(profile)}
-            onUpdateSettings={(patch) => updateSettings.mutate(patch)}
-            onCompact={() => compactMutation.mutate()}
-            onOpenProviderSettings={() => openSettings('providers')}
-          />
+          key={activeSessionId ?? 'draft'}
+          session={detailQuery.data?.session}
+          gitAvailable={gitAvailable}
+          canChooseEnvironment={canChooseEnvironment}
+          sending={creating || Boolean(activeSessionId && !detailQuery.data)}
+          execution={execution}
+          onExecutionChange={setExecution}
+          workspace={workspaceQuery.data ?? null}
+          settings={settingsQuery.data ?? null}
+          providers={providers}
+          contextUsage={contextUsage}
+          isStreaming={stream.isStreaming}
+          isCompacting={stream.isCompacting || compactMutation.isPending}
+          draftSeed={draftSeed}
+          onSend={(promptText, paths) => void handleSend(promptText, paths)}
+          onCancel={() => {
+            if (activeSessionId) cancelTurn(activeSessionId);
+          }}
+          onSelectWorkspace={() => void handleSelectWorkspace()}
+          onSwitchProvider={(profile) => switchProvider.mutate(profile)}
+          onUpdateSettings={(patch) => updateSettings.mutate(patch)}
+          onCompact={() => compactMutation.mutate()}
+          onOpenProviderSettings={() => openSettings('providers')}
+        />
       </div>
     </section>
   );
