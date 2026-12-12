@@ -1,0 +1,378 @@
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer, type ServerResponse } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { json } from 'node:stream/consumers';
+import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import type { ReadyHandshake } from '../electron/sidecar';
+import type { ServerEventEnvelope } from '../renderer/src/transport/generated';
+import { DesktopHttpClient } from '../renderer/src/transport/http';
+import { SessionSocketClient, TerminalSocketClient } from '../renderer/src/transport/ws';
+
+const windows = process.platform === 'win32';
+const repo = fileURLToPath(new URL('../../', import.meta.url));
+const host = '127.0.0.1';
+const original = 'hello world\n';
+const updated = 'updated by e2e\n';
+const reply = 'Updated hello.txt successfully.';
+const callId = 'call_e2e_write';
+const token = randomBytes(32).toString('hex');
+const mockKey = 'offline-e2e-key';
+const chatRequests: string[] = [];
+
+function streamCompletion(res: ServerResponse, kind: 'write' | 'reply' | 'memory') {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+  function chunk(delta: object, finish_reason: string | null = null) {
+    const choices = [{ index: 0, delta, finish_reason }];
+    res.write('data: ' + JSON.stringify({ choices }) + '\n\n');
+  }
+  chunk({ role: 'assistant' });
+  if (kind !== 'write') {
+    chunk({ content: kind === 'memory' ? '{"memories":[]}' : reply });
+    chunk({}, 'stop');
+  } else {
+    const args = { path: 'hello.txt', content: updated, intent: 'Update hello.txt' };
+    chunk({
+      tool_calls: [
+        {
+          index: 0,
+          id: callId,
+          type: 'function',
+          function: { name: 'write_file', arguments: JSON.stringify(args) },
+        },
+      ],
+    });
+    chunk({}, 'tool_calls');
+  }
+  res.end('data: [DONE]\n\n');
+}
+
+const mock = createServer(async (req, res) => {
+  if (req.method !== 'POST' || req.url !== '/v1/chat/completions') {
+    res.writeHead(404).end();
+    return;
+  }
+  try {
+    const body = (await json(req)) as {
+      model: string;
+      stream: boolean;
+      tools?: unknown[];
+      messages: { role: string; tool_call_id?: string }[];
+    };
+    const result = body.messages.find((message) => message.role === 'tool');
+    if (
+      req.headers.authorization !== 'Bearer ' + mockKey ||
+      body.model !== 'e2e-model' ||
+      !body.stream ||
+      (result && result.tool_call_id !== callId)
+    ) {
+      res.writeHead(400).end('Unexpected chat request');
+      return;
+    }
+    // The finalizer and background project memory extraction also use this provider.
+    const kind = result ? 'reply' : body.tools?.length ? 'write' : 'memory';
+    if (body.tools?.length) chatRequests.push(kind);
+    streamCompletion(res, kind);
+  } catch {
+    res.writeHead(400).end('Malformed chat request');
+  }
+});
+
+let root: string;
+let workspace: string;
+let file: string;
+let env: NodeJS.ProcessEnv;
+let child: ChildProcess | undefined;
+let serverPid: number | undefined;
+let http: DesktopHttpClient;
+let wsBaseUrl: string;
+let chat: SessionSocketClient | undefined;
+let terminal: TerminalSocketClient | undefined;
+const sockets = new Set<WebSocket>();
+
+function webSocketFactory(url: string) {
+  const socket = new WebSocket(url);
+  sockets.add(socket);
+  socket.addEventListener('close', () => sockets.delete(socket), { once: true });
+  return socket;
+}
+
+function waitForExit(pid: number) {
+  return vi.waitUntil(
+    () => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ESRCH') return true;
+        throw err;
+      }
+    },
+    { timeout: 5_000 },
+  );
+}
+
+function git(...args: string[]) {
+  return execFileSync('git', args, { cwd: workspace, env, windowsHide: true, encoding: 'utf8' });
+}
+
+// Mirror PythonServerSidecar's launch and stdin handshake with a child-only environment.
+// Keep ownership of the launcher too (uv and Windows venvs can spawn a separate Python).
+async function startServer() {
+  const python = path.join(repo, '.venv', windows ? 'Scripts/python.exe' : 'bin/python');
+  const direct = existsSync(python);
+  const args = direct ? ['-m', 'neuro_code'] : ['run', '--offline', 'neuro-code'];
+  args.push('server', '--host', host, '--port', '0', '--workspace', workspace, '--token-stdin');
+  const server = spawn(direct ? python : 'uv', args, {
+    cwd: repo,
+    env,
+    windowsHide: true,
+    detached: !windows,
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  child = server;
+  const lines = createInterface({ input: server.stdout });
+  try {
+    const signal = AbortSignal.timeout(20_000);
+    const readyLine = once(lines, 'line', { signal });
+    const exited = once(server, 'exit', { signal }).then(([code]) => {
+      throw new Error('Sidecar exited before ready, code ' + code);
+    });
+    server.stdin.end(token + '\n');
+    const [line] = await Promise.race([readyLine, exited]);
+    const ready = JSON.parse(line) as ReadyHandshake;
+    expect(ready.event).toBe('ready');
+    expect(ready.host).toBe(host);
+    expect(ready.api_version).toBe('v1');
+    expect(ready.pid).toBeGreaterThan(0);
+    expect(ready.port).toBeGreaterThan(0);
+    serverPid = ready.pid;
+    const address = host + ':' + ready.port;
+    http = new DesktopHttpClient({ baseUrl: 'http://' + address, token });
+    wsBaseUrl = 'ws://' + address;
+  } finally {
+    lines.close();
+  }
+}
+
+async function stopServer() {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const pid = child.pid;
+  if (windows) {
+    // The Windows server loop has no SIGTERM handler. Stop the entire launcher tree.
+    execFileSync('taskkill', ['/pid', String(pid), '/t', '/f'], { env, windowsHide: true });
+    await once(child, 'close', { signal: AbortSignal.timeout(5_000) });
+  } else {
+    process.kill(-pid, 'SIGTERM');
+    const force = setTimeout(() => process.kill(-pid, 'SIGKILL'), 5_000);
+    try {
+      await once(child, 'close', { signal: AbortSignal.timeout(8_000) });
+    } finally {
+      clearTimeout(force);
+    }
+  }
+  if (serverPid) await waitForExit(serverPid);
+}
+
+beforeAll(async () => {
+  root = await mkdtemp(path.join(tmpdir(), 'neuro-desktop-e2e-'));
+  workspace = path.join(root, 'workspace');
+  file = path.join(workspace, 'hello.txt');
+  const state = path.join(root, 'state');
+  await mkdir(workspace);
+  await mkdir(state);
+  // Do not inherit developer credentials, Git overrides, proxy settings or user profiles.
+  env = {
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot,
+    COMSPEC: process.env.COMSPEC,
+    PATHEXT: process.env.PATHEXT,
+    HOME: root,
+    USERPROFILE: root,
+    APPDATA: root,
+    LOCALAPPDATA: root,
+    XDG_CONFIG_HOME: root,
+    XDG_CACHE_HOME: root,
+    XDG_DATA_HOME: root,
+    TMP: root,
+    TEMP: root,
+    TMPDIR: root,
+    GIT_CONFIG_NOSYSTEM: '1',
+    PYTHONUTF8: '1',
+    PYTHONNOUSERSITE: '1',
+    NEURO_CODE_HOME: state,
+    NEURO_E2E_MOCK_KEY: mockKey,
+    NO_PROXY: '127.0.0.1,localhost',
+  };
+  git('init', '--quiet');
+  git('config', '--local', 'user.name', 'Desktop E2E');
+  git('config', '--local', 'user.email', 'desktop@example.invalid');
+  await writeFile(file, original);
+  git('add', 'hello.txt');
+  git('commit', '--quiet', '-m', 'Initial workspace');
+
+  mock.listen(0, host);
+  await once(mock, 'listening');
+  const address = mock.address();
+  if (!address || typeof address === 'string') throw new Error('Missing mock HTTP port');
+  await writeFile(
+    path.join(state, 'config.toml'),
+    [
+      '[routing]',
+      'default = "e2e-mock"',
+      '[providers.e2e-mock]',
+      'protocol = "openai-chat"',
+      'model = "e2e-model"',
+      'base_url = "http://127.0.0.1:' + address.port + '/v1"',
+      'api_key_env = "NEURO_E2E_MOCK_KEY"',
+      '',
+    ].join('\n'),
+  );
+  await startServer();
+});
+
+afterAll(async () => {
+  chat?.close();
+  terminal?.close();
+  try {
+    try {
+      await vi.waitUntil(() => sockets.size === 0, { timeout: 3_000 });
+    } finally {
+      await stopServer();
+    }
+  } finally {
+    await new Promise<void>((resolve) => {
+      mock.close(() => resolve());
+      mock.closeAllConnections();
+    });
+    if (root) await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+it('serves public health and requires the stdin bearer token for workspace metadata', async () => {
+  expect(await http.getHealth()).toMatchObject({ status: 'ok', api_version: 'v1' });
+  const url = http.baseUrl + '/api/v1/workspace';
+  expect((await fetch(url)).status).toBe(401);
+  expect((await fetch(url, { headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
+  const metadata = await http.getWorkspace();
+  expect(await realpath(metadata.workspace)).toBe(await realpath(workspace));
+  expect(metadata.interaction_mode).toBe('normal');
+  expect((await http.getSettings()).state_dir).toBe(await realpath(path.join(root, 'state')));
+});
+
+it('approves a streamed write once, inspects the Git diff and undoes the checkpoint', async () => {
+  const project = await http.createProject({ name: 'Smoke', cwd: workspace });
+  const { session } = await http.createSession({ project_id: project.id });
+  expect(session.project_id).toBe(project.id);
+  const events: ServerEventEnvelope[] = [];
+  const client = new SessionSocketClient({
+    wsBaseUrl,
+    token,
+    sessionId: session.id,
+    webSocketFactory,
+    onEvent: (event) => events.push(event),
+  });
+  chat = client;
+  const waitFor = (type: ServerEventEnvelope['type']) =>
+    vi.waitUntil(
+      () => {
+        const failure = events.find((event) =>
+          ['turn_failed', 'turn_cancelled', 'error', 'tool_failed'].includes(event.type),
+        );
+        if (failure) throw new Error(JSON.stringify(failure));
+        return events.find((event) => event.type === type);
+      },
+      { timeout: 20_000 },
+    );
+
+  client.connect();
+  await vi.waitUntil(() => client.getStatus() === 'connected', { timeout: 5_000 });
+  expect(client.sendPrompt('Update hello.txt using write_file.')).toBe(true);
+  const approval = await waitFor('approval_requested');
+  expect(approval.payload).toMatchObject({ tool_name: 'write_file', call_id: callId });
+  const approvalId = approval.payload?.approval_id;
+  if (typeof approvalId !== 'string') throw new Error('Missing approval ID');
+  expect(await readFile(file, 'utf8')).toBe(original);
+  expect(client.sendApprovalResponse(approvalId, 'allow_once')).toBe(true);
+  await waitFor('turn_completed');
+  client.close();
+
+  // v1 has no turn_started frame. The tool request must precede approval.
+  const milestones = [
+    'tool_requested',
+    'approval_requested',
+    'approval_resolved',
+    'tool_completed',
+    'text_delta',
+    'turn_completed',
+  ];
+  const types = events.map((event) => event.type);
+  expect([...new Set(types.filter((type) => milestones.includes(type)))]).toEqual(milestones);
+  expect(events.find((event) => event.type === 'approval_resolved')?.payload).toMatchObject({
+    approval_id: approvalId,
+    allowed: true,
+    decision: 'allow_once',
+  });
+  expect(events.find((event) => event.type === 'tool_completed')?.payload).toMatchObject({
+    tool_name: 'write_file',
+    call_id: callId,
+    is_error: false,
+  });
+  const deltas = events.filter((event) => event.type === 'text_delta');
+  expect(deltas.map((event) => event.payload?.text).join('')).toBe(reply);
+  expect(chatRequests).toEqual(['write', 'reply']);
+  expect(await readFile(file, 'utf8')).toBe(updated);
+
+  const diff = await http.getSessionDiff(session.id);
+  expect(diff.files).toContainEqual(
+    expect.objectContaining({ path: 'hello.txt', status: 'modified' }),
+  );
+  expect(git('diff', '--', 'hello.txt')).toContain('+updated by e2e');
+  expect((await http.getSessionUndo(session.id)).available).toBe(true);
+  expect((await http.executeSessionUndo(session.id)).rolled_back).toBe(true);
+  expect(await readFile(file, 'utf8')).toBe(original);
+  expect(git('status', '--porcelain')).toBe('');
+});
+
+it('executes input on a real PTY, resizes and exits the shell', async () => {
+  const { terminal_id, process_id } = await http.createTerminal({ args: windows ? ['/d'] : [] });
+  let output = '';
+  let error: string | undefined;
+  const client = new TerminalSocketClient({
+    wsBaseUrl,
+    token,
+    terminalId: terminal_id,
+    webSocketFactory,
+    onOutput: (event) => {
+      output += event.data;
+    },
+    onError: (event) => {
+      error = event.message;
+    },
+  });
+  terminal = client;
+  client.connect();
+  // Split the marker in the input so a local PTY echo cannot pass the assertion.
+  const command = windows ? 'echo NEURO_E2E_TERMINAL^_OK\r' : "echo NEURO_E2E_TERMINAL''_OK\r";
+  await vi.waitUntil(() => client.sendInput(command), { timeout: 5_000 });
+  await vi.waitFor(
+    () => {
+      expect(error).toBeUndefined();
+      expect(stripVTControlCharacters(output)).toContain('NEURO_E2E_TERMINAL_OK');
+    },
+    { timeout: 10_000 },
+  );
+  expect(client.sendResize(100, 32)).toBe(true);
+  expect(client.sendInput('exit 0\r')).toBe(true);
+  // ConPTY can keep its output pipe open after cmd.exe exits.
+  await waitForExit(process_id);
+  expect(error).toBeUndefined();
+  client.close();
+});
