@@ -28,7 +28,12 @@ const mockKey = 'offline-e2e-key';
 const chatRequests: string[] = [];
 let lastPromptContext = '';
 
-function streamCompletion(res: ServerResponse, kind: 'write' | 'reply' | 'memory') {
+function streamCompletion(
+  res: ServerResponse,
+  kind: 'write' | 'reply' | 'memory',
+  id = callId,
+  content = updated,
+) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   function chunk(delta: object, finish_reason: string | null = null) {
     const choices = [{ index: 0, delta, finish_reason }];
@@ -39,12 +44,12 @@ function streamCompletion(res: ServerResponse, kind: 'write' | 'reply' | 'memory
     chunk({ content: kind === 'memory' ? '{"memories":[]}' : reply });
     chunk({}, 'stop');
   } else {
-    const args = { path: 'hello.txt', content: updated, intent: 'Update hello.txt' };
+    const args = { path: 'hello.txt', content, intent: 'Update hello.txt' };
     chunk({
       tool_calls: [
         {
           index: 0,
-          id: callId,
+          id,
           type: 'function',
           function: { name: 'write_file', arguments: JSON.stringify(args) },
         },
@@ -67,12 +72,18 @@ const mock = createServer(async (req, res) => {
       tools?: unknown[];
       messages: { role: string; tool_call_id?: string }[];
     };
-    const result = body.messages.find((message) => message.role === 'tool');
+    const round = JSON.stringify(body.messages)
+      .match(/Checkpoint round [123]/g)
+      ?.at(-1);
+    const id = round ? callId + round.at(-1) : callId;
+    const result = body.messages.find(
+      (message) => message.role === 'tool' && message.tool_call_id === id,
+    );
     if (
       req.headers.authorization !== 'Bearer ' + mockKey ||
       body.model !== 'e2e-model' ||
       !body.stream ||
-      (result && result.tool_call_id !== callId)
+      (!round && body.messages.some((m) => m.role === 'tool' && m.tool_call_id !== callId))
     ) {
       res.writeHead(400).end('Unexpected chat request');
       return;
@@ -81,7 +92,7 @@ const mock = createServer(async (req, res) => {
     const kind = result ? 'reply' : body.tools?.length ? 'write' : 'memory';
     if (kind === 'write') lastPromptContext = JSON.stringify(body.messages);
     if (body.tools?.length) chatRequests.push(kind);
-    streamCompletion(res, kind);
+    streamCompletion(res, kind, id, round ? round + '\n' : updated);
   } catch {
     res.writeHead(400).end('Malformed chat request');
   }
@@ -462,7 +473,8 @@ it('edits user MCP, scoped skills and indexed project memory through the sidecar
 
   const project = await http.createProject({ name: 'Memory smoke', cwd: workspace });
   const memory = await http.createMemory(
-    { name: 'Reminder', description: 'Smoke', content: 'First' }, project.id,
+    { name: 'Reminder', description: 'Smoke', content: 'First' },
+    project.id,
   );
   const index = path.join(root, 'state', 'project-memory', project.id, 'MEMORY.md');
   await http.updateMemory(memory.id, { name: 'Edited', content: 'Second' }, project.id);
@@ -473,3 +485,66 @@ it('edits user MCP, scoped skills and indexed project memory through the sidecar
   expect(existsSync(index)).toBe(false);
   expect(git('status', '--porcelain')).toBe('');
 });
+
+it('restores code and conversation to before the second turn, then resends on the same socket', async () => {
+  const { session } = await http.createSession({});
+  const events: ServerEventEnvelope[] = [];
+  const client = new SessionSocketClient({
+    sessionId: session.id,
+    wsBaseUrl,
+    token,
+    webSocketFactory,
+    onEvent: (event) => events.push(event),
+  });
+  chat = client;
+  client.connect();
+  await vi.waitUntil(() => client.getStatus() === 'connected', { timeout: 5000 });
+  const waitFor = (type: ServerEventEnvelope['type']) =>
+    vi.waitUntil(
+      () => {
+        const failure = events.find((e) =>
+          ['error', 'turn_failed', 'turn_cancelled', 'tool_failed'].includes(e.type),
+        );
+        if (failure) throw new Error(JSON.stringify(failure));
+        return events.find((e) => e.type === type);
+      },
+      { timeout: 30000 },
+    );
+  async function send(round: number) {
+    events.length = 0;
+    expect(client.sendPrompt('Checkpoint round ' + round)).toBe(true);
+    const approval = await waitFor('approval_requested');
+    const id = approval.payload?.approval_id;
+    if (typeof id !== 'string') throw new Error('Missing approval');
+    expect(client.sendApprovalResponse(id, 'allow_once')).toBe(true);
+    await waitFor('turn_completed');
+    expect(await readFile(file, 'utf8')).toBe('Checkpoint round ' + round + '\n');
+  }
+  for (const round of [1, 2, 3]) await send(round);
+  const { checkpoints } = await http.getCheckpoints(session.id);
+  expect(checkpoints.map((n) => n.prompt_preview)).toEqual([
+    'Checkpoint round 3',
+    'Checkpoint round 2',
+    'Checkpoint round 1',
+  ]);
+  const result = await http.restoreCheckpoint(session.id, checkpoints[1]!.checkpoint_id, {
+    mode: 'code_and_conversation',
+  });
+  expect(result).toMatchObject({
+    restored_prompt: 'Checkpoint round 2',
+    restored_files: ['hello.txt'],
+    rolled_back_turns: 2,
+  });
+  expect(await readFile(file, 'utf8')).toBe('Checkpoint round 1\n');
+  const userMessages = async () =>
+    (await http.getSessionDetail(session.id)).messages
+      .filter((m) => m.role === 'user')
+      .map((m) => m.content);
+  expect(await userMessages()).toEqual(['Checkpoint round 1']);
+  await send(2);
+  client.close();
+  expect(await userMessages()).toEqual(['Checkpoint round 1', 'Checkpoint round 2']);
+  await http.restoreCheckpoint(session.id, checkpoints[2]!.checkpoint_id, { mode: 'code_only' });
+  expect(await readFile(file, 'utf8')).toBe(original);
+  expect(git('status', '--porcelain')).toBe('');
+}, 150_000);

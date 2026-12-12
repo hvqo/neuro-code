@@ -62,7 +62,7 @@ const session = {
 };
 const local = { id: 'b', cwd: '/repo', execution_mode: 'local' };
 
-function setup(children: ReactNode, git = true) {
+function setup(children: ReactNode, git = true, history = false) {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const api = {
     cache,
@@ -77,13 +77,42 @@ function setup(children: ReactNode, git = true) {
     })),
     getSessionDetail: vi.fn(async (id: string) => ({
       session: id === 'a' ? session : local,
-      messages: [],
+      messages: history
+        ? [
+            { role: 'user', content: 'First prompt' },
+            { role: 'user', content: 'Second prompt' },
+          ]
+        : [],
     })),
     createSession: vi.fn(async () => ({ session })),
     getSessionDiff: vi.fn(async () => ({
       files: [{ path: 'file.txt', status: 'modified', additions: 12, deletions: 3 }],
-      unified_diff: '+worktree edit',
+      unified_diff: history
+        ? 'diff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1 +1 @@\n-before\n+after'
+        : '+worktree edit',
     })),
+    getCheckpoints: vi.fn(async () => ({
+      checkpoints: history
+        ? [1, 0].map((i) => ({
+            checkpoint_id: 'cp-' + i,
+            turn_id: 'turn-' + i,
+            affected_turns: 2 - i,
+            available: true,
+            is_latest: i === 1,
+            user_ordinal: i,
+            changed_files: [i ? 'file.txt' : 'start.txt'],
+            created_at: '2026-12-01T00:00:00Z',
+            prompt_preview: i ? 'Second prompt' : 'First prompt',
+          }))
+        : [],
+    })),
+    restoreCheckpoint: vi.fn(
+      async (_session: string, _checkpoint: string, { mode }: { mode: string }) => ({
+        mode,
+        restored_prompt: mode === 'code_only' ? null : 'First prompt',
+        undo_state: { available: false },
+      }),
+    ),
     getSessionUndo: vi.fn(async () => ({ available: true })),
     executeSessionUndo: vi.fn(async () => ({ rolled_back: true })),
     deleteWorktree: vi.fn(async () => {}),
@@ -303,3 +332,68 @@ it('shows the conflict paths without a force option', async () => {
   expect(dialog.getByText('src/a.ts')).toBeVisible();
   expect(dialog.queryByRole('button', { name: 'Apply to local' })).toBeNull();
 });
+
+it('jumps to a collapsed file and toggles unified and split review', async () => {
+  useLayoutStore.setState({ activeSessionId: 'a' });
+  const user = userEvent.setup();
+  setup(<DiffTab />, true, true);
+  expect(await screen.findByText('before')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Collapse all' }));
+  expect(screen.queryByText('after')).toBeNull();
+  const nav = within(screen.getByRole('navigation', { name: 'Changed files' }));
+  await user.click(nav.getByText('file.txt'));
+  expect(screen.getByText('after')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Side-by-Side' }));
+  expect(screen.getByRole('button', { name: 'Side-by-Side' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  expect(screen.getByText('before').closest('.contents')).toContainElement(
+    screen.getByText('after'),
+  );
+  await user.click(screen.getByRole('button', { name: 'Unified' }));
+  expect(screen.getByText('before').closest('.contents')).toBeNull();
+  await user.click(screen.getByRole('button', { expanded: true, name: /file.txt/ }));
+  await user.click(screen.getByRole('button', { name: 'Expand all' }));
+  expect(screen.getByText('before')).toBeVisible();
+});
+
+it.each(['code_only', 'code_and_conversation'])(
+  'confirms %s and only refills the composer on truncation',
+  async (mode) => {
+    useLayoutStore.setState({ activeSessionId: 'a' });
+    const user = userEvent.setup();
+    const api = setup(
+      <>
+        <ConversationPane />
+        <DiffTab />
+      </>,
+      true,
+      true,
+    );
+    const input = await screen.findByRole('textbox');
+    await user.type(input, 'unsent');
+    if (mode === 'code_only') {
+      await user.click(await screen.findByRole('button', { name: 'Checkpoints (2)' }));
+      await user.click(screen.getAllByRole('button', { name: 'Restore here' })[1]!);
+    } else {
+      await user.click(
+        (await screen.findAllByRole('button', { name: 'Restore to before this turn' }))[0]!,
+      );
+    }
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByText('2 turns · 2 affected files')).toBeVisible();
+    expect(dialog.getByText('start.txt')).toBeVisible();
+    expect(dialog.getByText('file.txt')).toBeVisible();
+    expect(api.restoreCheckpoint).not.toHaveBeenCalled();
+    if (mode !== 'code_only')
+      await user.click(dialog.getByRole('radio', { name: 'Restore code and conversation' }));
+    await user.click(dialog.getByRole('button', { name: 'Confirm restore' }));
+    expect(api.restoreCheckpoint).toHaveBeenCalledExactlyOnceWith('a', 'cp-0', { mode });
+    await waitFor(() =>
+      expect(input).toHaveValue(mode === 'code_only' ? 'unsent' : 'First prompt'),
+    );
+    expect(api.getSessionDetail.mock.calls.length).toBeGreaterThan(1);
+    expect(api.getCheckpoints.mock.calls.length).toBeGreaterThan(1);
+  },
+);

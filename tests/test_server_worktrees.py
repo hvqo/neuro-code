@@ -59,6 +59,7 @@ async def server(root: Path) -> AsyncIterator[TestClient]:
         {
             "first": ("call-first", "hello.txt", "first\n"),
             "second": ("call-second", "hello.txt", "second\n"),
+            "third": ("call-third", "hello.txt", "third\n"),
         }
     )
     application = await ApplicationComposition.open(
