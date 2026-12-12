@@ -31,7 +31,14 @@ import { queryKeys } from '../../stores/queryClient';
 import { useStreamStore } from '../../stores/streamStore';
 import { notifyError, notifySuccess } from '../../stores/toastStore';
 import type { ProjectSummarySchema, SessionSummarySchema } from '../../transport/generated';
-import { CleanupDialog, type CleanupTarget, useWorktrees } from '../worktrees';
+import {
+  CleanupDialog,
+  type CleanupTarget,
+  creationError,
+  unavailableLabel,
+  useWorktrees,
+  withWorktree,
+} from '../worktrees';
 import { formatRelativeTime } from './relativeTime';
 
 export function Sidebar() {
@@ -101,7 +108,7 @@ export function Sidebar() {
       selectSession(session.id);
       setManage(false);
     },
-    onError: (error) => notifyError(t('worktree.createFailed'), error),
+    onError: (error) => notifyError(t('worktree.createFailed'), creationError(t, error)),
   });
 
   const createProjectMutation = useMutation({
@@ -198,7 +205,9 @@ export function Sidebar() {
   }
 
   const projects = projectsQuery.data?.projects ?? [];
-  const sessions = sessionsQuery.data?.sessions ?? [];
+  const sessions = (sessionsQuery.data?.sessions ?? []).map((session) =>
+    withWorktree(session, trees.data?.worktrees),
+  );
   const sessionsByProject = new Map<string, SessionSummarySchema[]>();
   const ungroupedSessions: SessionSummarySchema[] = [];
 
@@ -253,13 +262,9 @@ export function Sidebar() {
                 title={session.worktree_path ?? ''}
               >
                 <GitBranch className="h-3 w-3 shrink-0" />
-                <span className="truncate">{session.worktree_branch ?? session.worktree_id}</span>
+                <span className="truncate">{session.worktree_branch ?? 'HEAD'}</span>
                 {session.worktree_state !== 'ready' && (
-                  <span>
-                    {session.worktree_state === 'removed'
-                      ? t('worktree.removed')
-                      : t('worktree.unavailable')}
-                  </span>
+                  <span>{unavailableLabel(t, session.worktree_unavailable_reason)}</span>
                 )}
               </span>
             )}
@@ -672,11 +677,11 @@ export function Sidebar() {
                   } else startTree.mutate(tree.worktree_id);
                 }}
               >
-                <span className="block truncate font-mono">{tree.branch ?? tree.worktree_id}</span>
+                <span className="block truncate font-mono">{tree.branch ?? 'HEAD'}</span>
                 <span className="block truncate text-xs text-[var(--text-muted)]">{tree.path}</span>
                 <span className="text-xs">
                   {tree.state !== 'ready'
-                    ? t('worktree.unavailable')
+                    ? unavailableLabel(t, tree.unavailable_reason)
                     : tree.changed_files + ' ' + t('worktree.changes')}
                   {!tree.session_id && tree.state === 'ready' && ' · ' + t('worktree.open')}
                 </span>

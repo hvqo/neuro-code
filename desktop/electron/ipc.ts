@@ -2,6 +2,7 @@
  * Strict allowlisted IPC handlers between renderer and Electron main process.
  */
 
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { type BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import type {
@@ -9,12 +10,14 @@ import type {
   SelectAttachmentsResult,
   SelectWorkspaceResult,
 } from './bridge';
+import type { WorktreeListResponse } from '../renderer/src/transport/generated';
 import type { PythonServerSidecar } from './sidecar';
 
 export const IPC_CHANNELS = {
   GET_SERVER_CONNECTION: 'neuro:get-server-connection',
   SELECT_WORKSPACE_DIRECTORY: 'neuro:select-workspace-directory',
   SELECT_ATTACHMENT_FILES: 'neuro:select-attachment-files',
+  OPEN_PATH: 'neuro:open-path',
   OPEN_EXTERNAL: 'neuro:open-external',
   WINDOW_MINIMIZE: 'neuro:window-minimize',
   WINDOW_TOGGLE_MAXIMIZE: 'neuro:window-toggle-maximize',
@@ -93,6 +96,41 @@ export function registerIpcHandlers(
       return { cancelled: false, paths: formatted };
     },
   );
+
+  ipcMain.handle(IPC_CHANNELS.OPEN_PATH, async (event, targetPath: unknown): Promise<void> => {
+    const connection = sidecar.getConnection();
+    const win = getWindow();
+    if (
+      !win ||
+      event.senderFrame !== win.webContents.mainFrame ||
+      typeof targetPath !== 'string' ||
+      !path.isAbsolute(targetPath)
+    ) {
+      throw new Error('Invalid workspace request');
+    }
+    // Match an exact server-owned root before resolving anything supplied by the renderer.
+    if (targetPath !== connection.workspace) {
+      const response = await fetch(connection.baseUrl + '/api/v1/worktrees', {
+        headers: { Authorization: 'Bearer ' + connection.token },
+        redirect: 'error',
+      });
+      if (!response.ok) throw new Error('Could not verify worktree');
+      const { worktrees } = (await response.json()) as WorktreeListResponse;
+      if (!worktrees.some((tree) => tree.state === 'ready' && tree.path === targetPath)) {
+        throw new Error('Directory is outside the current workspace');
+      }
+    }
+    const resolved = await realpath(targetPath);
+    if (
+      path.relative(resolved, targetPath) !== '' ||
+      !(await stat(resolved)).isDirectory() ||
+      sidecar.getConnection() !== connection
+    ) {
+      throw new Error('Workspace changed');
+    }
+    const error = await shell.openPath(resolved);
+    if (error) throw new Error(error);
+  });
 
   ipcMain.handle(IPC_CHANNELS.OPEN_EXTERNAL, async (_event, rawUrl: unknown): Promise<void> => {
     if (typeof rawUrl !== 'string' || !isSafeExternalUrl(rawUrl)) {

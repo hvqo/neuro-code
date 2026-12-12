@@ -7,6 +7,7 @@ import type {
   CreateSessionResponse,
   CreateTerminalRequest,
   CreateWorktreeRequest,
+  WorktreeApplyResponse,
   WorktreeListResponse,
   WorktreeSummarySchema,
   ErrorResponse,
@@ -176,9 +177,16 @@ export class DesktopHttpClient {
     return this.request('GET', '/api/v1/worktrees/' + encodeURIComponent(id));
   }
 
+  applyWorktree(id: string): Promise<WorktreeApplyResponse> {
+    return this.request('POST', '/api/v1/worktrees/' + encodeURIComponent(id) + '/apply');
+  }
+
   deleteWorktree(id: string, force = false): Promise<void> {
-    return this.request('DELETE', '/api/v1/worktrees/' + encodeURIComponent(id) +
-      (force ? '?force=true' : ''), { expectEmpty: true });
+    return this.request(
+      'DELETE',
+      '/api/v1/worktrees/' + encodeURIComponent(id) + (force ? '?force=true' : ''),
+      { expectEmpty: true },
+    );
   }
 
   // Sessions
@@ -242,10 +250,14 @@ export class DesktopHttpClient {
     );
   }
 
-  getSessionDiff(sessionId: string): Promise<SessionDiffResponse> {
+  getSessionDiff(
+    sessionId: string,
+    scope: 'working' | 'baseline' = 'working',
+  ): Promise<SessionDiffResponse> {
     return this.request<SessionDiffResponse>(
       'GET',
-      `/api/v1/sessions/${encodeURIComponent(sessionId)}/diff`,
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/diff` +
+        (scope === 'baseline' ? '?scope=baseline' : ''),
     );
   }
 

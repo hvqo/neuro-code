@@ -3,6 +3,9 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { ToastViewport } from '../design-system/ToastViewport';
+import { useToastStore } from '../stores/toastStore';
+import { queryKeys } from '../stores/queryClient';
 import { ServerProvider } from '../app/ServerContext';
 import { TooltipProvider } from '../design-system/primitives';
 import { useStreamStore } from '../stores/streamStore';
@@ -60,7 +63,10 @@ const session = {
 const local = { id: 'b', cwd: '/repo', execution_mode: 'local' };
 
 function setup(children: ReactNode, git = true) {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const api = {
+    cache,
+    applyWorktree: vi.fn(async () => ({ applied: true, files: ['hello.txt'] })),
     getSettings: vi.fn(async () => ({ theme: 'light', language: 'en' })),
     getWorkspace: vi.fn(async () => ({ workspace: '/repo' })),
     listWorktrees: vi.fn(async () => ({ git_available: git, worktrees: [] })),
@@ -74,13 +80,15 @@ function setup(children: ReactNode, git = true) {
       messages: [],
     })),
     createSession: vi.fn(async () => ({ session })),
-    getSessionDiff: vi.fn(async () => ({ files: [], unified_diff: '+worktree edit' })),
+    getSessionDiff: vi.fn(async () => ({
+      files: [{ path: 'file.txt', status: 'modified', additions: 12, deletions: 3 }],
+      unified_diff: '+worktree edit',
+    })),
     getSessionUndo: vi.fn(async () => ({ available: true })),
     executeSessionUndo: vi.fn(async () => ({ rolled_back: true })),
     deleteWorktree: vi.fn(async () => {}),
     createTerminal: vi.fn(async () => ({ terminal_id: 'pty' })),
   };
-  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={cache}>
       <ServerProvider
@@ -102,6 +110,7 @@ function setup(children: ReactNode, git = true) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  useToastStore.getState().clear();
   useStreamStore.setState({ sessions: {} });
   useLayoutStore.setState({ activeSessionId: null, language: 'en', sidebarOpen: true });
 });
@@ -112,7 +121,7 @@ it('switches the draft to a named worktree and locks the session environment', a
   const worktree = screen.getByRole('button', { name: 'Worktree' });
   await waitFor(() => expect(worktree).toBeEnabled());
   await user.click(worktree);
-  expect(screen.getByPlaceholderText('Automatic branch')).toBeVisible();
+  expect(screen.getByPlaceholderText('Leave blank for an automatic branch')).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Local' }));
   expect(screen.queryByLabelText('Branch name')).toBeNull();
   await user.click(worktree);
@@ -153,7 +162,7 @@ it('binds diff and undo to the session and only forces after a dirty conflict an
   const api = setup(<DiffTab />);
   api.deleteWorktree.mockRejectedValueOnce(new DesktopApiError(409, 'worktree_dirty', 'dirty'));
   expect(await screen.findByText(/neuro\/feature-a/)).toBeVisible();
-  expect(api.getSessionDiff).toHaveBeenCalledWith('a');
+  expect(api.getSessionDiff).toHaveBeenCalledWith('a', 'baseline');
   await user.click(screen.getByRole('button', { name: 'Undo' }));
   expect(api.executeSessionUndo).toHaveBeenCalledWith('a');
   await user.click(screen.getByRole('button', { name: 'Remove worktree' }));
@@ -195,4 +204,102 @@ it('closes the old PTY and starts a new session-scoped terminal when switching',
       expect.objectContaining({ session_id: 'b' }),
     ),
   );
+});
+
+it('places notifications below the title bar at the horizontal center', () => {
+  useToastStore.getState().push({ kind: 'info', title: 'Updated' }, 0);
+  render(<ToastViewport />);
+  const viewport = screen.getByLabelText('Notifications');
+  expect(viewport).toHaveClass('fixed', 'top-14', 'left-1/2', '-translate-x-1/2');
+  expect(viewport.className).not.toMatch(/right-|bottom-/);
+});
+
+it('refreshes both branch labels from Git and explains a missing checkout', async () => {
+  useLayoutStore.setState({ activeSessionId: 'a' });
+  const api = setup(
+    <>
+      <Sidebar />
+      <ConversationPane />
+    </>,
+  );
+  await waitFor(() => expect(screen.getAllByText('neuro/feature-a')).toHaveLength(2));
+  const tree = { worktree_id: 'wt-a', branch: 'feat/desktop-next', state: 'ready' };
+  act(() => {
+    api.cache.setQueryData(queryKeys.worktrees, { git_available: true, worktrees: [tree] });
+  });
+  await waitFor(() => expect(screen.getAllByText('feat/desktop-next')).toHaveLength(2));
+  act(() => {
+    api.cache.setQueryData(queryKeys.worktrees, {
+      git_available: true,
+      worktrees: [{ ...tree, state: 'orphaned', unavailable_reason: 'directory_missing' }],
+    });
+  });
+  await waitFor(() =>
+    expect(screen.getAllByText('Worktree directory removed externally')).toHaveLength(2),
+  );
+});
+
+it('turns ref conflicts into a naming suggestion and keeps the draft', async () => {
+  const user = userEvent.setup();
+  const api = setup(
+    <>
+      <ConversationPane />
+      <ToastViewport />
+    </>,
+  );
+  api.createSession.mockRejectedValueOnce(
+    new DesktopApiError(409, 'worktree_branch_conflict', 'fatal: cannot lock ref', {
+      conflicting_branch: 'test/old',
+    }),
+  );
+  const button = screen.getByRole('button', { name: 'Worktree' });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+  await user.type(screen.getByLabelText('Branch name'), 'test');
+  await user.type(screen.getByLabelText('Prompt input'), 'my task{Enter}');
+  expect(await screen.findByText(/leave it blank.*test\/old/)).toBeVisible();
+  expect(screen.getByLabelText('Prompt input')).toHaveValue('my task');
+  expect(screen.queryByText(/fatal:/)).toBeNull();
+});
+
+it('opens the active checkout and confirms before applying the cumulative patch', async () => {
+  useLayoutStore.setState({ activeSessionId: 'a' });
+  const user = userEvent.setup();
+  const openPath = vi.fn(async () => {});
+  vi.stubGlobal('neuroDesktop', { openPath });
+  try {
+    const api = setup(<DiffTab />);
+    await user.click(await screen.findByRole('button', { name: 'Open folder' }));
+    expect(openPath).toHaveBeenCalledWith('/managed/a');
+    expect(await screen.findByText('+12 -3')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Uncommitted' }));
+    expect(api.getSessionDiff).toHaveBeenLastCalledWith('a');
+    await user.click(screen.getByRole('button', { name: 'Apply to local' }));
+    expect(api.applyWorktree).not.toHaveBeenCalled();
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Apply to local' }));
+    expect(api.applyWorktree).toHaveBeenCalledExactlyOnceWith('wt-a');
+    expect(await dialog.findByText('Changes applied to the local workspace')).toBeVisible();
+    expect(dialog.getByText('hello.txt')).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('shows the conflict paths without a force option', async () => {
+  useLayoutStore.setState({ activeSessionId: 'a' });
+  const user = userEvent.setup();
+  const api = setup(<DiffTab />);
+  api.applyWorktree.mockRejectedValueOnce(
+    new DesktopApiError(409, 'worktree_apply_conflict', 'conflict', {
+      conflicting_files: ['hello.txt', 'src/a.ts'],
+    }),
+  );
+  await user.click(await screen.findByRole('button', { name: 'Apply to local' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.click(dialog.getByRole('button', { name: 'Apply to local' }));
+  expect(await dialog.findByText(/Conflicts blocked/)).toBeVisible();
+  expect(dialog.getByText('hello.txt')).toBeVisible();
+  expect(dialog.getByText('src/a.ts')).toBeVisible();
+  expect(dialog.queryByRole('button', { name: 'Apply to local' })).toBeNull();
 });

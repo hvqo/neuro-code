@@ -26,6 +26,7 @@ import {
   PopoverTrigger,
 } from '../../design-system/primitives';
 import { useT } from '../../i18n';
+import { unavailableLabel } from '../worktrees';
 import { notifyError } from '../../stores/toastStore';
 import type {
   ContextUsageSchema,
@@ -213,9 +214,7 @@ export function Composer({
             >
               <Lock className="h-3 w-3 shrink-0" />
               {t('worktree.name')} ·
-              <span className="truncate font-mono">
-                {session.worktree_branch ?? session.worktree_id}
-              </span>
+              <span className="truncate font-mono">{session.worktree_branch ?? 'HEAD'}</span>
             </span>
           ) : (
             <>
@@ -266,7 +265,7 @@ export function Composer({
           <input
             aria-label={t('worktree.branch')}
             placeholder={t('worktree.auto')}
-            className="neuro-acrylic-card w-40 rounded-full px-3 py-1 font-mono text-xs"
+            className="neuro-acrylic-card w-72 max-w-full rounded-full px-3 py-1 font-mono text-xs"
             maxLength={512}
             value={execution.branch_name ?? ''}
             disabled={sending}
@@ -276,11 +275,7 @@ export function Composer({
           />
         )}
         {unavailable && (
-          <span role="status">
-            {session.worktree_state === 'removed'
-              ? t('worktree.removed')
-              : t('worktree.unavailable')}
-          </span>
+          <span role="status">{unavailableLabel(t, session.worktree_unavailable_reason)}</span>
         )}
       </div>
 

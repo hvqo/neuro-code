@@ -26,6 +26,7 @@ const callId = 'call_e2e_write';
 const token = randomBytes(32).toString('hex');
 const mockKey = 'offline-e2e-key';
 const chatRequests: string[] = [];
+let lastPromptContext = '';
 
 function streamCompletion(res: ServerResponse, kind: 'write' | 'reply' | 'memory') {
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -78,6 +79,7 @@ const mock = createServer(async (req, res) => {
     }
     // The finalizer and background project memory extraction also use this provider.
     const kind = result ? 'reply' : body.tools?.length ? 'write' : 'memory';
+    if (kind === 'write') lastPromptContext = JSON.stringify(body.messages);
     if (body.tools?.length) chatRequests.push(kind);
     streamCompletion(res, kind);
   } catch {
@@ -281,6 +283,11 @@ it.each(['local', 'worktree'] as const)(
       expect(session.worktree_state).toBe('ready');
       expect(session.worktree_branch).toMatch(/^neuro\//);
       expect(session.worktree_path).toBe(session.cwd);
+      git('-C', session.cwd, 'switch', '-qc', 'feat/desktop-next');
+      expect((await http.getSessionDetail(session.id)).session).toMatchObject({
+        worktree_branch: 'feat/desktop-next',
+        worktree_state: 'ready',
+      });
       expect(await realpath(session.cwd)).not.toBe(await realpath(workspace));
     }
     const events: ServerEventEnvelope[] = [];
@@ -347,6 +354,8 @@ it.each(['local', 'worktree'] as const)(
       expect.objectContaining({ path: 'hello.txt', status: 'modified' }),
     );
     if (execution_mode === 'worktree') {
+      expect(lastPromptContext).toContain('isolated managed Git worktree');
+      expect(lastPromptContext).toContain('feat/desktop-next');
       expect(await readFile(file, 'utf8')).toBe(original);
       expect(git('status', '--porcelain')).toBe('');
     }
@@ -366,6 +375,29 @@ it.each(['local', 'worktree'] as const)(
     }
   },
 );
+
+it('previews a committed change and applies it to local without moving HEAD', async () => {
+  const { session } = await http.createSession({ execution_mode: 'worktree' });
+  const id = session.worktree_id!;
+  const head = git('rev-parse', 'HEAD').trim();
+  await writeFile(path.join(session.cwd, 'hello.txt'), updated);
+  git('-C', session.cwd, 'commit', '-qam', 'update hello');
+  const diff = await http.getSessionDiff(session.id, 'baseline');
+  expect(diff.base_commit_sha).toBe(head);
+  expect(diff.files).toContainEqual(
+    expect.objectContaining({ path: 'hello.txt', additions: 1, deletions: 1 }),
+  );
+  expect(await http.applyWorktree(id)).toEqual({
+    worktree_id: id,
+    applied: true,
+    files: ['hello.txt'],
+  });
+  expect(await readFile(file, 'utf8')).toBe(updated);
+  expect(git('rev-parse', 'HEAD').trim()).toBe(head);
+  expect(git('diff', '--cached')).toBe('');
+  git('restore', '--', 'hello.txt');
+  await http.deleteWorktree(id);
+});
 
 it('executes input on a real PTY, resizes and exits the shell', async () => {
   const { terminal_id, process_id } = await http.createTerminal({ args: windows ? ['/d'] : [] });

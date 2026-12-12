@@ -1,13 +1,15 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { RotateCw, Settings } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { unavailable, useActiveSession } from '../worktrees';
+import { unavailable, unavailableLabel, useActiveSession } from '../worktrees';
 import { useServer } from '../../app/ServerContext';
 import { Button } from '../../design-system/primitives';
 import { translate, useT } from '../../i18n';
 import { type DesktopTheme, useLayoutStore } from '../../stores/layoutStore';
+import { queryKeys } from '../../stores/queryClient';
 import { notifyError } from '../../stores/toastStore';
 import { TerminalSocketClient } from '../../transport/ws';
 
@@ -39,6 +41,8 @@ function xtermThemeFor(theme: DesktopTheme) {
 export function TerminalTab() {
   const { client, connection } = useServer();
   const session = useActiveSession();
+  const worktreeId = session?.worktree_id;
+  const cache = useQueryClient();
   const sessionId = useLayoutStore((s) => s.activeSessionId);
   const blocked = unavailable(session) || Boolean(sessionId && !session);
   const theme = useLayoutStore((s) => s.theme);
@@ -69,6 +73,12 @@ export function TerminalTab() {
   useEffect(() => {
     if (blocked || !client || !connection || !containerRef.current) return;
     let disposed = false;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const refreshCheckout = () => {
+      if (!worktreeId || !sessionId) return;
+      void cache.invalidateQueries({ queryKey: queryKeys.worktrees });
+      void cache.invalidateQueries({ queryKey: queryKeys.diff(sessionId) });
+    };
 
     const container = containerRef.current;
     const term = new Terminal({
@@ -169,7 +179,11 @@ export function TerminalTab() {
             if (!disposed) term.focus();
           });
           dataDisposable = term.onData((data) => {
-            sock.sendInput(data);
+            if (sock.sendInput(data) && worktreeId && /[\r\n]/.test(data)) {
+              // Refresh after a terminal command without polling Git on every keystroke.
+              clearTimeout(refreshTimer);
+              refreshTimer = setTimeout(refreshCheckout, 750);
+            }
           });
         })
         .catch((error: unknown) => {
@@ -195,6 +209,7 @@ export function TerminalTab() {
 
     return () => {
       disposed = true;
+      if (refreshTimer) clearTimeout(refreshTimer);
       cancelAnimationFrame(initialFitFrame);
       cancelAnimationFrame(launchFrame);
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
@@ -206,7 +221,7 @@ export function TerminalTab() {
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [client, connection, instanceKey, sessionId, blocked]);
+  }, [client, connection, instanceKey, sessionId, blocked, worktreeId, cache]);
 
   const isSandboxError = Boolean(errorMsg && /sandbox|provenance/i.test(errorMsg));
 
@@ -219,7 +234,7 @@ export function TerminalTab() {
         {sessionId && !session
           ? t('terminal.starting')
           : (session?.worktree_id
-              ? t('worktree.name') + ' (' + session.worktree_branch + ')'
+              ? t('worktree.name') + ' (' + (session.worktree_branch ?? 'HEAD') + ')'
               : t('composer.local')) +
             ' · ' +
             (session?.cwd ?? connection?.workspace ?? '')}
@@ -231,7 +246,7 @@ export function TerminalTab() {
         <span className="truncate text-[13px]" style={{ color: 'var(--text-secondary)' }}>
           {blocked
             ? session
-              ? t('worktree.unavailable')
+              ? unavailableLabel(t, session.worktree_unavailable_reason)
               : t('terminal.starting')
             : status === 'connected'
               ? t('terminal.connected')

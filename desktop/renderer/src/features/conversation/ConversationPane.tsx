@@ -13,7 +13,7 @@ import {
   useStreamStore,
 } from '../../stores/streamStore';
 import { notifyError, notifyInfo, notifySuccess } from '../../stores/toastStore';
-import { unavailable, useWorktrees } from '../worktrees';
+import { creationError, unavailable, useWorktrees, withWorktree } from '../worktrees';
 import type {
   ContextUsageSchema,
   CreateSessionRequest,
@@ -203,7 +203,7 @@ export function ConversationPane() {
         execution.execution_mode === 'worktree'
           ? t('worktree.createFailed')
           : 'Failed to start conversation turn',
-        error,
+        creationError(t, error),
       );
     } finally {
       setCreating(false);
@@ -258,11 +258,14 @@ export function ConversationPane() {
       !stream.isStreaming &&
       !stream.pendingUserMessage,
     );
+  const currentSession = detailQuery.data
+    ? withWorktree(detailQuery.data.session, trees.data?.worktrees)
+    : undefined;
   const gitAvailable = trees.data?.git_available ?? false;
   const blocked =
     creating ||
     Boolean(activeSessionId && !detailQuery.data) ||
-    unavailable(detailQuery.data?.session) ||
+    unavailable(currentSession) ||
     (canChooseEnvironment && execution.execution_mode === 'worktree' && !gitAvailable);
   const conversationBlocks = useMemo(() => buildConversationBlocks(messages), [messages]);
   const turnDurationByOrdinal = useMemo(() => {
@@ -530,7 +533,7 @@ export function ConversationPane() {
       >
         <Composer
           key={activeSessionId ?? 'draft'}
-          session={detailQuery.data?.session}
+          session={currentSession}
           gitAvailable={gitAvailable}
           canChooseEnvironment={canChooseEnvironment}
           sending={creating || Boolean(activeSessionId && !detailQuery.data)}
