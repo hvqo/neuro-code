@@ -10,6 +10,7 @@ from neuro_code.interfaces.server.routes.sessions import register_session_routes
 from neuro_code.interfaces.server.routes.settings import register_settings_routes
 from neuro_code.interfaces.server.routes.trace import register_trace_routes
 from neuro_code.interfaces.server.routes.workspace import register_workspace_routes
+from neuro_code.interfaces.server.routes.worktrees import register_worktree_routes
 
 
 def register_rest_routes(app: web.Application) -> None:
@@ -18,6 +19,7 @@ def register_rest_routes(app: web.Application) -> None:
     register_health_routes(app)
     register_session_routes(app)
     register_workspace_routes(app)
+    register_worktree_routes(app)
     register_provider_routes(app)
     register_settings_routes(app)
     register_trace_routes(app)

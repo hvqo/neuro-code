@@ -42,6 +42,8 @@ class SessionStore(Protocol):
         context_affinity: str | None = None,
         sandbox_profile: SandboxProfile = SandboxProfile.OFF,
         project_id: str | None = None,
+        *,
+        alias: tuple[str, str] | None = None,
     ) -> str: ...
 
     async def import_session(self, snapshot: SessionSnapshot) -> str: ...
@@ -273,6 +275,8 @@ class SessionStore(Protocol):
     ) -> list[SubagentLink]: ...
 
     async def load_events(self, session_id: str) -> list[dict[str, Any]]: ...
+
+    async def session_aliases(self, namespace: str) -> dict[str, str]: ...
 
     async def bind_session_alias(
         self,

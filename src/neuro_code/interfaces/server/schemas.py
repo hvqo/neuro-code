@@ -112,7 +112,40 @@ class UpdateProjectRequest(_StrictRequestModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+WorktreeStateName = Literal["creating", "ready", "removing", "removed", "orphaned", "failed"]
+WorktreeIdentifier = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,127}$")]
+GitRef = Annotated[str, Field(min_length=1, max_length=512)]
+
+
+class CreateWorktreeRequest(_StrictRequestModel):
+    branch: GitRef | None = None
+    base_revision: GitRef | None = None
+    label: str | None = Field(default=None, max_length=200)
+
+
+class WorktreeSummarySchema(_ResponseModel):
+    worktree_id: str
+    path: str
+    branch: str | None
+    head_sha: str
+    state: WorktreeStateName
+    is_dirty: bool
+    changed_files: int
+    session_id: str | None
+    created_at: str
+
+
+class WorktreeListResponse(_ResponseModel):
+    git_available: bool
+    worktrees: list[WorktreeSummarySchema]
+
+
 class SessionSummarySchema(_ResponseModel):
+    execution_mode: Literal["local", "worktree"] = "local"
+    worktree_id: str | None = None
+    worktree_branch: str | None = None
+    worktree_path: str | None = None
+    worktree_state: WorktreeStateName | None = None
     id: str
     cwd: str
     provider: str
@@ -132,6 +165,10 @@ class SessionListResponse(_ResponseModel):
 
 
 class CreateSessionRequest(_StrictRequestModel):
+    execution_mode: Literal["local", "worktree"] = "local"
+    worktree_id: WorktreeIdentifier | None = None
+    branch_name: GitRef | None = None
+    base_revision: GitRef | None = None
     project_id: str | None = None
     title: str | None = Field(default=None, max_length=200)
 
@@ -800,6 +837,8 @@ CLIENT_COMMAND_ADAPTER: TypeAdapter[ClientCommand] = TypeAdapter(ClientCommand)
 
 
 class CreateTerminalRequest(_StrictRequestModel):
+    session_id: str | None = Field(default=None, min_length=1, max_length=256)
+    worktree_id: WorktreeIdentifier | None = None
     command: str | None = Field(default=None, min_length=1, max_length=512)
     args: list[str] = Field(default_factory=list)
     cwd: str = Field(default=".", min_length=1, max_length=4096)
@@ -896,6 +935,9 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         ProjectListResponse,
         CreateProjectRequest,
         UpdateProjectRequest,
+        CreateWorktreeRequest,
+        WorktreeSummarySchema,
+        WorktreeListResponse,
         SessionSummarySchema,
         SessionListResponse,
         CreateSessionRequest,

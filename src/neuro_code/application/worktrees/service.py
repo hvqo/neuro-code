@@ -1,14 +1,14 @@
 """Application service for isolated, locally managed Git worktrees.
 
 The service owns lifecycle intent and ownership proof.  It never treats a
-directory name as authority, never copies dirty source state, and never uses
-force removal.  Git and SQLite are reconciled explicitly after uncertain
+directory name as authority, never copies dirty source state, and only discards dirty files
+on an explicit force request.  Git and SQLite are reconciled explicitly after uncertain
 boundaries rather than presented as one atomic transaction.
 
 隔离且由本地应用管理的 Git worktree 应用服务.
 
 该服务拥有生命周期 intent 和 ownership proof.它从不把目录名当作 authority,不复制
-源工作区 dirty state,也不使用强制删除.在不确定边界后显式 reconciliation Git 与
+源工作区 dirty state,仅在明确授权时丢弃未提交改动.在不确定边界后显式 reconciliation Git 与
 SQLite,而不是把二者伪装成一个原子事务.
 """
 
@@ -59,7 +59,13 @@ def _record_matches_snapshot(record: GitWorktreeRecord, snapshot: WorktreeSnapsh
     expected_branch = None if snapshot.branch is None else f"refs/heads/{snapshot.branch}"
     return (
         record.path == snapshot.canonical_path
-        and record.head_sha == snapshot.base_commit_sha
+        and (
+            record.head_sha == snapshot.base_commit_sha
+            or (
+                snapshot.state is WorktreeState.READY
+                and snapshot.kind is WorktreeKind.MANAGED_BRANCH
+            )
+        )
         and record.detached is (snapshot.kind is WorktreeKind.DETACHED)
         and record.branch == expected_branch
     )
@@ -106,7 +112,12 @@ class WorktreeApplicationService:
     ) -> None:
         self._git = git
         self._store = store
-        self._managed_root = managed_root.expanduser().resolve(strict=False)
+        requested_root = managed_root.expanduser().absolute()
+        self._managed_root = requested_root.resolve(strict=False)
+        # On Windows a concurrent SQLite initializer can create the parent during
+        # non-strict resolution. Retry a changed drive prefix before handing it to Git.
+        if self._managed_root.drive != requested_root.drive:
+            self._managed_root = requested_root.resolve(strict=False)
         self._clock = clock
         self._id_factory = id_factory
         self._initialized = False
@@ -270,7 +281,15 @@ class WorktreeApplicationService:
     async def inspect(self, worktree_id: str, /) -> WorktreeSnapshot:
         self._require_initialized()
         identifier = WorktreeId(worktree_id)
-        await self.reconcile_managed_worktrees(worktree_id=identifier)
+        reconciled = await self.reconcile_managed_worktrees(worktree_id=identifier)
+        if reconciled:
+            return reconciled[0]
+        return await self.record(identifier.value)
+
+    async def record(self, worktree_id: str, /) -> WorktreeSnapshot:
+        """Read durable metadata without accessing a repository or granting a workspace."""
+        self._require_initialized()
+        identifier = WorktreeId(worktree_id)
         snapshot = await self._store.get(identifier.value)
         if snapshot is None:
             raise WorktreeError(
@@ -318,9 +337,11 @@ class WorktreeApplicationService:
             )
         lock = await self._repository_lock(snapshot.repository.repository_id)
         async with lock:
-            return await self._remove_locked(request.worktree_id)
+            return await self._remove_locked(request.worktree_id, force=request.force)
 
-    async def _remove_locked(self, worktree_id: WorktreeId) -> WorktreeSnapshot:
+    async def _remove_locked(
+        self, worktree_id: WorktreeId, *, force: bool = False
+    ) -> WorktreeSnapshot:
         snapshot = await self._store.get(worktree_id.value)
         if snapshot is None or snapshot.ownership is not WorktreeOwnership.MANAGED:
             raise WorktreeError(
@@ -349,12 +370,25 @@ class WorktreeApplicationService:
                 kind=WorktreeFailureKind.IDENTITY_MISMATCH,
             )
         status = await self._git.inspect_status(snapshot.canonical_path)
-        if status.locked:
+        if status.locked or actual.locked:
             await self._transition(snapshot, replace(snapshot, status=status))
             raise WorktreeError(
                 "locked worktree cannot be removed automatically", kind=WorktreeFailureKind.LOCKED
             )
-        if status.dirty:
+        if force:
+            # An unrelated repository can replace a missing checkout at the same path.
+            linked = await self._git.repository_identity(snapshot.canonical_path)
+            if (
+                linked.common_dir != repository.common_dir
+                or linked.source_worktree != snapshot.canonical_path
+                or status.branch != snapshot.branch
+                or actual.head_sha != linked.head_sha
+            ):
+                raise WorktreeError(
+                    "Worktree identity changed before removal",
+                    kind=WorktreeFailureKind.IDENTITY_MISMATCH,
+                )
+        if status.dirty and not force:
             await self._transition(snapshot, replace(snapshot, status=status))
             raise WorktreeError(
                 "dirty worktree refuses non-force removal", kind=WorktreeFailureKind.DIRTY
@@ -362,7 +396,9 @@ class WorktreeApplicationService:
         removing = replace(snapshot, state=WorktreeState.REMOVING, status=status)
         removing = await self._transition(snapshot, removing)
         try:
-            await self._git.remove_worktree(repository.source_worktree, snapshot.canonical_path)
+            await self._git.remove_worktree(
+                repository.source_worktree, snapshot.canonical_path, force=force and status.dirty
+            )
         except WorktreeError:
             await self._transition(removing, replace(removing, state=WorktreeState.FAILED))
             raise
@@ -383,11 +419,11 @@ class WorktreeApplicationService:
         worktree_id: WorktreeId | None = None,
     ) -> tuple[WorktreeSnapshot, ...]:
         self._require_initialized()
-        snapshots = await self._store.list(include_removed=False)
-        if worktree_id is not None:
-            snapshots = tuple(
-                snapshot for snapshot in snapshots if snapshot.worktree_id == worktree_id
-            )
+        if worktree_id is None:
+            snapshots = await self._store.list(include_removed=False)
+        else:
+            single = await self._store.get(worktree_id.value)
+            snapshots = (single,) if single is not None else ()
         reconciled: list[WorktreeSnapshot] = []
         for snapshot in snapshots:
             lock = await self._repository_lock(snapshot.repository.repository_id)
@@ -437,7 +473,7 @@ class WorktreeApplicationService:
                 else WorktreeState.ORPHANED
             )
             return replace(snapshot, state=state, status=None)
-        if not _record_matches_snapshot(actual, snapshot):
+        if actual.prunable or not _record_matches_snapshot(actual, snapshot):
             return replace(
                 snapshot, state=WorktreeState.ORPHANED, status=_status_from_record(actual)
             )
@@ -489,8 +525,12 @@ class WorktreeApplicationService:
             if repository_root.exists() and repository_root.is_symlink():
                 raise OSError("managed repository root is a symlink")
             repository_root.mkdir(parents=True, exist_ok=True)
-            target = (repository_root / worktree_id.value).resolve(strict=False)
-            if target.parent != repository_root.resolve(strict=False):
+            target = repository_root / worktree_id.value
+            if (
+                repository_root.resolve(strict=True) != repository_root
+                or target.is_symlink()
+                or target.is_junction()
+            ):
                 raise OSError("managed worktree path escaped its owner root")
             return target
         except (OSError, RuntimeError) as error:

@@ -91,6 +91,7 @@ from neuro_code.interfaces.server.schemas import (
     WebFetchModeName,
     WebSearchModeName,
 )
+from neuro_code.interfaces.server.worktrees import DesktopWorktrees
 from neuro_code.shared.async_utils import run_blocking
 from neuro_code.shared.errors import ConfigurationError, TerminalError
 
@@ -132,7 +133,10 @@ class BootstrapServerBackend:
         self._desktop_prefs_path = self._config.state_dir / _DESKTOP_PREFS_FILENAME
         self._desktop_prefs_lock = asyncio.Lock()
         self._permission_rules_lock = asyncio.Lock()
-        self._terminals: LocalInteractiveTerminalManager | None = None
+        self.worktrees = DesktopWorktrees(
+            application.create_worktree_service(), application.store, self._config.cwd
+        )
+        self._terminals: dict[Path, LocalInteractiveTerminalManager] = {}
         self._terminal_lock = asyncio.Lock()
 
         # Load persisted desktop-specific overrides (font scale, terminal toggle, memory toggle)
@@ -581,11 +585,7 @@ class BootstrapServerBackend:
                 self._config = override_sandbox(self._config, parsed_sandbox)
                 self._application.config = self._config
                 needs_reset = True
-                async with self._terminal_lock:
-                    if self._terminals is not None:
-                        with contextlib.suppress(BaseException):
-                            await self._terminals.shutdown()
-                        self._terminals = None
+                await self.close_terminals()
             desktop_updates["sandbox_profile"] = parsed_sandbox.value
 
         if font_scale is not None:
@@ -756,8 +756,9 @@ class BootstrapServerBackend:
         persisted_rules = await run_blocking(
             lambda: PermissionRuleStore(self._permission_rules_path()).load()
         )
+        root = await self.worktrees.session_root(session_id) if session_id else self.workspace_root
         binding = await self._application.create_binding(
-            config=self._config,
+            config=replace(self._config, cwd=root),
             resume_id=session_id,
             approver=approver,
             user_interaction=user_interaction,
@@ -807,9 +808,10 @@ class BootstrapServerBackend:
         binding: ConversationBinding | None,
     ) -> SessionDiffResponse:
         del binding
+        root = await self.worktrees.session_root(session_id)
         try:
             inspection = await self._git_inspection.inspect(
-                self._config.cwd,
+                root,
                 GitInspectionView.ALL,
             )
         except Exception:
@@ -851,10 +853,10 @@ class BootstrapServerBackend:
             scan_limited=inspection.completeness.value != "complete",
         )
 
-    async def _ensure_terminal_manager(self) -> LocalInteractiveTerminalManager:
+    async def _ensure_terminal_manager(self, root: Path) -> LocalInteractiveTerminalManager:
         async with self._terminal_lock:
-            if self._terminals is not None:
-                return self._terminals
+            if root in self._terminals:
+                return self._terminals[root]
             # Preserve any explicit deny rules from process settings; otherwise
             # allow authenticated user-initiated desktop terminals inside the
             # configured workspace and OS sandbox boundary.
@@ -869,20 +871,23 @@ class BootstrapServerBackend:
                     PermissionRule(PermissionEffect.ALLOW, "create_terminal"),
                 )
             )
-            sandbox = self._application.create_local_process_sandbox(config=self._config)
-            self._terminals = LocalInteractiveTerminalManager(
-                workspace=self._config.cwd,
+            sandbox = self._application.create_local_process_sandbox(
+                config=replace(self._config, cwd=root)
+            )
+            self._terminals[root] = LocalInteractiveTerminalManager(
+                workspace=root,
                 workspace_path_resolver=FilesystemWorkspacePathResolver(),
                 permissions=permissions,
                 sandbox_profile=self._config.sandbox_profile,
                 local_process_sandbox=sandbox,
                 protected_environment_variables=self._config.protected_environment_variables,
             )
-            return self._terminals
+            return self._terminals[root]
 
     async def create_terminal_session(
         self,
         *,
+        root: Path,
         command: str | None,
         args: Sequence[str],
         cwd: str,
@@ -891,7 +896,7 @@ class BootstrapServerBackend:
     ) -> InteractiveTerminalSession:
         if not self._interactive_terminal_enabled:
             raise TerminalError("interactive terminal is disabled in settings")
-        manager = await self._ensure_terminal_manager()
+        manager = await self._ensure_terminal_manager(root)
         if command is None:
             executable, default_args = _default_shell_argv()
             argv_args: Sequence[str] = (*default_args, *args)
@@ -912,19 +917,22 @@ class BootstrapServerBackend:
         self,
         terminal_id: str,
     ) -> InteractiveTerminalSession | None:
-        if self._terminals is None:
-            return None
-        try:
-            return await self._terminals.get_session(terminal_id)
-        except TerminalError:
-            return None
+        for manager in tuple(self._terminals.values()):
+            with contextlib.suppress(TerminalError):
+                session = await manager.get_session(terminal_id)
+                if session is not None:
+                    return session
+        return None
+
+    async def close_terminals(self, root: Path | None = None) -> None:
+        async with self._terminal_lock:
+            for path in tuple(self._terminals):
+                if root is None or root == path:
+                    await self._terminals.pop(path).shutdown()
 
     async def close(self) -> None:
-        if self._terminals is not None:
-            try:
-                await self._terminals.shutdown()
-            finally:
-                self._terminals = None
+        with contextlib.suppress(TerminalError):
+            await self.close_terminals()
         await self._application.close()
 
 

@@ -579,6 +579,43 @@
     "CreateSessionRequest": {
       "additionalProperties": false,
       "properties": {
+        "base_revision": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Revision"
+        },
+        "branch_name": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch Name"
+        },
+        "execution_mode": {
+          "default": "local",
+          "enum": [
+            "local",
+            "worktree"
+          ],
+          "title": "Execution Mode",
+          "type": "string"
+        },
         "project_id": {
           "anyOf": [
             {
@@ -603,6 +640,19 @@
           ],
           "default": null,
           "title": "Title"
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Id"
         }
       },
       "title": "CreateSessionRequest",
@@ -664,9 +714,84 @@
           "minimum": 1,
           "title": "Rows",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Id"
         }
       },
       "title": "CreateTerminalRequest",
+      "type": "object"
+    },
+    "CreateWorktreeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "base_revision": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Revision"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        }
+      },
+      "title": "CreateWorktreeRequest",
       "type": "object"
     },
     "ErrorEventPayload": {
@@ -2118,6 +2243,15 @@
           "title": "Cwd",
           "type": "string"
         },
+        "execution_mode": {
+          "default": "local",
+          "enum": [
+            "local",
+            "worktree"
+          ],
+          "title": "Execution Mode",
+          "type": "string"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -2181,6 +2315,62 @@
         "updated_at": {
           "title": "Updated At",
           "type": "string"
+        },
+        "worktree_branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Branch"
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Id"
+        },
+        "worktree_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Path"
+        },
+        "worktree_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "creating",
+                "ready",
+                "removing",
+                "removed",
+                "orphaned",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree State"
         }
       },
       "required": [
@@ -4366,6 +4556,102 @@
       ],
       "title": "WorkspaceUndoStatePayload",
       "type": "object"
+    },
+    "WorktreeListResponse": {
+      "properties": {
+        "git_available": {
+          "title": "Git Available",
+          "type": "boolean"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/WorktreeSummarySchema"
+          },
+          "title": "Worktrees",
+          "type": "array"
+        }
+      },
+      "required": [
+        "git_available",
+        "worktrees"
+      ],
+      "title": "WorktreeListResponse",
+      "type": "object"
+    },
+    "WorktreeSummarySchema": {
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Branch"
+        },
+        "changed_files": {
+          "title": "Changed Files",
+          "type": "integer"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "head_sha": {
+          "title": "Head Sha",
+          "type": "string"
+        },
+        "is_dirty": {
+          "title": "Is Dirty",
+          "type": "boolean"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Session Id"
+        },
+        "state": {
+          "enum": [
+            "creating",
+            "ready",
+            "removing",
+            "removed",
+            "orphaned",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "worktree_id": {
+          "title": "Worktree Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree_id",
+        "path",
+        "branch",
+        "head_sha",
+        "state",
+        "is_dirty",
+        "changed_files",
+        "session_id",
+        "created_at"
+      ],
+      "title": "WorktreeSummarySchema",
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4387,6 +4673,7 @@
     "CreateSessionRequest",
     "CreateSessionResponse",
     "CreateTerminalRequest",
+    "CreateWorktreeRequest",
     "ErrorEventPayload",
     "ErrorResponse",
     "ExtensionsResponse",
@@ -4465,7 +4752,9 @@
     "UserInputResolvedPayload",
     "UserInputResponseCommand",
     "WorkspaceMetadataResponse",
-    "WorkspaceUndoStatePayload"
+    "WorkspaceUndoStatePayload",
+    "WorktreeListResponse",
+    "WorktreeSummarySchema"
   ],
   "exported_unions": [
     "ClientCommand",
@@ -4520,6 +4809,9 @@
     },
     "CreateTerminalRequest": {
       "$ref": "#/$defs/CreateTerminalRequest"
+    },
+    "CreateWorktreeRequest": {
+      "$ref": "#/$defs/CreateWorktreeRequest"
     },
     "ErrorEventPayload": {
       "$ref": "#/$defs/ErrorEventPayload"
@@ -4763,6 +5055,12 @@
     },
     "WorkspaceUndoStatePayload": {
       "$ref": "#/$defs/WorkspaceUndoStatePayload"
+    },
+    "WorktreeListResponse": {
+      "$ref": "#/$defs/WorktreeListResponse"
+    },
+    "WorktreeSummarySchema": {
+      "$ref": "#/$defs/WorktreeSummarySchema"
     }
   },
   "title": "NeuroCodeDesktopServerContracts",

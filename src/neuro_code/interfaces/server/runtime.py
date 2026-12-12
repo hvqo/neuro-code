@@ -32,6 +32,7 @@ from neuro_code.application.ports.user_interaction import (
     UserInputResponse,
     UserInteractionPort,
 )
+from neuro_code.application.ports.worktree import WorktreeError
 from neuro_code.application.sessions.attachments import (
     AttachmentError,
     build_attachments,
@@ -100,6 +101,7 @@ from neuro_code.interfaces.server.schemas import (
     WebSearchModeName,
     WorkspaceUndoStatePayload,
 )
+from neuro_code.interfaces.server.worktrees import DesktopWorktrees
 from neuro_code.shared.errors import ConfigurationError, NeuroCodeError
 from neuro_code.shared.syntax_theme import SyntaxTheme
 from neuro_code.shared.ui_language import UiLanguage
@@ -201,9 +203,15 @@ class ServerBackend(Protocol):
         binding: ConversationBinding | None,
     ) -> SessionDiffResponse: ...
 
+    @property
+    def worktrees(self) -> DesktopWorktrees: ...
+
+    async def close_terminals(self, root: Path | None = None) -> None: ...
+
     async def create_terminal_session(
         self,
         *,
+        root: Path,
         command: str | None,
         args: Sequence[str],
         cwd: str,
@@ -265,6 +273,7 @@ class SessionController:
         self._runtime = runtime
         self._binding: ConversationBinding | None = None
         self._binding_lock = asyncio.Lock()
+        self.maintenance = asyncio.Lock()
         self._subscribers: set[web.WebSocketResponse] = set()
         self._seq = 0
         self._active_turn: asyncio.Task[None] | None = None
@@ -298,6 +307,7 @@ class SessionController:
     async def ensure_binding(self) -> ConversationBinding:
         async with self._binding_lock:
             if self._binding is not None:
+                await self._runtime.backend.worktrees.session_root(self.session_id)
                 return self._binding
             mode, effort = await self._runtime.effective_modes()
             binding = await self._runtime.backend.open_session_binding(
@@ -534,7 +544,7 @@ class SessionController:
         attachment_paths: Sequence[str] = (),
         reply_ws: web.WebSocketResponse | None = None,
     ) -> bool:
-        if self.has_active_turn:
+        if self.has_active_turn or self.maintenance.locked():
             payload = ErrorEventPayload(
                 code="turn_in_progress",
                 message="a turn is already running for this session",
@@ -549,13 +559,13 @@ class SessionController:
             if attachment_paths:
                 attachments = build_attachments(
                     attachment_paths,
-                    workspace=self._runtime.backend.workspace_root,
+                    workspace=await self._runtime.backend.worktrees.session_root(self.session_id),
                 )
                 prompt_text, content_parts = compose_turn_input(text, attachments)
             else:
                 prompt_text = text
                 content_parts = ()
-        except AttachmentError as error:
+        except (AttachmentError, WorktreeError) as error:
             payload = ErrorEventPayload(
                 code="invalid_attachment",
                 message=sanitize_error_message(
@@ -569,6 +579,11 @@ class SessionController:
                 await self.broadcast(ServerEventType.ERROR, payload)
             return False
 
+        if self.maintenance.locked() or self.has_active_turn:
+            await self.broadcast(
+                ServerEventType.ERROR, {"code": "turn_in_progress", "message": "Session busy"}
+            )
+            return False
         self._active_turn = asyncio.create_task(
             self._run_turn(prompt_text, content_parts=content_parts),
             name=f"desktop-turn-{self.session_id}",
@@ -662,7 +677,7 @@ class SessionController:
                 TurnCancelledPayload(reason="cancelled by client").model_dump(mode="json"),
             )
             raise
-        except NeuroCodeError as error:
+        except (NeuroCodeError, WorktreeError) as error:
             self.trace.end_turn("failed")
             self._active_turn = None
             await self._fail_closed_pending(reason="turn failed")
@@ -685,7 +700,8 @@ class SessionController:
                 ).model_dump(mode="json"),
             )
         finally:
-            self._active_turn = None
+            if self._active_turn is asyncio.current_task():
+                self._active_turn = None
 
     async def _fail_closed_pending(self, *, reason: str) -> None:
         approvals = list(self._pending_approvals.values())
@@ -1223,7 +1239,20 @@ class DesktopServerRuntime:
                 await controller.reset_binding()
         return result
 
-    async def undo_state_for_session(self, session_id: str) -> UndoStateResponse:
+    async def undo_state_for_session(
+        self, session_id: str, *, worktree_state: str | None = None
+    ) -> UndoStateResponse:
+        if worktree_state is None:
+            identifier = (await self.backend.worktrees.aliases()).get(session_id)
+            if identifier:
+                worktree_state = (await self.backend.worktrees.inspect(identifier)).state.value
+        if worktree_state and worktree_state != "ready":
+            return UndoStateResponse(
+                session_id=session_id,
+                state="unavailable",
+                available=False,
+                reason=f"worktree_{worktree_state}",
+            )
         latest = await self.backend.latest_undo_state(session_id)
         if latest is None:
             return UndoStateResponse(

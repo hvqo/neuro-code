@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+from contextlib import nullcontext
 
 from aiohttp import WSMsgType, web
 from pydantic import ValidationError
@@ -31,7 +32,7 @@ from neuro_code.interfaces.server.schemas import (
     TerminalSessionResponse,
     TerminalSignalCommand,
 )
-from neuro_code.shared.errors import TerminalError
+from neuro_code.shared.errors import ConfigurationError, TerminalError, ToolError
 from neuro_code.shared.redaction import redact_sensitive_text
 
 
@@ -47,13 +48,30 @@ async def create_terminal_handler(request: web.Request) -> web.Response:
 
     runtime = get_runtime(request)
     body = await parse_json_body(request, CreateTerminalRequest, allow_empty=True)
-    session = await runtime.backend.create_terminal_session(
-        command=body.command,
-        args=body.args,
-        cwd=body.cwd,
-        columns=body.columns,
-        rows=body.rows,
+    if body.session_id and body.worktree_id:
+        raise ConfigurationError("Specify session_id or worktree_id, not both")
+    trees = runtime.backend.worktrees
+    identifier = (
+        (await trees.aliases()).get(body.session_id) if body.session_id else body.worktree_id
     )
+    async with trees.lock(identifier) if identifier else nullcontext():
+        if body.session_id:
+            root = await trees.session_root(body.session_id)
+        elif identifier:
+            root = await trees.root(identifier)
+        else:
+            root = runtime.backend.workspace_root
+        try:
+            session = await runtime.backend.create_terminal_session(
+                root=root,
+                command=body.command,
+                args=body.args,
+                cwd=body.cwd,
+                columns=body.columns,
+                rows=body.rows,
+            )
+        except ToolError as error:
+            raise TerminalError("Invalid terminal workspace path") from error
     return json_model_response(
         TerminalSessionResponse(
             terminal_id=session.session_id,

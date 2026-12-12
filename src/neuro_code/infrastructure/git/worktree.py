@@ -796,14 +796,16 @@ class LocalGitWorktreeAdapter:
             prunable=record.prunable,
         )
 
-    async def remove_worktree(self, repository_path: Path, target_path: Path, /) -> None:
+    async def remove_worktree(
+        self, repository_path: Path, target_path: Path, /, *, force: bool = False
+    ) -> None:
         if not target_path.is_absolute():
             raise WorktreeError(
                 "worktree target path must be absolute", kind=WorktreeFailureKind.PATH_CONFLICT
             )
         await self._run_git(
             repository_path,
-            ("worktree", "remove", "--", str(target_path)),
+            ("worktree", "remove", *(("--force",) if force else ()), "--", str(target_path)),
             failure_kind=WorktreeFailureKind.COMMAND_FAILED,
         )
 

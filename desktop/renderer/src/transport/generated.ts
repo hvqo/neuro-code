@@ -73,6 +73,7 @@ export interface NeuroCodeDesktopServerContracts {
   CreateSessionRequest?: CreateSessionRequest;
   CreateSessionResponse?: CreateSessionResponse;
   CreateTerminalRequest?: CreateTerminalRequest;
+  CreateWorktreeRequest?: CreateWorktreeRequest;
   ErrorEventPayload?: ErrorEventPayload;
   ErrorResponse?: ErrorResponse;
   ExtensionsResponse?: ExtensionsResponse;
@@ -154,6 +155,8 @@ export interface NeuroCodeDesktopServerContracts {
   UserInputResponseCommand?: UserInputResponseCommand;
   WorkspaceMetadataResponse?: WorkspaceMetadataResponse;
   WorkspaceUndoStatePayload?: WorkspaceUndoStatePayload;
+  WorktreeListResponse?: WorktreeListResponse;
+  WorktreeSummarySchema?: WorktreeSummarySchema;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -327,8 +330,12 @@ export interface CreateProviderRequest {
  * via the `definition` "CreateSessionRequest".
  */
 export interface CreateSessionRequest {
+  base_revision?: string | null;
+  branch_name?: string | null;
+  execution_mode?: 'local' | 'worktree';
   project_id?: string | null;
   title?: string | null;
+  worktree_id?: string | null;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -346,6 +353,7 @@ export interface SessionSummarySchema {
   context_affinity?: string | null;
   created_at: string;
   cwd: string;
+  execution_mode?: 'local' | 'worktree';
   id: string;
   model: string;
   project_id?: string | null;
@@ -354,6 +362,10 @@ export interface SessionSummarySchema {
   snippet?: string | null;
   title?: string | null;
   updated_at: string;
+  worktree_branch?: string | null;
+  worktree_id?: string | null;
+  worktree_path?: string | null;
+  worktree_state?: ('creating' | 'ready' | 'removing' | 'removed' | 'orphaned' | 'failed') | null;
   [k: string]: unknown;
 }
 /**
@@ -366,6 +378,17 @@ export interface CreateTerminalRequest {
   command?: string | null;
   cwd?: string;
   rows?: number;
+  session_id?: string | null;
+  worktree_id?: string | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CreateWorktreeRequest".
+ */
+export interface CreateWorktreeRequest {
+  base_revision?: string | null;
+  branch?: string | null;
+  label?: string | null;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -1286,5 +1309,30 @@ export interface WorkspaceUndoStatePayload {
   reason?: string | null;
   state: 'available' | 'rolling_back' | 'unavailable' | 'rolled_back';
   turn_id?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "WorktreeListResponse".
+ */
+export interface WorktreeListResponse {
+  git_available: boolean;
+  worktrees: WorktreeSummarySchema[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "WorktreeSummarySchema".
+ */
+export interface WorktreeSummarySchema {
+  branch: string | null;
+  changed_files: number;
+  created_at: string;
+  head_sha: string;
+  is_dirty: boolean;
+  path: string;
+  session_id: string | null;
+  state: 'creating' | 'ready' | 'removing' | 'removed' | 'orphaned' | 'failed';
+  worktree_id: string;
   [k: string]: unknown;
 }

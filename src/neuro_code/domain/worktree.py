@@ -234,7 +234,7 @@ class WorktreeCreateRequest:
 
 @dataclass(frozen=True, slots=True)
 class WorktreeRemoveRequest:
-    """Explicit non-force removal request.
+    """Explicit removal request. Discarding dirty files requires separate consent.
 
     Branches are intentionally retained.  Branch deletion is a separate future
     capability so removing a worktree cannot erase a worker's unintegrated ref.
@@ -242,10 +242,13 @@ class WorktreeRemoveRequest:
 
     worktree_id: WorktreeId
     delete_branch: bool = False
+    force: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.worktree_id, WorktreeId):
             raise TypeError("worktree id must be canonical")
+        if not isinstance(self.force, bool):
+            raise TypeError("force flag must be boolean")
         if not isinstance(self.delete_branch, bool):
             raise TypeError("delete branch flag must be boolean")
         if self.delete_branch:

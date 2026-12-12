@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 from aiohttp.typedefs import Handler, Middleware
 
+from neuro_code.application.ports.worktree import WorktreeError, WorktreeFailureKind
 from neuro_code.interfaces.server.schemas import ErrorResponse
 from neuro_code.shared.errors import (
     ConfigurationError,
@@ -376,6 +377,26 @@ def create_auth_middleware(
                     status=http_error.status,
                     code="http_error",
                     message=http_error.reason or "request failed",
+                    redaction_values=_redactions(),
+                ),
+                origin,
+            )
+        except WorktreeError as error:
+            status = 409
+            if error.kind is WorktreeFailureKind.UNMANAGED:
+                status = 404
+            elif error.kind in {
+                WorktreeFailureKind.INVALID_REF,
+                WorktreeFailureKind.INVALID_REVISION,
+                WorktreeFailureKind.NOT_REPOSITORY,
+                WorktreeFailureKind.NOT_AVAILABLE,
+            }:
+                status = 400
+            return _apply_cors(
+                json_error_response(
+                    status=status,
+                    code=f"worktree_{error.kind.value}",
+                    message=str(error),
                     redaction_values=_redactions(),
                 ),
                 origin,

@@ -131,15 +131,16 @@ async def session_undo_execute_handler(request: web.Request) -> web.Response:
     runtime = get_runtime(request)
     session_id = request.match_info["session_id"]
     controller = await runtime.get_session_controller(session_id)
-    if controller.has_active_turn:
-        return json_error_response(
-            status=409,
-            code="turn_in_progress",
-            message="cannot undo workspace changes while a turn is running",
-            redaction_values=runtime.redaction_values(),
-        )
-    binding = await controller.ensure_binding()
-    result = await binding.runner.undo_workspace()
+    async with controller.maintenance:
+        if controller.has_active_turn:
+            return json_error_response(
+                status=409,
+                code="turn_in_progress",
+                message="cannot undo workspace changes while a turn is running",
+                redaction_values=runtime.redaction_values(),
+            )
+        binding = await controller.ensure_binding()
+        result = await binding.runner.undo_workspace()
     latest = await runtime.backend.latest_undo_state(session_id)
     checkpoint_id = (
         str(latest.checkpoint_id)
