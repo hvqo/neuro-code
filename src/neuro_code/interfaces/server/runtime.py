@@ -13,6 +13,7 @@ from typing import Any, Literal, Protocol, cast
 
 from aiohttp import web
 
+from neuro_code.application.checkpoints.turn_undo import TurnWorkspaceCheckpointCoordinator
 from neuro_code.application.permissions.contracts import (
     PermissionApproval,
     PermissionRequest,
@@ -209,6 +210,8 @@ class ServerBackend(Protocol):
         interaction_mode: InteractionMode,
         reasoning_effort: ReasoningEffort,
     ) -> ConversationBinding: ...
+
+    async def checkpoints(self, session_id: str) -> TurnWorkspaceCheckpointCoordinator: ...
 
     async def latest_undo_state(self, session_id: str) -> WorkspaceUndoAssociation | None: ...
 

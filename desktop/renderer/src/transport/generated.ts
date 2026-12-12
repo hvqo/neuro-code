@@ -61,6 +61,8 @@ export interface NeuroCodeDesktopServerContracts {
   ApprovalResolvedPayload?: ApprovalResolvedPayload;
   ApprovalResponseCommand?: ApprovalResponseCommand;
   CancelClientCommand?: CancelClientCommand;
+  CheckpointListResponse?: CheckpointListResponse;
+  CheckpointSchema?: CheckpointSchema;
   ClientCommand?: ClientCommand;
   CompactSessionResponse?: CompactSessionResponse;
   CompactionCompletedPayload?: CompactionCompletedPayload;
@@ -109,6 +111,8 @@ export interface NeuroCodeDesktopServerContracts {
   ProviderProfileSchema?: ProviderProfileSchema;
   ProviderTestResponse?: ProviderTestResponse;
   ReasoningDeltaPayload?: ReasoningDeltaPayload;
+  RestoreCheckpointRequest?: RestoreCheckpointRequest;
+  RestoreCheckpointResponse?: RestoreCheckpointResponse;
   ServerEventEnvelope?: ServerEventEnvelope;
   ServerReadyEvent?: ServerReadyEvent;
   SessionDetailResponse?: SessionDetailResponse;
@@ -213,6 +217,32 @@ export interface ApprovalResponseCommand {
  */
 export interface CancelClientCommand {
   type?: 'cancel';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CheckpointListResponse".
+ */
+export interface CheckpointListResponse {
+  checkpoints: CheckpointSchema[];
+  session_id: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CheckpointSchema".
+ */
+export interface CheckpointSchema {
+  affected_turns: number;
+  available: boolean;
+  changed_files: string[];
+  checkpoint_id: string;
+  created_at: string;
+  is_latest: boolean;
+  prompt_preview: string;
+  turn_id: string;
+  unavailable_reason: string | null;
+  user_ordinal: number | null;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -816,6 +846,41 @@ export interface ReasoningDeltaPayload {
   [k: string]: unknown;
 }
 /**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "RestoreCheckpointRequest".
+ */
+export interface RestoreCheckpointRequest {
+  mode: 'code_only' | 'code_and_conversation';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "RestoreCheckpointResponse".
+ */
+export interface RestoreCheckpointResponse {
+  checkpoint_id: string;
+  mode: 'code_only' | 'code_and_conversation';
+  restored_files: string[];
+  restored_prompt: string | null;
+  rolled_back_turns: number;
+  session_id: string;
+  undo_state: UndoStateResponse;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "UndoStateResponse".
+ */
+export interface UndoStateResponse {
+  available: boolean;
+  checkpoint_id?: string | null;
+  reason?: string | null;
+  session_id: string;
+  state: 'available' | 'rolling_back' | 'unavailable' | 'rolled_back';
+  turn_id?: string | null;
+  updated_at?: string | null;
+  [k: string]: unknown;
+}
+/**
  * Canonical server-to-client WebSocket event envelope.
  *
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -892,20 +957,6 @@ export interface SessionToolCallSchema {
 export interface SessionPlanSchema {
   explanation?: string | null;
   steps: PlanStepSchema[];
-  [k: string]: unknown;
-}
-/**
- * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
- * via the `definition` "UndoStateResponse".
- */
-export interface UndoStateResponse {
-  available: boolean;
-  checkpoint_id?: string | null;
-  reason?: string | null;
-  session_id: string;
-  state: 'available' | 'rolling_back' | 'unavailable' | 'rolled_back';
-  turn_id?: string | null;
-  updated_at?: string | null;
   [k: string]: unknown;
 }
 /**

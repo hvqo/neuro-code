@@ -71,6 +71,8 @@ class WorkspaceUndoAssociation:
     verification_handoff_consumed: bool = False
     expected_current_fingerprint: CheckpointFingerprint | None = None
     rollback_attempt_id: RollbackAttemptId | None = None
+    item_boundary: int | None = None
+    changed_files: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _bounded(
@@ -88,6 +90,14 @@ class WorkspaceUndoAssociation:
         if self.updated_at.tzinfo is None:
             raise ValueError("workspace undo timestamp must be timezone-aware")
         object.__setattr__(self, "updated_at", self.updated_at.astimezone(UTC))
+        if self.item_boundary is not None and (
+            type(self.item_boundary) is not int or self.item_boundary < 0
+        ):
+            raise ValueError("invalid checkpoint item boundary")
+        if not isinstance(self.changed_files, tuple) or not all(
+            isinstance(path, str) and path for path in self.changed_files
+        ):
+            raise ValueError("invalid checkpoint file list")
         if self.checkpoint_id is not None and not isinstance(self.checkpoint_id, CheckpointId):
             raise TypeError("workspace undo checkpoint id must be canonical")
         if self.reason is not None and not isinstance(self.reason, WorkspaceUndoReason):
@@ -164,6 +174,10 @@ class WorkspaceUndoAssociation:
             data["expected_current_fingerprint"] = self.expected_current_fingerprint.value
         if self.rollback_attempt_id is not None:
             data["rollback_attempt_id"] = self.rollback_attempt_id.value
+        if self.item_boundary is not None:
+            data["item_boundary"] = self.item_boundary
+        if self.changed_files:
+            data["changed_files"] = list(self.changed_files)
         return data
 
     @classmethod
@@ -184,6 +198,9 @@ class WorkspaceUndoAssociation:
         consumed = data.get("verification_handoff_consumed", False)
         raw_expected = data.get("expected_current_fingerprint")
         raw_attempt = data.get("rollback_attempt_id")
+        files = data.get("changed_files", [])
+        if not isinstance(files, list):
+            raise ValueError("invalid checkpoint file list")
         if not isinstance(turn_id, str) or not isinstance(raw_state, str):
             raise ValueError("workspace undo event identity is malformed")
         if raw_checkpoint is not None and not isinstance(raw_checkpoint, str):
@@ -207,6 +224,8 @@ class WorkspaceUndoAssociation:
             reason=(WorkspaceUndoReason(raw_reason) if raw_reason is not None else None),
             verification_mutation_id=raw_mutation,
             verification_handoff_consumed=consumed,
+            item_boundary=data.get("item_boundary"),
+            changed_files=tuple(files),
             expected_current_fingerprint=(
                 CheckpointFingerprint(raw_expected) if raw_expected is not None else None
             ),

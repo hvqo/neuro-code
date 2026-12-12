@@ -1,7 +1,7 @@
 """Application owner for normal-turn workspace checkpoint and undo policy.
 
 This module coordinates the existing checkpoint application service with the
-normal tool pipeline.  It owns only the latest session association and its
+normal tool pipeline.  It folds session associations and their
 bounded policy; Git projection capture/restoration remains owned by
 ``WorkspaceCheckpointApplicationService``.
 """
@@ -15,6 +15,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from neuro_code.application.checkpoints.service import WorkspaceCheckpointApplicationService
+from neuro_code.application.checkpoints.timeline import (
+    CheckpointTimeline,
+    RestoreConflict,
+    build_timeline,
+    changed_paths,
+    restore_target,
+)
 from neuro_code.application.ports.background_tasks import BackgroundTaskManager
 from neuro_code.application.ports.checkpoints import (
     CheckpointFailureKind,
@@ -79,7 +86,7 @@ class WorkspaceVerificationHandoff:
 
 
 class _WorkspaceUndoLedger:
-    """Persist and load the latest undo projection through SessionStore events."""
+    """Read both the single-step projection and the ordered event history."""
 
     __slots__ = ("_store",)
 
@@ -87,8 +94,11 @@ class _WorkspaceUndoLedger:
         self._store = store
 
     async def latest(self, session_id: str) -> WorkspaceUndoAssociation | None:
-        latest: WorkspaceUndoAssociation | None = None
-        latest_sequence = -1
+        entries = await self.history(session_id)
+        return entries[-1] if entries else None
+
+    async def history(self, session_id: str) -> list[WorkspaceUndoAssociation]:
+        entries: list[tuple[int, WorkspaceUndoAssociation]] = []
         for raw in await self._store.load_events(session_id):
             if not isinstance(raw, Mapping):
                 raise WorkspaceUndoPreparationError("workspace undo durable event is malformed")
@@ -117,10 +127,14 @@ class _WorkspaceUndoLedger:
                 raise WorkspaceUndoPreparationError(
                     "workspace undo durable state is malformed"
                 ) from error
-            if latest is None or sequence > latest_sequence:
-                latest = candidate
-                latest_sequence = sequence
-        return latest
+            entries.append((sequence, candidate))
+        return [entry for _, entry in sorted(entries, key=lambda pair: pair[0])]
+
+    async def boundary(self, session_id: str) -> int | None:
+        # Legacy, event-only stores can still use single-step undo.
+        if not hasattr(self._store, "load_session_items"):
+            return None
+        return len(await self._store.load_session_items(session_id))
 
     async def append(
         self,
@@ -173,7 +187,7 @@ class _WorkspaceUndoLedger:
 
 
 class TurnWorkspaceCheckpointCoordinator:
-    """Coordinate one latest-only user undo target per durable session."""
+    """Coordinate one-shot undo and explicit historical restores."""
 
     __slots__ = (
         "_background_tasks",
@@ -185,6 +199,7 @@ class TurnWorkspaceCheckpointCoordinator:
         "_rollback_attempt_id_factory",
         "_source_grant",
         "_source_workspace",
+        "_store",
         "_terminals",
         "_turn_association",
         "_turn_key",
@@ -202,6 +217,7 @@ class TurnWorkspaceCheckpointCoordinator:
         rollback_attempt_id_factory: Callable[[], RollbackAttemptId] = RollbackAttemptId.new,
     ) -> None:
         self._checkpoint_service = checkpoint_service
+        self._store = store
         self._ledger = _WorkspaceUndoLedger(store)
         self._source_workspace = source_workspace.expanduser().resolve(strict=False)
         self._enabled = enabled
@@ -338,6 +354,7 @@ class TurnWorkspaceCheckpointCoordinator:
                 state=WorkspaceUndoState.AVAILABLE,
                 updated_at=datetime.now(UTC),
                 checkpoint_id=checkpoint.checkpoint_id,
+                item_boundary=await self._ledger.boundary(session_id),
             )
             try:
                 await self._ledger.append(association, event_sink=event_sink)
@@ -352,6 +369,37 @@ class TurnWorkspaceCheckpointCoordinator:
                     "workspace undo checkpoint state could not be persisted"
                 ) from error
             self._turn_association = association
+
+    async def timeline(self, session_id: str) -> CheckpointTimeline:
+        async with self._lock:
+            return await self._timeline(session_id)
+
+    async def _timeline(self, session_id: str) -> CheckpointTimeline:
+        sequence = await self._store.next_event_sequence(session_id)
+        history = await self._ledger.history(session_id)
+        return await build_timeline(
+            session_id, self._store, self._checkpoint_service, self._source_grant, history, sequence
+        )
+
+    async def restore_checkpoint(
+        self, session_id: str, checkpoint_id: str, *, truncate: bool
+    ) -> tuple[tuple[str, ...], int, str | None]:
+        async with self._lock:
+            timeline = await self._timeline(session_id)
+            if any(await binding_has_live_mutators(self._background_tasks, self._terminals)):
+                raise RestoreConflict("live_mutator")
+            result = await restore_target(
+                timeline,
+                checkpoint_id,
+                truncate,
+                self._store,
+                self._checkpoint_service,
+                self._source_grant,
+                self._rollback_attempt_id_factory,
+            )
+            self._turn_key = None
+            self._turn_association = None
+            return result
 
     async def undo(
         self,
@@ -487,8 +535,13 @@ class TurnWorkspaceCheckpointCoordinator:
                 grant = SourceWorkspaceCheckpointGrant.from_checkpoint(checkpoint)
                 projection = await self._checkpoint_service.inspect(grant)
                 expected = workspace_projection_fingerprint(grant, projection)
+                changes: tuple[str, ...] = ()
+                if association.item_boundary is not None:
+                    before = await self._checkpoint_service.load_projection(checkpoint_id)
+                    changes = changed_paths(before, projection)
                 sealed = replace(
                     association,
+                    changed_files=changes,
                     updated_at=datetime.now(UTC),
                     expected_current_fingerprint=expected,
                 )

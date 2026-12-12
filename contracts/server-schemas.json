@@ -158,6 +158,102 @@
       "title": "CancelClientCommand",
       "type": "object"
     },
+    "CheckpointListResponse": {
+      "properties": {
+        "checkpoints": {
+          "items": {
+            "$ref": "#/$defs/CheckpointSchema"
+          },
+          "title": "Checkpoints",
+          "type": "array"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "checkpoints"
+      ],
+      "title": "CheckpointListResponse",
+      "type": "object"
+    },
+    "CheckpointSchema": {
+      "properties": {
+        "affected_turns": {
+          "title": "Affected Turns",
+          "type": "integer"
+        },
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Files",
+          "type": "array"
+        },
+        "checkpoint_id": {
+          "title": "Checkpoint Id",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "is_latest": {
+          "title": "Is Latest",
+          "type": "boolean"
+        },
+        "prompt_preview": {
+          "title": "Prompt Preview",
+          "type": "string"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Unavailable Reason"
+        },
+        "user_ordinal": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "User Ordinal"
+        }
+      },
+      "required": [
+        "checkpoint_id",
+        "turn_id",
+        "created_at",
+        "prompt_preview",
+        "user_ordinal",
+        "changed_files",
+        "available",
+        "unavailable_reason",
+        "is_latest",
+        "affected_turns"
+      ],
+      "title": "CheckpointSchema",
+      "type": "object"
+    },
     "ClientCommand": {
       "discriminator": {
         "mapping": {
@@ -2298,6 +2394,80 @@
         "text"
       ],
       "title": "ReasoningDeltaPayload",
+      "type": "object"
+    },
+    "RestoreCheckpointRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "code_only",
+            "code_and_conversation"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "RestoreCheckpointRequest",
+      "type": "object"
+    },
+    "RestoreCheckpointResponse": {
+      "properties": {
+        "checkpoint_id": {
+          "title": "Checkpoint Id",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "code_only",
+            "code_and_conversation"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "restored_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Restored Files",
+          "type": "array"
+        },
+        "restored_prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Restored Prompt"
+        },
+        "rolled_back_turns": {
+          "title": "Rolled Back Turns",
+          "type": "integer"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "undo_state": {
+          "$ref": "#/$defs/UndoStateResponse"
+        }
+      },
+      "required": [
+        "session_id",
+        "checkpoint_id",
+        "restored_files",
+        "rolled_back_turns",
+        "mode",
+        "restored_prompt",
+        "undo_state"
+      ],
+      "title": "RestoreCheckpointResponse",
       "type": "object"
     },
     "ServerEventEnvelope": {
@@ -5408,6 +5578,8 @@
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
     "CancelClientCommand",
+    "CheckpointListResponse",
+    "CheckpointSchema",
     "CompactSessionResponse",
     "CompactionCompletedPayload",
     "CompactionStartedPayload",
@@ -5455,6 +5627,8 @@
     "ProviderProfileSchema",
     "ProviderTestResponse",
     "ReasoningDeltaPayload",
+    "RestoreCheckpointRequest",
+    "RestoreCheckpointResponse",
     "ServerEventEnvelope",
     "ServerReadyEvent",
     "SessionDetailResponse",
@@ -5531,6 +5705,12 @@
     },
     "CancelClientCommand": {
       "$ref": "#/$defs/CancelClientCommand"
+    },
+    "CheckpointListResponse": {
+      "$ref": "#/$defs/CheckpointListResponse"
+    },
+    "CheckpointSchema": {
+      "$ref": "#/$defs/CheckpointSchema"
     },
     "ClientCommand": {
       "$ref": "#/$defs/ClientCommand"
@@ -5675,6 +5855,12 @@
     },
     "ReasoningDeltaPayload": {
       "$ref": "#/$defs/ReasoningDeltaPayload"
+    },
+    "RestoreCheckpointRequest": {
+      "$ref": "#/$defs/RestoreCheckpointRequest"
+    },
+    "RestoreCheckpointResponse": {
+      "$ref": "#/$defs/RestoreCheckpointResponse"
     },
     "ServerEventEnvelope": {
       "$ref": "#/$defs/ServerEventEnvelope"

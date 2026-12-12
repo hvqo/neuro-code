@@ -225,6 +225,38 @@ class UndoStateResponse(_ResponseModel):
     updated_at: str | None = None
 
 
+class CheckpointSchema(_ResponseModel):
+    checkpoint_id: str
+    turn_id: str
+    created_at: str
+    prompt_preview: str
+    user_ordinal: int | None
+    changed_files: list[str]
+    available: bool
+    unavailable_reason: str | None
+    is_latest: bool
+    affected_turns: int
+
+
+class CheckpointListResponse(_ResponseModel):
+    session_id: str
+    checkpoints: list[CheckpointSchema]
+
+
+class RestoreCheckpointRequest(_StrictRequestModel):
+    mode: Literal["code_only", "code_and_conversation"]
+
+
+class RestoreCheckpointResponse(_ResponseModel):
+    session_id: str
+    checkpoint_id: str
+    restored_files: list[str]
+    rolled_back_turns: int
+    mode: Literal["code_only", "code_and_conversation"]
+    restored_prompt: str | None
+    undo_state: UndoStateResponse
+
+
 class ContextUsageSchema(_ResponseModel):
     estimated_tokens: int | None = None
     context_window_tokens: int | None = None
@@ -1039,6 +1071,10 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         PlanStepSchema,
         SessionPlanSchema,
         UndoStateResponse,
+        CheckpointSchema,
+        CheckpointListResponse,
+        RestoreCheckpointRequest,
+        RestoreCheckpointResponse,
         ContextUsageSchema,
         SessionDetailResponse,
         UpdateSessionRequest,
@@ -1150,6 +1186,8 @@ __all__ = [
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
     "CancelClientCommand",
+    "CheckpointListResponse",
+    "CheckpointSchema",
     "ClientCommand",
     "CompactSessionResponse",
     "CompactionCompletedPayload",
@@ -1200,6 +1238,8 @@ __all__ = [
     "ProviderTestResponse",
     "ProxyModeName",
     "ReasoningDeltaPayload",
+    "RestoreCheckpointRequest",
+    "RestoreCheckpointResponse",
     "SandboxProfileName",
     "ServerEventEnvelope",
     "ServerEventType",

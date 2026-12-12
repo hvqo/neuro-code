@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from neuro_code.application.checkpoints.turn_undo import TurnWorkspaceCheckpointCoordinator
 from neuro_code.application.permissions.policy import (
     PermissionEffect,
     PermissionManager,
@@ -835,6 +836,14 @@ class BootstrapServerBackend:
             unrestricted_auto=interaction_mode is InteractionMode.AUTO,
         )
         return binding
+
+    async def checkpoints(self, session_id: str) -> TurnWorkspaceCheckpointCoordinator:
+        root = await self.worktrees.session_root(session_id)
+        coordinator = self._application.create_workspace_undo_coordinator(
+            config=replace(self._config, cwd=root), interactive_terminals=self._terminals.get(root)
+        )
+        await coordinator.initialize()
+        return coordinator
 
     async def latest_undo_state(self, session_id: str) -> WorkspaceUndoAssociation | None:
         latest: WorkspaceUndoAssociation | None = None
