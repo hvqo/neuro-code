@@ -27,6 +27,7 @@ dependencies = [
   "mcp>=1.28.1,<2",
   "pydantic>=2.10,<3",
   "regex>=2024.11.6,<2027",
+  "tomlkit>=0.13,<1",
   "websockets>=13,<16",
 ]
 

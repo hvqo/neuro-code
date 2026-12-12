@@ -50,6 +50,7 @@ from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.workspace_undo import WorkspaceUndoAssociation, WorkspaceUndoState
 from neuro_code.interfaces.server.auth import sanitize_error_message, sanitize_text
+from neuro_code.interfaces.server.memory import DesktopMemory
 from neuro_code.interfaces.server.schemas import (
     ApprovalDecisionKind,
     ApprovalRequestedPayload,
@@ -62,6 +63,7 @@ from neuro_code.interfaces.server.schemas import (
     ErrorEventPayload,
     ExtensionsResponse,
     FontScaleName,
+    McpExtensionSchema,
     PermissionRuleSchema,
     PlanStepSchema,
     PlanUpdatedPayload,
@@ -79,6 +81,7 @@ from neuro_code.interfaces.server.schemas import (
     SessionDiffResponse,
     SessionTraceResponse,
     SettingsResponse,
+    SkillDetailResponse,
     SwitchProviderResponse,
     TextDeltaPayload,
     ThinkingCompletedPayload,
@@ -92,8 +95,10 @@ from neuro_code.interfaces.server.schemas import (
     TurnCompletedPayload,
     TurnFailedPayload,
     UndoStateResponse,
+    UpdateMcpRequest,
     UpdateProviderRequest,
     UpdateSettingsRequest,
+    UpdateSkillRequest,
     UserInputOptionSchema,
     UserInputRequestedPayload,
     UserInputResolvedPayload,
@@ -183,7 +188,17 @@ class ServerBackend(Protocol):
 
     async def delete_permission_rule(self, index: int) -> list[PermissionRuleSchema]: ...
 
-    def discover_extensions(self) -> ExtensionsResponse: ...
+    @property
+    def memory(self) -> DesktopMemory: ...
+
+    async def discover_extensions(self) -> ExtensionsResponse: ...
+    async def reload_extensions(self) -> ExtensionsResponse: ...
+    async def edit_mcp(
+        self, name: str, body: UpdateMcpRequest | None, *, create: bool
+    ) -> McpExtensionSchema | None: ...
+    async def skill(
+        self, scope: str, name: str, body: UpdateSkillRequest | None, *, create: bool, delete: bool
+    ) -> SkillDetailResponse | None: ...
 
     async def open_session_binding(
         self,

@@ -502,7 +502,86 @@ class SkillExtensionSchema(_ResponseModel):
     location: str
 
 
+class UpdateMcpRequest(_StrictRequestModel):
+    transport: Literal["stdio", "http", "sse"] | None = None
+    command: str | None = None
+    args: list[str] | None = None
+    url: str | None = None
+    env: dict[str, str | None] | None = None
+    headers: dict[str, str | None] | None = None
+    enabled: bool | None = Field(default=None, strict=True)
+
+
+class CreateMcpRequest(UpdateMcpRequest):
+    name: str
+
+
+class UpdateSkillRequest(_StrictRequestModel):
+    description: str
+    content: str
+
+
+class CreateSkillRequest(UpdateSkillRequest):
+    scope: Literal["workspace", "user"]
+    name: str
+
+
+class SkillDetailResponse(SkillExtensionSchema):
+    content: str
+    markdown: str
+
+
+class CreateMemoryRequest(_StrictRequestModel):
+    name: str
+    description: str
+    type: Literal["project", "feedback", "user", "reference"] = "project"
+    content: str
+
+
+class UpdateMemoryRequest(_StrictRequestModel):
+    name: str | None = None
+    description: str | None = None
+    type: Literal["project", "feedback", "user", "reference"] | None = None
+    content: str | None = None
+
+
+class MemorySummarySchema(_ResponseModel):
+    id: str
+    name: str
+    description: str
+    type: Literal["project", "feedback", "user", "reference"]
+    created_at: str
+    updated_at: str
+
+
+class MemoryDetailResponse(MemorySummarySchema):
+    content: str
+    origin_session_id: str
+    updated_session_id: str | None
+
+
+class MemoryProjectSchema(_ResponseModel):
+    id: str
+    name: str
+
+
+class MemoryListResponse(_ResponseModel):
+    projects: list[MemoryProjectSchema]
+    project_id: str | None
+    memories: list[MemorySummarySchema]
+    index: str
+
+
 class McpExtensionSchema(_ResponseModel):
+    source: Literal["managed", "external"]
+    command: str | None
+    args: list[str]
+    url: str | None
+    env_keys: list[str]
+    header_keys: list[str]
+    has_secret: bool
+    args_hidden: bool
+    url_hidden: bool
     name: str
     transport: str
     enabled: bool
@@ -987,6 +1066,17 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         SettingsResponse,
         UpdateSettingsRequest,
         SkillExtensionSchema,
+        UpdateMcpRequest,
+        CreateMcpRequest,
+        UpdateSkillRequest,
+        CreateSkillRequest,
+        SkillDetailResponse,
+        CreateMemoryRequest,
+        UpdateMemoryRequest,
+        MemorySummarySchema,
+        MemoryDetailResponse,
+        MemoryProjectSchema,
+        MemoryListResponse,
         McpExtensionSchema,
         LspExtensionSchema,
         ExtensionsResponse,
@@ -1066,11 +1156,14 @@ __all__ = [
     "CompactionStartedPayload",
     "ContextUsageSchema",
     "ContextUsageUpdatedPayload",
+    "CreateMcpRequest",
+    "CreateMemoryRequest",
     "CreatePermissionRuleRequest",
     "CreateProjectRequest",
     "CreateProviderRequest",
     "CreateSessionRequest",
     "CreateSessionResponse",
+    "CreateSkillRequest",
     "CreateTerminalRequest",
     "ErrorEventPayload",
     "ErrorResponse",
@@ -1085,6 +1178,10 @@ __all__ = [
     "HealthResponse",
     "LspExtensionSchema",
     "McpExtensionSchema",
+    "MemoryDetailResponse",
+    "MemoryListResponse",
+    "MemoryProjectSchema",
+    "MemorySummarySchema",
     "PermissionRuleSchema",
     "PingClientCommand",
     "PlanStepSchema",
@@ -1117,6 +1214,7 @@ __all__ = [
     "SessionToolCallSchema",
     "SessionTraceResponse",
     "SettingsResponse",
+    "SkillDetailResponse",
     "SkillExtensionSchema",
     "SwitchProviderRequest",
     "SwitchProviderResponse",
@@ -1148,10 +1246,13 @@ __all__ = [
     "TurnFailedPayload",
     "UndoExecuteResponse",
     "UndoStateResponse",
+    "UpdateMcpRequest",
+    "UpdateMemoryRequest",
     "UpdateProjectRequest",
     "UpdateProviderRequest",
     "UpdateSessionRequest",
     "UpdateSettingsRequest",
+    "UpdateSkillRequest",
     "UserInputOptionSchema",
     "UserInputRequestedPayload",
     "UserInputResolvedPayload",

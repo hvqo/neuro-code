@@ -48,7 +48,7 @@ async def delete_permission_rule_handler(request: web.Request) -> web.Response:
 
 async def get_extensions_handler(request: web.Request) -> web.Response:
     runtime = get_runtime(request)
-    return json_model_response(runtime.backend.discover_extensions())
+    return json_model_response(await runtime.backend.discover_extensions())
 
 
 def register_settings_routes(app: web.Application) -> None:

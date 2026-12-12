@@ -378,6 +378,167 @@
       "title": "ContextUsageUpdatedPayload",
       "type": "object"
     },
+    "CreateMcpRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command"
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Enabled"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Env"
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Headers"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "enum": [
+                "stdio",
+                "http",
+                "sse"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transport"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "CreateMcpRequest",
+      "type": "object"
+    },
+    "CreateMemoryRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "project",
+          "enum": [
+            "project",
+            "feedback",
+            "user",
+            "reference"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "content"
+      ],
+      "title": "CreateMemoryRequest",
+      "type": "object"
+    },
     "CreatePermissionRuleRequest": {
       "additionalProperties": false,
       "properties": {
@@ -668,6 +829,39 @@
         "session"
       ],
       "title": "CreateSessionResponse",
+      "type": "object"
+    },
+    "CreateSkillRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "workspace",
+            "user"
+          ],
+          "title": "Scope",
+          "type": "string"
+        }
+      },
+      "required": [
+        "description",
+        "content",
+        "scope",
+        "name"
+      ],
+      "title": "CreateSkillRequest",
       "type": "object"
     },
     "CreateTerminalRequest": {
@@ -1237,12 +1431,60 @@
     },
     "McpExtensionSchema": {
       "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "args_hidden": {
+          "title": "Args Hidden",
+          "type": "boolean"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Command"
+        },
         "enabled": {
           "title": "Enabled",
           "type": "boolean"
         },
+        "env_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Env Keys",
+          "type": "array"
+        },
+        "has_secret": {
+          "title": "Has Secret",
+          "type": "boolean"
+        },
+        "header_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Header Keys",
+          "type": "array"
+        },
         "name": {
           "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "managed",
+            "external"
+          ],
+          "title": "Source",
           "type": "string"
         },
         "status": {
@@ -1252,15 +1494,208 @@
         "transport": {
           "title": "Transport",
           "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Url"
+        },
+        "url_hidden": {
+          "title": "Url Hidden",
+          "type": "boolean"
         }
       },
       "required": [
+        "source",
+        "command",
+        "args",
+        "url",
+        "env_keys",
+        "header_keys",
+        "has_secret",
+        "args_hidden",
+        "url_hidden",
         "name",
         "transport",
         "enabled",
         "status"
       ],
       "title": "McpExtensionSchema",
+      "type": "object"
+    },
+    "MemoryDetailResponse": {
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "origin_session_id": {
+          "title": "Origin Session Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "project",
+            "feedback",
+            "user",
+            "reference"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        },
+        "updated_session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Updated Session Id"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "type",
+        "created_at",
+        "updated_at",
+        "content",
+        "origin_session_id",
+        "updated_session_id"
+      ],
+      "title": "MemoryDetailResponse",
+      "type": "object"
+    },
+    "MemoryListResponse": {
+      "properties": {
+        "index": {
+          "title": "Index",
+          "type": "string"
+        },
+        "memories": {
+          "items": {
+            "$ref": "#/$defs/MemorySummarySchema"
+          },
+          "title": "Memories",
+          "type": "array"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Project Id"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/MemoryProjectSchema"
+          },
+          "title": "Projects",
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects",
+        "project_id",
+        "memories",
+        "index"
+      ],
+      "title": "MemoryListResponse",
+      "type": "object"
+    },
+    "MemoryProjectSchema": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "MemoryProjectSchema",
+      "type": "object"
+    },
+    "MemorySummarySchema": {
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "project",
+            "feedback",
+            "user",
+            "reference"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "type",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MemorySummarySchema",
       "type": "object"
     },
     "PermissionRuleSchema": {
@@ -2599,6 +3034,44 @@
       "title": "SettingsResponse",
       "type": "object"
     },
+    "SkillDetailResponse": {
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "location": {
+          "title": "Location",
+          "type": "string"
+        },
+        "markdown": {
+          "title": "Markdown",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "source",
+        "location",
+        "content",
+        "markdown"
+      ],
+      "title": "SkillDetailResponse",
+      "type": "object"
+    },
     "SkillExtensionSchema": {
       "properties": {
         "description": {
@@ -3911,6 +4384,186 @@
       "title": "UndoStateResponse",
       "type": "object"
     },
+    "UpdateMcpRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command"
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Enabled"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Env"
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Headers"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "enum": [
+                "stdio",
+                "http",
+                "sse"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transport"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "title": "UpdateMcpRequest",
+      "type": "object"
+    },
+    "UpdateMemoryRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Content"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "project",
+                "feedback",
+                "user",
+                "reference"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
+        }
+      },
+      "title": "UpdateMemoryRequest",
+      "type": "object"
+    },
     "UpdateProjectRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4298,6 +4951,25 @@
         }
       },
       "title": "UpdateSettingsRequest",
+      "type": "object"
+    },
+    "UpdateSkillRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "description",
+        "content"
+      ],
+      "title": "UpdateSkillRequest",
       "type": "object"
     },
     "UserInputOptionSchema": {
@@ -4741,11 +5413,14 @@
     "CompactionStartedPayload",
     "ContextUsageSchema",
     "ContextUsageUpdatedPayload",
+    "CreateMcpRequest",
+    "CreateMemoryRequest",
     "CreatePermissionRuleRequest",
     "CreateProjectRequest",
     "CreateProviderRequest",
     "CreateSessionRequest",
     "CreateSessionResponse",
+    "CreateSkillRequest",
     "CreateTerminalRequest",
     "CreateWorktreeRequest",
     "ErrorEventPayload",
@@ -4760,6 +5435,10 @@
     "HealthResponse",
     "LspExtensionSchema",
     "McpExtensionSchema",
+    "MemoryDetailResponse",
+    "MemoryListResponse",
+    "MemoryProjectSchema",
+    "MemorySummarySchema",
     "PermissionRuleSchema",
     "PingClientCommand",
     "PlanStepSchema",
@@ -4788,6 +5467,7 @@
     "SessionToolCallSchema",
     "SessionTraceResponse",
     "SettingsResponse",
+    "SkillDetailResponse",
     "SkillExtensionSchema",
     "SwitchProviderRequest",
     "SwitchProviderResponse",
@@ -4817,10 +5497,13 @@
     "TurnFailedPayload",
     "UndoExecuteResponse",
     "UndoStateResponse",
+    "UpdateMcpRequest",
+    "UpdateMemoryRequest",
     "UpdateProjectRequest",
     "UpdateProviderRequest",
     "UpdateSessionRequest",
     "UpdateSettingsRequest",
+    "UpdateSkillRequest",
     "UserInputOptionSchema",
     "UserInputRequestedPayload",
     "UserInputResolvedPayload",
@@ -4867,6 +5550,12 @@
     "ContextUsageUpdatedPayload": {
       "$ref": "#/$defs/ContextUsageUpdatedPayload"
     },
+    "CreateMcpRequest": {
+      "$ref": "#/$defs/CreateMcpRequest"
+    },
+    "CreateMemoryRequest": {
+      "$ref": "#/$defs/CreateMemoryRequest"
+    },
     "CreatePermissionRuleRequest": {
       "$ref": "#/$defs/CreatePermissionRuleRequest"
     },
@@ -4881,6 +5570,9 @@
     },
     "CreateSessionResponse": {
       "$ref": "#/$defs/CreateSessionResponse"
+    },
+    "CreateSkillRequest": {
+      "$ref": "#/$defs/CreateSkillRequest"
     },
     "CreateTerminalRequest": {
       "$ref": "#/$defs/CreateTerminalRequest"
@@ -4923,6 +5615,18 @@
     },
     "McpExtensionSchema": {
       "$ref": "#/$defs/McpExtensionSchema"
+    },
+    "MemoryDetailResponse": {
+      "$ref": "#/$defs/MemoryDetailResponse"
+    },
+    "MemoryListResponse": {
+      "$ref": "#/$defs/MemoryListResponse"
+    },
+    "MemoryProjectSchema": {
+      "$ref": "#/$defs/MemoryProjectSchema"
+    },
+    "MemorySummarySchema": {
+      "$ref": "#/$defs/MemorySummarySchema"
     },
     "PermissionRuleSchema": {
       "$ref": "#/$defs/PermissionRuleSchema"
@@ -5007,6 +5711,9 @@
     },
     "SettingsResponse": {
       "$ref": "#/$defs/SettingsResponse"
+    },
+    "SkillDetailResponse": {
+      "$ref": "#/$defs/SkillDetailResponse"
     },
     "SkillExtensionSchema": {
       "$ref": "#/$defs/SkillExtensionSchema"
@@ -5101,6 +5808,12 @@
     "UndoStateResponse": {
       "$ref": "#/$defs/UndoStateResponse"
     },
+    "UpdateMcpRequest": {
+      "$ref": "#/$defs/UpdateMcpRequest"
+    },
+    "UpdateMemoryRequest": {
+      "$ref": "#/$defs/UpdateMemoryRequest"
+    },
     "UpdateProjectRequest": {
       "$ref": "#/$defs/UpdateProjectRequest"
     },
@@ -5112,6 +5825,9 @@
     },
     "UpdateSettingsRequest": {
       "$ref": "#/$defs/UpdateSettingsRequest"
+    },
+    "UpdateSkillRequest": {
+      "$ref": "#/$defs/UpdateSkillRequest"
     },
     "UserInputOptionSchema": {
       "$ref": "#/$defs/UserInputOptionSchema"

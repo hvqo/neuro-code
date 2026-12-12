@@ -51,6 +51,7 @@ from neuro_code.application.sessions.service import SessionApplicationService
 from neuro_code.application.sessions.summary import SessionSummaryQueryService
 from neuro_code.application.sessions.terminal_sessions import LocalInteractiveTerminalManager
 from neuro_code.application.settings import ApplicationSettings
+from neuro_code.bootstrap import managed_mcp
 from neuro_code.bootstrap.composition import ApplicationComposition
 from neuro_code.bootstrap.configuration import load_config
 from neuro_code.domain.conversation.events import AgentEventKind
@@ -58,18 +59,21 @@ from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.terminal.models import DEFAULT_TERMINAL_OUTPUT_CAPACITY, TerminalSize
+from neuro_code.domain.workspace.skills import editable_skill_body
 from neuro_code.domain.workspace_undo import WorkspaceUndoAssociation
 from neuro_code.infrastructure.git.inspection import project_git_diff
 from neuro_code.infrastructure.persistence.ui_preferences import JsonUiPreferencesStore
 from neuro_code.infrastructure.providers.provider_catalog import HttpProviderCatalog
 from neuro_code.infrastructure.providers.provider_settings import JsonProviderSettingsStore
 from neuro_code.infrastructure.workspace.paths import FilesystemWorkspacePathResolver
+from neuro_code.infrastructure.workspace.skill_editor import FilesystemSkillEditor
 from neuro_code.interfaces.server.app import serve_desktop_server
 from neuro_code.interfaces.server.auth import (
     resolve_server_token,
     sanitize_error_message,
     validate_loopback_host,
 )
+from neuro_code.interfaces.server.memory import DesktopMemory
 from neuro_code.interfaces.server.runtime import DesktopServerRuntime
 from neuro_code.interfaces.server.schemas import (
     CreatePermissionRuleRequest,
@@ -86,9 +90,12 @@ from neuro_code.interfaces.server.schemas import (
     SandboxProfileName,
     SessionDiffFileSchema,
     SessionDiffResponse,
+    SkillDetailResponse,
     SkillExtensionSchema,
     SwitchProviderResponse,
+    UpdateMcpRequest,
     UpdateProviderRequest,
+    UpdateSkillRequest,
     WebFetchModeName,
     WebSearchModeName,
 )
@@ -121,6 +128,14 @@ class BootstrapServerBackend:
     ) -> None:
         self._application = application
         self._config: AppConfig = application.config
+        self.memory = DesktopMemory(
+            self.workspace_root,
+            self.library_store,
+            application.project_memory_store,
+            application.project_memory_extractions,
+        )
+        self._extensions_lock = asyncio.Lock()
+        self._skills = FilesystemSkillEditor(self.workspace_root)
         self._git_inspection = application.create_git_inspection_service(config=self._config)
         self._ui_preferences: UiPreferencesStore = (
             ui_preferences
@@ -710,24 +725,71 @@ class BootstrapServerBackend:
             await run_blocking(store.save, updated)
         return await self.list_permission_rules()
 
-    def discover_extensions(self) -> ExtensionsResponse:
-        skill_result = self._application.rediscover_skills(self._config.cwd)
+    async def edit_mcp(
+        self, name: str, body: UpdateMcpRequest | None, *, create: bool
+    ) -> McpExtensionSchema | None:
+        async with self._extensions_lock:
+            original = await run_blocking(
+                managed_mcp.edit_config, self._config, name, body, create=create
+            )
+            try:
+                await self._reload_config(preferred_profile=self._config.selected_provider)
+            except BaseException as error:
+                await run_blocking(
+                    managed_mcp.replace_config, self._config.state_dir / "config.toml", original
+                )
+                if isinstance(error, ConfigurationError):
+                    raise ValueError("Cannot reload MCP configuration") from error
+                raise
+            return managed_mcp.summary(self._config.mcp_servers[name], set()) if body else None
+
+    async def skill(
+        self, scope: str, name: str, body: UpdateSkillRequest | None, *, create: bool, delete: bool
+    ) -> SkillDetailResponse | None:
+        async with self._extensions_lock:
+            if delete:
+                await run_blocking(self._skills.delete, scope, name)
+                return None
+            if body:
+                await run_blocking(
+                    self._skills.save, scope, name, body.description, body.content, create=create
+                )
+            item, markdown = await run_blocking(self._skills.read, scope, name)
+            return SkillDetailResponse(
+                name=item.name,
+                description=item.description,
+                source=scope,
+                location=item.relative_path,
+                content=editable_skill_body(markdown),
+                markdown=markdown,
+            )
+
+    async def reload_extensions(self) -> ExtensionsResponse:
+        async with self._extensions_lock:
+            try:
+                await self._reload_config(preferred_profile=self._config.selected_provider)
+            except ConfigurationError as error:
+                raise ValueError("Cannot reload extension configuration") from error
+            return await run_blocking(self._discover_extensions)
+
+    async def discover_extensions(self) -> ExtensionsResponse:
+        async with self._extensions_lock:
+            return await run_blocking(self._discover_extensions)
+
+    def _discover_extensions(self) -> ExtensionsResponse:
         skills = [
             SkillExtensionSchema(
-                name=skill.name,
-                description=skill.description,
-                source=skill.scope.name.lower(),
-                location=skill.relative_path,
+                name=item.name,
+                description=item.description,
+                source=scope,
+                location=item.relative_path,
             )
-            for skill in skill_result.files
+            for scope in ("workspace", "user")
+            for item in self._skills.list_scope(scope)
         ]
+        external = managed_mcp.external_names(self._config)
         mcp_servers = [
-            McpExtensionSchema(
-                name=profile.name,
-                transport=profile.transport,
-                enabled=profile.enabled,
-                status="configured" if profile.enabled else "disabled",
-            )
+            managed_mcp.summary(profile, external)
             for profile in sorted(self._config.mcp_servers.values(), key=lambda p: p.name)
         ]
         lsp_servers = [
