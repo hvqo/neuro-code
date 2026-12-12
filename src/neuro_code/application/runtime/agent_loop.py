@@ -1092,6 +1092,7 @@ class AgentLoopRunner:
         prompt: str,
         *,
         sink: EventSink | None = None,
+        worktree_notice: str | None = None,
         content_parts: Sequence[ContentPart] = (),
         plan_execution_requested: bool = False,
         plan_execution_task_id: str | None = None,
@@ -1314,6 +1315,14 @@ class AgentLoopRunner:
                 state.context_items.append(user_message)
                 state.messages.append(user_message)
                 await emit(AgentEventKind.USER_MESSAGE, {"content": user_message.model_content()})
+            if worktree_notice:
+                state.context_items.append(
+                    Message(
+                        Role.USER,
+                        worktree_notice,
+                        synthetic_reason=SyntheticReason.RUNTIME_WORKTREE,
+                    )
+                )
             context_manager.append_runtime_plan_notice()
             await context_manager.resume_compatible_compaction()
 

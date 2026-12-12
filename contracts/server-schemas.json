@@ -145,6 +145,90 @@
       "title": "ApprovalResponseCommand",
       "type": "object"
     },
+    "BackgroundTaskListResponse": {
+      "properties": {
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/BackgroundTaskSummary"
+          },
+          "title": "Tasks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tasks"
+      ],
+      "title": "BackgroundTaskListResponse",
+      "type": "object"
+    },
+    "BackgroundTaskSummary": {
+      "properties": {
+        "command": {
+          "title": "Command",
+          "type": "string"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Exit Code"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Finished At"
+        },
+        "output_tail": {
+          "title": "Output Tail",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task_id",
+        "command",
+        "status",
+        "exit_code",
+        "started_at",
+        "finished_at",
+        "output_tail",
+        "truncated"
+      ],
+      "title": "BackgroundTaskSummary",
+      "type": "object"
+    },
     "CancelClientCommand": {
       "additionalProperties": false,
       "properties": {
@@ -156,6 +240,102 @@
         }
       },
       "title": "CancelClientCommand",
+      "type": "object"
+    },
+    "CheckpointListResponse": {
+      "properties": {
+        "checkpoints": {
+          "items": {
+            "$ref": "#/$defs/CheckpointSchema"
+          },
+          "title": "Checkpoints",
+          "type": "array"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "checkpoints"
+      ],
+      "title": "CheckpointListResponse",
+      "type": "object"
+    },
+    "CheckpointSchema": {
+      "properties": {
+        "affected_turns": {
+          "title": "Affected Turns",
+          "type": "integer"
+        },
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "changed_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Changed Files",
+          "type": "array"
+        },
+        "checkpoint_id": {
+          "title": "Checkpoint Id",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "is_latest": {
+          "title": "Is Latest",
+          "type": "boolean"
+        },
+        "prompt_preview": {
+          "title": "Prompt Preview",
+          "type": "string"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Unavailable Reason"
+        },
+        "user_ordinal": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "User Ordinal"
+        }
+      },
+      "required": [
+        "checkpoint_id",
+        "turn_id",
+        "created_at",
+        "prompt_preview",
+        "user_ordinal",
+        "changed_files",
+        "available",
+        "unavailable_reason",
+        "is_latest",
+        "affected_turns"
+      ],
+      "title": "CheckpointSchema",
       "type": "object"
     },
     "ClientCommand": {
@@ -378,6 +558,167 @@
       "title": "ContextUsageUpdatedPayload",
       "type": "object"
     },
+    "CreateMcpRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command"
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Enabled"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Env"
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Headers"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "enum": [
+                "stdio",
+                "http",
+                "sse"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transport"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "CreateMcpRequest",
+      "type": "object"
+    },
+    "CreateMemoryRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "project",
+          "enum": [
+            "project",
+            "feedback",
+            "user",
+            "reference"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "content"
+      ],
+      "title": "CreateMemoryRequest",
+      "type": "object"
+    },
     "CreatePermissionRuleRequest": {
       "additionalProperties": false,
       "properties": {
@@ -579,6 +920,43 @@
     "CreateSessionRequest": {
       "additionalProperties": false,
       "properties": {
+        "base_revision": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Revision"
+        },
+        "branch_name": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch Name"
+        },
+        "execution_mode": {
+          "default": "local",
+          "enum": [
+            "local",
+            "worktree"
+          ],
+          "title": "Execution Mode",
+          "type": "string"
+        },
         "project_id": {
           "anyOf": [
             {
@@ -603,6 +981,19 @@
           ],
           "default": null,
           "title": "Title"
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Id"
         }
       },
       "title": "CreateSessionRequest",
@@ -618,6 +1009,39 @@
         "session"
       ],
       "title": "CreateSessionResponse",
+      "type": "object"
+    },
+    "CreateSkillRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "workspace",
+            "user"
+          ],
+          "title": "Scope",
+          "type": "string"
+        }
+      },
+      "required": [
+        "description",
+        "content",
+        "scope",
+        "name"
+      ],
+      "title": "CreateSkillRequest",
       "type": "object"
     },
     "CreateTerminalRequest": {
@@ -664,9 +1088,99 @@
           "minimum": 1,
           "title": "Rows",
           "type": "integer"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Session Id"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Id"
         }
       },
       "title": "CreateTerminalRequest",
+      "type": "object"
+    },
+    "CreateWorktreeRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "base_revision": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Revision"
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        }
+      },
+      "title": "CreateWorktreeRequest",
       "type": "object"
     },
     "ErrorEventPayload": {
@@ -1112,12 +1626,60 @@
     },
     "McpExtensionSchema": {
       "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Args",
+          "type": "array"
+        },
+        "args_hidden": {
+          "title": "Args Hidden",
+          "type": "boolean"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Command"
+        },
         "enabled": {
           "title": "Enabled",
           "type": "boolean"
         },
+        "env_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Env Keys",
+          "type": "array"
+        },
+        "has_secret": {
+          "title": "Has Secret",
+          "type": "boolean"
+        },
+        "header_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Header Keys",
+          "type": "array"
+        },
         "name": {
           "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "managed",
+            "external"
+          ],
+          "title": "Source",
           "type": "string"
         },
         "status": {
@@ -1127,15 +1689,208 @@
         "transport": {
           "title": "Transport",
           "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Url"
+        },
+        "url_hidden": {
+          "title": "Url Hidden",
+          "type": "boolean"
         }
       },
       "required": [
+        "source",
+        "command",
+        "args",
+        "url",
+        "env_keys",
+        "header_keys",
+        "has_secret",
+        "args_hidden",
+        "url_hidden",
         "name",
         "transport",
         "enabled",
         "status"
       ],
       "title": "McpExtensionSchema",
+      "type": "object"
+    },
+    "MemoryDetailResponse": {
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "origin_session_id": {
+          "title": "Origin Session Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "project",
+            "feedback",
+            "user",
+            "reference"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        },
+        "updated_session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Updated Session Id"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "type",
+        "created_at",
+        "updated_at",
+        "content",
+        "origin_session_id",
+        "updated_session_id"
+      ],
+      "title": "MemoryDetailResponse",
+      "type": "object"
+    },
+    "MemoryListResponse": {
+      "properties": {
+        "index": {
+          "title": "Index",
+          "type": "string"
+        },
+        "memories": {
+          "items": {
+            "$ref": "#/$defs/MemorySummarySchema"
+          },
+          "title": "Memories",
+          "type": "array"
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Project Id"
+        },
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/MemoryProjectSchema"
+          },
+          "title": "Projects",
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects",
+        "project_id",
+        "memories",
+        "index"
+      ],
+      "title": "MemoryListResponse",
+      "type": "object"
+    },
+    "MemoryProjectSchema": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "MemoryProjectSchema",
+      "type": "object"
+    },
+    "MemorySummarySchema": {
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "project",
+            "feedback",
+            "user",
+            "reference"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "type",
+        "created_at",
+        "updated_at"
+      ],
+      "title": "MemorySummarySchema",
       "type": "object"
     },
     "PermissionRuleSchema": {
@@ -1740,6 +2495,80 @@
       "title": "ReasoningDeltaPayload",
       "type": "object"
     },
+    "RestoreCheckpointRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "enum": [
+            "code_only",
+            "code_and_conversation"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "RestoreCheckpointRequest",
+      "type": "object"
+    },
+    "RestoreCheckpointResponse": {
+      "properties": {
+        "checkpoint_id": {
+          "title": "Checkpoint Id",
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "code_only",
+            "code_and_conversation"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "restored_files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Restored Files",
+          "type": "array"
+        },
+        "restored_prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Restored Prompt"
+        },
+        "rolled_back_turns": {
+          "title": "Rolled Back Turns",
+          "type": "integer"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "undo_state": {
+          "$ref": "#/$defs/UndoStateResponse"
+        }
+      },
+      "required": [
+        "session_id",
+        "checkpoint_id",
+        "restored_files",
+        "rolled_back_turns",
+        "mode",
+        "restored_prompt",
+        "undo_state"
+      ],
+      "title": "RestoreCheckpointResponse",
+      "type": "object"
+    },
     "ServerEventEnvelope": {
       "description": "Canonical server-to-client WebSocket event envelope.",
       "properties": {
@@ -1952,6 +2781,18 @@
     },
     "SessionDiffResponse": {
       "properties": {
+        "base_commit_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Commit Sha"
+        },
         "files": {
           "items": {
             "$ref": "#/$defs/SessionDiffFileSchema"
@@ -2118,6 +2959,15 @@
           "title": "Cwd",
           "type": "string"
         },
+        "execution_mode": {
+          "default": "local",
+          "enum": [
+            "local",
+            "worktree"
+          ],
+          "title": "Execution Mode",
+          "type": "string"
+        },
         "id": {
           "title": "Id",
           "type": "string"
@@ -2181,6 +3031,80 @@
         "updated_at": {
           "title": "Updated At",
           "type": "string"
+        },
+        "worktree_branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Branch"
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Id"
+        },
+        "worktree_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Path"
+        },
+        "worktree_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "creating",
+                "ready",
+                "removing",
+                "removed",
+                "orphaned",
+                "failed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree State"
+        },
+        "worktree_unavailable_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "directory_missing",
+                "identity_mismatch",
+                "git_unavailable",
+                "removed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Unavailable Reason"
         }
       },
       "required": [
@@ -2379,6 +3303,44 @@
       "title": "SettingsResponse",
       "type": "object"
     },
+    "SkillDetailResponse": {
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "location": {
+          "title": "Location",
+          "type": "string"
+        },
+        "markdown": {
+          "title": "Markdown",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "source",
+        "location",
+        "content",
+        "markdown"
+      ],
+      "title": "SkillDetailResponse",
+      "type": "object"
+    },
     "SkillExtensionSchema": {
       "properties": {
         "description": {
@@ -2405,6 +3367,139 @@
         "location"
       ],
       "title": "SkillExtensionSchema",
+      "type": "object"
+    },
+    "SubagentActionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "resume",
+            "fork",
+            "cancel"
+          ],
+          "title": "Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "SubagentActionRequest",
+      "type": "object"
+    },
+    "SubagentActionResponse": {
+      "properties": {
+        "child_session_id": {
+          "title": "Child Session Id",
+          "type": "string"
+        },
+        "forked_session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Forked Session Id"
+        }
+      },
+      "required": [
+        "child_session_id",
+        "forked_session_id"
+      ],
+      "title": "SubagentActionResponse",
+      "type": "object"
+    },
+    "SubagentListResponse": {
+      "properties": {
+        "subagents": {
+          "items": {
+            "$ref": "#/$defs/SubagentSummary"
+          },
+          "title": "Subagents",
+          "type": "array"
+        }
+      },
+      "required": [
+        "subagents"
+      ],
+      "title": "SubagentListResponse",
+      "type": "object"
+    },
+    "SubagentSummary": {
+      "properties": {
+        "alias": {
+          "title": "Alias",
+          "type": "string"
+        },
+        "available_actions": {
+          "items": {
+            "enum": [
+              "resume",
+              "fork",
+              "cancel"
+            ],
+            "type": "string"
+          },
+          "title": "Available Actions",
+          "type": "array"
+        },
+        "child_session_id": {
+          "title": "Child Session Id",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "result_preview": {
+          "title": "Result Preview",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "subagent_id": {
+          "title": "Subagent Id",
+          "type": "string"
+        },
+        "task_summary": {
+          "title": "Task Summary",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subagent_id",
+        "alias",
+        "child_session_id",
+        "status",
+        "task_summary",
+        "role",
+        "result_preview",
+        "created_at",
+        "updated_at",
+        "available_actions"
+      ],
+      "title": "SubagentSummary",
       "type": "object"
     },
     "SwitchProviderRequest": {
@@ -2583,6 +3678,22 @@
       "title": "TerminalInputCommand",
       "type": "object"
     },
+    "TerminalListResponse": {
+      "properties": {
+        "terminals": {
+          "items": {
+            "$ref": "#/$defs/TerminalSummary"
+          },
+          "title": "Terminals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "terminals"
+      ],
+      "title": "TerminalListResponse",
+      "type": "object"
+    },
     "TerminalOutputEvent": {
       "properties": {
         "data": {
@@ -2754,6 +3865,91 @@
         "signal"
       ],
       "title": "TerminalSignalCommand",
+      "type": "object"
+    },
+    "TerminalSummary": {
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "cwd": {
+          "title": "Cwd",
+          "type": "string"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Exit Code"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Session Id"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "exited"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "terminal_id": {
+          "title": "Terminal Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "worktree_branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Worktree Branch"
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Worktree Id"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "title",
+        "cwd",
+        "session_id",
+        "worktree_id",
+        "worktree_branch",
+        "status",
+        "exit_code",
+        "created_at"
+      ],
+      "title": "TerminalSummary",
       "type": "object"
     },
     "TextDeltaPayload": {
@@ -3691,6 +4887,186 @@
       "title": "UndoStateResponse",
       "type": "object"
     },
+    "UpdateMcpRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Args"
+        },
+        "command": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command"
+        },
+        "enabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Enabled"
+        },
+        "env": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Env"
+        },
+        "headers": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Headers"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "enum": [
+                "stdio",
+                "http",
+                "sse"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transport"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "title": "UpdateMcpRequest",
+      "type": "object"
+    },
+    "UpdateMemoryRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Content"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "type": {
+          "anyOf": [
+            {
+              "enum": [
+                "project",
+                "feedback",
+                "user",
+                "reference"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Type"
+        }
+      },
+      "title": "UpdateMemoryRequest",
+      "type": "object"
+    },
     "UpdateProjectRequest": {
       "additionalProperties": false,
       "properties": {
@@ -4080,6 +5456,25 @@
       "title": "UpdateSettingsRequest",
       "type": "object"
     },
+    "UpdateSkillRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        }
+      },
+      "required": [
+        "description",
+        "content"
+      ],
+      "title": "UpdateSkillRequest",
+      "type": "object"
+    },
     "UserInputOptionSchema": {
       "properties": {
         "description": {
@@ -4366,6 +5761,146 @@
       ],
       "title": "WorkspaceUndoStatePayload",
       "type": "object"
+    },
+    "WorktreeApplyResponse": {
+      "properties": {
+        "applied": {
+          "title": "Applied",
+          "type": "boolean"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "worktree_id": {
+          "title": "Worktree Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree_id",
+        "applied",
+        "files"
+      ],
+      "title": "WorktreeApplyResponse",
+      "type": "object"
+    },
+    "WorktreeListResponse": {
+      "properties": {
+        "git_available": {
+          "title": "Git Available",
+          "type": "boolean"
+        },
+        "worktrees": {
+          "items": {
+            "$ref": "#/$defs/WorktreeSummarySchema"
+          },
+          "title": "Worktrees",
+          "type": "array"
+        }
+      },
+      "required": [
+        "git_available",
+        "worktrees"
+      ],
+      "title": "WorktreeListResponse",
+      "type": "object"
+    },
+    "WorktreeSummarySchema": {
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Branch"
+        },
+        "changed_files": {
+          "title": "Changed Files",
+          "type": "integer"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "head_sha": {
+          "title": "Head Sha",
+          "type": "string"
+        },
+        "is_dirty": {
+          "title": "Is Dirty",
+          "type": "boolean"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Session Id"
+        },
+        "state": {
+          "enum": [
+            "creating",
+            "ready",
+            "removing",
+            "removed",
+            "orphaned",
+            "failed"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "directory_missing",
+                "identity_mismatch",
+                "git_unavailable",
+                "removed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unavailable Reason"
+        },
+        "worktree_id": {
+          "title": "Worktree Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree_id",
+        "path",
+        "branch",
+        "head_sha",
+        "state",
+        "is_dirty",
+        "changed_files",
+        "session_id",
+        "created_at"
+      ],
+      "title": "WorktreeSummarySchema",
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -4375,18 +5910,26 @@
     "ApprovalRequestedPayload",
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
+    "BackgroundTaskListResponse",
+    "BackgroundTaskSummary",
     "CancelClientCommand",
+    "CheckpointListResponse",
+    "CheckpointSchema",
     "CompactSessionResponse",
     "CompactionCompletedPayload",
     "CompactionStartedPayload",
     "ContextUsageSchema",
     "ContextUsageUpdatedPayload",
+    "CreateMcpRequest",
+    "CreateMemoryRequest",
     "CreatePermissionRuleRequest",
     "CreateProjectRequest",
     "CreateProviderRequest",
     "CreateSessionRequest",
     "CreateSessionResponse",
+    "CreateSkillRequest",
     "CreateTerminalRequest",
+    "CreateWorktreeRequest",
     "ErrorEventPayload",
     "ErrorResponse",
     "ExtensionsResponse",
@@ -4399,6 +5942,10 @@
     "HealthResponse",
     "LspExtensionSchema",
     "McpExtensionSchema",
+    "MemoryDetailResponse",
+    "MemoryListResponse",
+    "MemoryProjectSchema",
+    "MemorySummarySchema",
     "PermissionRuleSchema",
     "PingClientCommand",
     "PlanStepSchema",
@@ -4415,6 +5962,8 @@
     "ProviderProfileSchema",
     "ProviderTestResponse",
     "ReasoningDeltaPayload",
+    "RestoreCheckpointRequest",
+    "RestoreCheckpointResponse",
     "ServerEventEnvelope",
     "ServerReadyEvent",
     "SessionDetailResponse",
@@ -4427,18 +5976,25 @@
     "SessionToolCallSchema",
     "SessionTraceResponse",
     "SettingsResponse",
+    "SkillDetailResponse",
     "SkillExtensionSchema",
+    "SubagentActionRequest",
+    "SubagentActionResponse",
+    "SubagentListResponse",
+    "SubagentSummary",
     "SwitchProviderRequest",
     "SwitchProviderResponse",
     "TerminalErrorEvent",
     "TerminalExitEvent",
     "TerminalInputCommand",
+    "TerminalListResponse",
     "TerminalOutputEvent",
     "TerminalPingCommand",
     "TerminalPongEvent",
     "TerminalResizeCommand",
     "TerminalSessionResponse",
     "TerminalSignalCommand",
+    "TerminalSummary",
     "TextDeltaPayload",
     "ThinkingCompletedPayload",
     "ToolCompletedPayload",
@@ -4456,16 +6012,22 @@
     "TurnFailedPayload",
     "UndoExecuteResponse",
     "UndoStateResponse",
+    "UpdateMcpRequest",
+    "UpdateMemoryRequest",
     "UpdateProjectRequest",
     "UpdateProviderRequest",
     "UpdateSessionRequest",
     "UpdateSettingsRequest",
+    "UpdateSkillRequest",
     "UserInputOptionSchema",
     "UserInputRequestedPayload",
     "UserInputResolvedPayload",
     "UserInputResponseCommand",
     "WorkspaceMetadataResponse",
-    "WorkspaceUndoStatePayload"
+    "WorkspaceUndoStatePayload",
+    "WorktreeApplyResponse",
+    "WorktreeListResponse",
+    "WorktreeSummarySchema"
   ],
   "exported_unions": [
     "ClientCommand",
@@ -4482,8 +6044,20 @@
     "ApprovalResponseCommand": {
       "$ref": "#/$defs/ApprovalResponseCommand"
     },
+    "BackgroundTaskListResponse": {
+      "$ref": "#/$defs/BackgroundTaskListResponse"
+    },
+    "BackgroundTaskSummary": {
+      "$ref": "#/$defs/BackgroundTaskSummary"
+    },
     "CancelClientCommand": {
       "$ref": "#/$defs/CancelClientCommand"
+    },
+    "CheckpointListResponse": {
+      "$ref": "#/$defs/CheckpointListResponse"
+    },
+    "CheckpointSchema": {
+      "$ref": "#/$defs/CheckpointSchema"
     },
     "ClientCommand": {
       "$ref": "#/$defs/ClientCommand"
@@ -4503,6 +6077,12 @@
     "ContextUsageUpdatedPayload": {
       "$ref": "#/$defs/ContextUsageUpdatedPayload"
     },
+    "CreateMcpRequest": {
+      "$ref": "#/$defs/CreateMcpRequest"
+    },
+    "CreateMemoryRequest": {
+      "$ref": "#/$defs/CreateMemoryRequest"
+    },
     "CreatePermissionRuleRequest": {
       "$ref": "#/$defs/CreatePermissionRuleRequest"
     },
@@ -4518,8 +6098,14 @@
     "CreateSessionResponse": {
       "$ref": "#/$defs/CreateSessionResponse"
     },
+    "CreateSkillRequest": {
+      "$ref": "#/$defs/CreateSkillRequest"
+    },
     "CreateTerminalRequest": {
       "$ref": "#/$defs/CreateTerminalRequest"
+    },
+    "CreateWorktreeRequest": {
+      "$ref": "#/$defs/CreateWorktreeRequest"
     },
     "ErrorEventPayload": {
       "$ref": "#/$defs/ErrorEventPayload"
@@ -4556,6 +6142,18 @@
     },
     "McpExtensionSchema": {
       "$ref": "#/$defs/McpExtensionSchema"
+    },
+    "MemoryDetailResponse": {
+      "$ref": "#/$defs/MemoryDetailResponse"
+    },
+    "MemoryListResponse": {
+      "$ref": "#/$defs/MemoryListResponse"
+    },
+    "MemoryProjectSchema": {
+      "$ref": "#/$defs/MemoryProjectSchema"
+    },
+    "MemorySummarySchema": {
+      "$ref": "#/$defs/MemorySummarySchema"
     },
     "PermissionRuleSchema": {
       "$ref": "#/$defs/PermissionRuleSchema"
@@ -4605,6 +6203,12 @@
     "ReasoningDeltaPayload": {
       "$ref": "#/$defs/ReasoningDeltaPayload"
     },
+    "RestoreCheckpointRequest": {
+      "$ref": "#/$defs/RestoreCheckpointRequest"
+    },
+    "RestoreCheckpointResponse": {
+      "$ref": "#/$defs/RestoreCheckpointResponse"
+    },
     "ServerEventEnvelope": {
       "$ref": "#/$defs/ServerEventEnvelope"
     },
@@ -4641,8 +6245,23 @@
     "SettingsResponse": {
       "$ref": "#/$defs/SettingsResponse"
     },
+    "SkillDetailResponse": {
+      "$ref": "#/$defs/SkillDetailResponse"
+    },
     "SkillExtensionSchema": {
       "$ref": "#/$defs/SkillExtensionSchema"
+    },
+    "SubagentActionRequest": {
+      "$ref": "#/$defs/SubagentActionRequest"
+    },
+    "SubagentActionResponse": {
+      "$ref": "#/$defs/SubagentActionResponse"
+    },
+    "SubagentListResponse": {
+      "$ref": "#/$defs/SubagentListResponse"
+    },
+    "SubagentSummary": {
+      "$ref": "#/$defs/SubagentSummary"
     },
     "SwitchProviderRequest": {
       "$ref": "#/$defs/SwitchProviderRequest"
@@ -4661,6 +6280,9 @@
     },
     "TerminalInputCommand": {
       "$ref": "#/$defs/TerminalInputCommand"
+    },
+    "TerminalListResponse": {
+      "$ref": "#/$defs/TerminalListResponse"
     },
     "TerminalOutputEvent": {
       "$ref": "#/$defs/TerminalOutputEvent"
@@ -4682,6 +6304,9 @@
     },
     "TerminalSignalCommand": {
       "$ref": "#/$defs/TerminalSignalCommand"
+    },
+    "TerminalSummary": {
+      "$ref": "#/$defs/TerminalSummary"
     },
     "TextDeltaPayload": {
       "$ref": "#/$defs/TextDeltaPayload"
@@ -4734,6 +6359,12 @@
     "UndoStateResponse": {
       "$ref": "#/$defs/UndoStateResponse"
     },
+    "UpdateMcpRequest": {
+      "$ref": "#/$defs/UpdateMcpRequest"
+    },
+    "UpdateMemoryRequest": {
+      "$ref": "#/$defs/UpdateMemoryRequest"
+    },
     "UpdateProjectRequest": {
       "$ref": "#/$defs/UpdateProjectRequest"
     },
@@ -4745,6 +6376,9 @@
     },
     "UpdateSettingsRequest": {
       "$ref": "#/$defs/UpdateSettingsRequest"
+    },
+    "UpdateSkillRequest": {
+      "$ref": "#/$defs/UpdateSkillRequest"
     },
     "UserInputOptionSchema": {
       "$ref": "#/$defs/UserInputOptionSchema"
@@ -4763,6 +6397,15 @@
     },
     "WorkspaceUndoStatePayload": {
       "$ref": "#/$defs/WorkspaceUndoStatePayload"
+    },
+    "WorktreeApplyResponse": {
+      "$ref": "#/$defs/WorktreeApplyResponse"
+    },
+    "WorktreeListResponse": {
+      "$ref": "#/$defs/WorktreeListResponse"
+    },
+    "WorktreeSummarySchema": {
+      "$ref": "#/$defs/WorktreeSummarySchema"
     }
   },
   "title": "NeuroCodeDesktopServerContracts",

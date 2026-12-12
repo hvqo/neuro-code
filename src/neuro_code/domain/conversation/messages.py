@@ -51,6 +51,7 @@ class SyntheticReason(StrEnum):
     PROJECT_MEMORY_INDEX = "project-memory-index"
     WORKING_SET = "working-set"
     COMPACTION_SUMMARY = "compaction-summary"
+    RUNTIME_WORKTREE = "runtime-worktree"
     RUNTIME_PLAN = "runtime-plan"
     RUNTIME_BUDGET = "runtime-budget"
     RUNTIME_CHECKPOINT = "runtime-checkpoint"

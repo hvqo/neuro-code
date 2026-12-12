@@ -122,6 +122,8 @@ class CoreMixin(_SqliteSessionPersistenceContext):
         context_affinity: str | None = None,
         sandbox_profile: SandboxProfile = SandboxProfile.OFF,
         project_id: str | None = None,
+        *,
+        alias: tuple[str, str] | None = None,
     ) -> str:
         session_id = str(uuid.uuid4())
 
@@ -151,9 +153,38 @@ class CoreMixin(_SqliteSessionPersistenceContext):
                     ),
                 )
 
+                if alias is not None:
+                    namespace = _session_alias_value(
+                        alias[0], field_name="namespace", limit=_SESSION_ALIAS_NAMESPACE_LIMIT
+                    )
+                    external_id = _session_alias_value(
+                        alias[1], field_name="external ID", limit=_SESSION_ALIAS_ID_LIMIT
+                    )
+                    try:
+                        connection.execute(
+                            "INSERT INTO session_aliases(namespace, external_id, session_id) VALUES (?, ?, ?)",
+                            (namespace, external_id, session_id),
+                        )
+                    except sqlite3.IntegrityError as error:
+                        raise SessionError("session alias is already bound") from error
+
         async with self._write_lock:
             await run_blocking(create)
         return session_id
+
+    async def session_aliases(self, namespace: str) -> dict[str, str]:
+        """Return session IDs mapped to their unique alias in one namespace."""
+
+        def load() -> dict[str, str]:
+            with closing(self._connect()) as connection:
+                return dict(
+                    connection.execute(
+                        "SELECT session_id, external_id FROM session_aliases WHERE namespace = ?",
+                        (namespace,),
+                    )
+                )
+
+        return await run_blocking(load)
 
     async def load_context_generation(self, session_id: str) -> int:
         generation, _ = await self.load_context_generation_state(session_id)

@@ -16,6 +16,7 @@ MAX_PROJECTION_JOURNAL_BYTES = 512 * 1024
 _JOURNALED_REASONS = frozenset(
     {
         SyntheticReason.WORKING_SET,
+        SyntheticReason.RUNTIME_WORKTREE,
         SyntheticReason.RUNTIME_PLAN,
         SyntheticReason.RUNTIME_BUDGET,
         SyntheticReason.RUNTIME_CHECKPOINT,

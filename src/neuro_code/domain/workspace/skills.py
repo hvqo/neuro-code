@@ -201,6 +201,8 @@ def _strip_quotes(value: str) -> str:
     if len(value) >= 2 and (
         (value[0] == '"' and value[-1] == '"') or (value[0] == "'" and value[-1] == "'")
     ):
+        if value.startswith("'"):
+            return value[1:-1].replace("''", "'")
         return value[1:-1]
     return value
 
@@ -309,6 +311,38 @@ def _cap_string(s: str, max_len: int) -> str:
     if len(s) > max_len:
         return s[:max_len]
     return s
+
+
+def render_skill_markdown(name: str, description: str, content: str, original: str = "") -> str:
+    """Keep unrelated frontmatter (including when-to-use) on desktop edits."""
+    description = description.strip()
+    if not description or len(description.splitlines()) != 1 or not content.strip():
+        raise ValueError("Skill description and body are required")
+    match = _FRONTMATTER_RE.match(original.lstrip())
+    fields = match.group("yaml").splitlines() if match else []
+    extra = [
+        line for line in fields if line.partition(":")[0].strip() not in {"name", "description"}
+    ]
+    quoted = "'" + description.replace("'", "''") + "'"
+    header = "\n".join([f"name: {name}", f"description: {quoted}", *extra])
+    result = f"---\n{header}\n---\n{content}"
+    parsed = parse_frontmatter(result, name)
+    if (
+        not parsed
+        or parsed.name != name
+        or parsed.description != description
+        or _contains_control_characters(result)
+        or len(result.encode()) > MAX_SINGLE_SKILL_BYTES
+    ):
+        raise ValueError("Invalid or oversized skill")
+    return result
+
+
+def editable_skill_body(content: str) -> str:
+    """Unlike prompt rendering, preserve leading code indentation and blank lines."""
+    stripped = content.lstrip()
+    match = _FRONTMATTER_RE.match(stripped)
+    return stripped[match.end() :] if match else content
 
 
 def extract_skill_body(content: str) -> str:

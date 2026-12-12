@@ -11,7 +11,7 @@ tools, or exposes child transcript content.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from neuro_code.application.ports.storage import SessionStore
 from neuro_code.application.sessions.lifecycle import (
@@ -25,6 +25,9 @@ from neuro_code.application.sessions.subagent_queries import (
 )
 from neuro_code.domain.session_tasks import SessionTaskKind
 from neuro_code.shared.errors import ConfigurationError
+
+if TYPE_CHECKING:
+    from neuro_code.application.workflows.subagent_runs import SubagentRuns
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,6 +109,21 @@ class SubagentRelationshipLifecycleService:
     ) -> None:
         self._store = store
         self._lifecycle = lifecycle
+
+    async def cancel(self, request: GetSubagentRelationshipRequest, runs: SubagentRuns) -> bool:
+        """Signal only an active child actually owned by this process and parent."""
+        link = await self._store.load_subagent_link(
+            request.parent_session_id, request.parent_task_id
+        )
+        task = await self._store.get_session_task(request.parent_session_id, request.parent_task_id)
+        if (
+            not link
+            or not task
+            or task.kind is not SessionTaskKind.SUBAGENT
+            or not task.status.active
+        ):
+            return False
+        return runs.cancel(link)
 
     async def execute(
         self,

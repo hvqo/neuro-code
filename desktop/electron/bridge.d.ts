@@ -29,6 +29,7 @@ export interface NeuroDesktopBridge {
   getServerConnection: () => Promise<DesktopServerConnection>;
   selectWorkspaceDirectory: () => Promise<SelectWorkspaceResult>;
   selectAttachmentFiles: () => Promise<SelectAttachmentsResult>;
+  openPath: (targetPath: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
   windowControls: DesktopWindowControls;
 }

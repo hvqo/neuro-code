@@ -6,8 +6,15 @@ import type {
   CreateSessionRequest,
   CreateSessionResponse,
   CreateTerminalRequest,
+  CreateWorktreeRequest,
+  WorktreeApplyResponse,
+  WorktreeListResponse,
+  WorktreeSummarySchema,
   ErrorResponse,
   ExtensionsResponse,
+  CreateMcpRequest, UpdateMcpRequest, McpExtensionSchema,
+  CreateSkillRequest, UpdateSkillRequest, SkillDetailResponse,
+  CreateMemoryRequest, UpdateMemoryRequest, MemoryListResponse, MemoryDetailResponse,
   ForkSessionResponse,
   GitInspectionResponse,
   HealthResponse,
@@ -26,7 +33,14 @@ import type {
   SwitchProviderRequest,
   SwitchProviderResponse,
   TerminalSessionResponse,
+  TerminalListResponse,
+  SubagentListResponse,
+  SubagentActionRequest,
+  SubagentActionResponse,
+  BackgroundTaskListResponse,
+  BackgroundTaskSummary,
   UndoExecuteResponse,
+  CheckpointListResponse, RestoreCheckpointRequest, RestoreCheckpointResponse,
   UndoStateResponse,
   UpdateProjectRequest,
   UpdateProviderRequest,
@@ -161,6 +175,30 @@ export class DesktopHttpClient {
     });
   }
 
+  listWorktrees(): Promise<WorktreeListResponse> {
+    return this.request('GET', '/api/v1/worktrees');
+  }
+
+  createWorktree(body: CreateWorktreeRequest = {}): Promise<WorktreeSummarySchema> {
+    return this.request('POST', '/api/v1/worktrees', { body });
+  }
+
+  getWorktree(id: string): Promise<WorktreeSummarySchema> {
+    return this.request('GET', '/api/v1/worktrees/' + encodeURIComponent(id));
+  }
+
+  applyWorktree(id: string): Promise<WorktreeApplyResponse> {
+    return this.request('POST', '/api/v1/worktrees/' + encodeURIComponent(id) + '/apply');
+  }
+
+  deleteWorktree(id: string, force = false): Promise<void> {
+    return this.request(
+      'DELETE',
+      '/api/v1/worktrees/' + encodeURIComponent(id) + (force ? '?force=true' : ''),
+      { expectEmpty: true },
+    );
+  }
+
   // Sessions
   listSessions(params?: {
     project_id?: string;
@@ -222,11 +260,23 @@ export class DesktopHttpClient {
     );
   }
 
-  getSessionDiff(sessionId: string): Promise<SessionDiffResponse> {
+  getSessionDiff(
+    sessionId: string,
+    scope: 'working' | 'baseline' = 'working',
+  ): Promise<SessionDiffResponse> {
     return this.request<SessionDiffResponse>(
       'GET',
-      `/api/v1/sessions/${encodeURIComponent(sessionId)}/diff`,
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/diff` +
+        (scope === 'baseline' ? '?scope=baseline' : ''),
     );
+  }
+
+  getCheckpoints(sessionId: string): Promise<CheckpointListResponse> {
+    return this.request('GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/checkpoints`);
+  }
+
+  restoreCheckpoint(sessionId: string, checkpointId: string, body: RestoreCheckpointRequest): Promise<RestoreCheckpointResponse> {
+    return this.request('POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`, { body });
   }
 
   getSessionUndo(sessionId: string): Promise<UndoStateResponse> {
@@ -305,6 +355,71 @@ export class DesktopHttpClient {
     return this.request<ExtensionsResponse>('GET', '/api/v1/extensions');
   }
 
+  reloadExtensions(): Promise<ExtensionsResponse> {
+    return this.request('POST', '/api/v1/extensions/reload');
+  }
+
+  createMcp(body: CreateMcpRequest): Promise<McpExtensionSchema> {
+    return this.request('POST', '/api/v1/extensions/mcp', { body });
+  }
+
+  updateMcp(name: string, body: UpdateMcpRequest): Promise<McpExtensionSchema> {
+    return this.request('PATCH', `/api/v1/extensions/mcp/${encodeURIComponent(name)}`, { body });
+  }
+
+  deleteMcp(name: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/extensions/mcp/${encodeURIComponent(name)}`, { expectEmpty: true });
+  }
+
+  private skillPath(scope: string, name: string): string {
+    return `/api/v1/extensions/skills/${encodeURIComponent(scope)}/${encodeURIComponent(name)}`;
+  }
+
+  getSkill(scope: string, name: string): Promise<SkillDetailResponse> {
+    return this.request('GET', this.skillPath(scope, name));
+  }
+
+  createSkill(body: CreateSkillRequest): Promise<SkillDetailResponse> {
+    return this.request('POST', '/api/v1/extensions/skills', { body });
+  }
+
+  updateSkill(scope: string, name: string, body: UpdateSkillRequest): Promise<SkillDetailResponse> {
+    return this.request('PUT', this.skillPath(scope, name), { body });
+  }
+
+  deleteSkill(scope: string, name: string): Promise<void> {
+    return this.request('DELETE', this.skillPath(scope, name), { expectEmpty: true });
+  }
+
+  private memoryPath(projectId?: string, id?: string): string {
+    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+    return `/api/v1/memory${id !== undefined ? '/' + encodeURIComponent(id) : ''}${query}`;
+  }
+
+  listMemory(projectId?: string): Promise<MemoryListResponse> {
+    return this.request('GET', this.memoryPath(projectId));
+  }
+
+  getMemory(id: string, projectId?: string): Promise<MemoryDetailResponse> {
+    return this.request('GET', this.memoryPath(projectId, id));
+  }
+
+  createMemory(body: CreateMemoryRequest, projectId?: string): Promise<MemoryDetailResponse> {
+    return this.request('POST', this.memoryPath(projectId), { body });
+  }
+
+  updateMemory(id: string, body: UpdateMemoryRequest, projectId?: string): Promise<MemoryDetailResponse> {
+    return this.request('PATCH', this.memoryPath(projectId, id), { body });
+  }
+
+  deleteMemory(id: string, projectId?: string): Promise<void> {
+    return this.request('DELETE', this.memoryPath(projectId, id), { expectEmpty: true });
+  }
+
+  clearMemory(projectId?: string): Promise<void> {
+    return this.request('DELETE', this.memoryPath(projectId), { expectEmpty: true });
+  }
+
   getSessionTrace(sessionId: string): Promise<SessionTraceResponse> {
     return this.request<SessionTraceResponse>(
       'GET',
@@ -312,7 +427,31 @@ export class DesktopHttpClient {
     );
   }
 
+  getSubagents(id: string) {
+    return this.request<SubagentListResponse>('GET', `/api/v1/sessions/${encodeURIComponent(id)}/subagents`);
+  }
+
+  subagentAction(id: string, child: string, body: SubagentActionRequest) {
+    return this.request<SubagentActionResponse>('POST', `/api/v1/sessions/${encodeURIComponent(id)}/subagents/${encodeURIComponent(child)}/actions`, { body });
+  }
+
+  getBackgroundTasks(id: string) {
+    return this.request<BackgroundTaskListResponse>('GET', `/api/v1/sessions/${encodeURIComponent(id)}/background-tasks`);
+  }
+
+  cancelBackgroundTask(id: string, task: string) {
+    return this.request<BackgroundTaskSummary>('POST', `/api/v1/sessions/${encodeURIComponent(id)}/background-tasks/${encodeURIComponent(task)}/cancel`);
+  }
+
   // Terminals
+  getTerminals() {
+    return this.request<TerminalListResponse>('GET', '/api/v1/terminals');
+  }
+
+  deleteTerminal(id: string) {
+    return this.request<void>('DELETE', `/api/v1/terminals/${encodeURIComponent(id)}`, { expectEmpty: true });
+  }
+
   createTerminal(body: CreateTerminalRequest = {}): Promise<TerminalSessionResponse> {
     return this.request<TerminalSessionResponse>('POST', '/api/v1/terminals', { body });
   }

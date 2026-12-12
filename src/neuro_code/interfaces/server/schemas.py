@@ -112,7 +112,51 @@ class UpdateProjectRequest(_StrictRequestModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+WorktreeStateName = Literal["creating", "ready", "removing", "removed", "orphaned", "failed"]
+WorktreeUnavailableReason = Literal[
+    "directory_missing", "identity_mismatch", "git_unavailable", "removed"
+]
+WorktreeIdentifier = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,127}$")]
+GitRef = Annotated[str, Field(min_length=1, max_length=512)]
+
+
+class CreateWorktreeRequest(_StrictRequestModel):
+    branch: GitRef | None = None
+    base_revision: GitRef | None = None
+    label: str | None = Field(default=None, max_length=200)
+
+
+class WorktreeSummarySchema(_ResponseModel):
+    worktree_id: str
+    path: str
+    branch: str | None
+    head_sha: str
+    unavailable_reason: WorktreeUnavailableReason | None = None
+    state: WorktreeStateName
+    is_dirty: bool
+    changed_files: int
+    session_id: str | None
+    created_at: str
+
+
+class WorktreeApplyResponse(_ResponseModel):
+    worktree_id: str
+    applied: bool
+    files: list[str]
+
+
+class WorktreeListResponse(_ResponseModel):
+    git_available: bool
+    worktrees: list[WorktreeSummarySchema]
+
+
 class SessionSummarySchema(_ResponseModel):
+    execution_mode: Literal["local", "worktree"] = "local"
+    worktree_id: str | None = None
+    worktree_branch: str | None = None
+    worktree_path: str | None = None
+    worktree_state: WorktreeStateName | None = None
+    worktree_unavailable_reason: WorktreeUnavailableReason | None = None
     id: str
     cwd: str
     provider: str
@@ -132,6 +176,10 @@ class SessionListResponse(_ResponseModel):
 
 
 class CreateSessionRequest(_StrictRequestModel):
+    execution_mode: Literal["local", "worktree"] = "local"
+    worktree_id: WorktreeIdentifier | None = None
+    branch_name: GitRef | None = None
+    base_revision: GitRef | None = None
     project_id: str | None = None
     title: str | None = Field(default=None, max_length=200)
 
@@ -175,6 +223,38 @@ class UndoStateResponse(_ResponseModel):
     checkpoint_id: str | None = None
     reason: str | None = None
     updated_at: str | None = None
+
+
+class CheckpointSchema(_ResponseModel):
+    checkpoint_id: str
+    turn_id: str
+    created_at: str
+    prompt_preview: str
+    user_ordinal: int | None
+    changed_files: list[str]
+    available: bool
+    unavailable_reason: str | None
+    is_latest: bool
+    affected_turns: int
+
+
+class CheckpointListResponse(_ResponseModel):
+    session_id: str
+    checkpoints: list[CheckpointSchema]
+
+
+class RestoreCheckpointRequest(_StrictRequestModel):
+    mode: Literal["code_only", "code_and_conversation"]
+
+
+class RestoreCheckpointResponse(_ResponseModel):
+    session_id: str
+    checkpoint_id: str
+    restored_files: list[str]
+    rolled_back_turns: int
+    mode: Literal["code_only", "code_and_conversation"]
+    restored_prompt: str | None
+    undo_state: UndoStateResponse
 
 
 class ContextUsageSchema(_ResponseModel):
@@ -264,6 +344,7 @@ class SessionDiffResponse(_ResponseModel):
     session_id: str
     files: list[SessionDiffFileSchema]
     unified_diff: str
+    base_commit_sha: str | None = None
     omitted_files: int = 0
     scan_limited: bool = False
 
@@ -453,7 +534,86 @@ class SkillExtensionSchema(_ResponseModel):
     location: str
 
 
+class UpdateMcpRequest(_StrictRequestModel):
+    transport: Literal["stdio", "http", "sse"] | None = None
+    command: str | None = None
+    args: list[str] | None = None
+    url: str | None = None
+    env: dict[str, str | None] | None = None
+    headers: dict[str, str | None] | None = None
+    enabled: bool | None = Field(default=None, strict=True)
+
+
+class CreateMcpRequest(UpdateMcpRequest):
+    name: str
+
+
+class UpdateSkillRequest(_StrictRequestModel):
+    description: str
+    content: str
+
+
+class CreateSkillRequest(UpdateSkillRequest):
+    scope: Literal["workspace", "user"]
+    name: str
+
+
+class SkillDetailResponse(SkillExtensionSchema):
+    content: str
+    markdown: str
+
+
+class CreateMemoryRequest(_StrictRequestModel):
+    name: str
+    description: str
+    type: Literal["project", "feedback", "user", "reference"] = "project"
+    content: str
+
+
+class UpdateMemoryRequest(_StrictRequestModel):
+    name: str | None = None
+    description: str | None = None
+    type: Literal["project", "feedback", "user", "reference"] | None = None
+    content: str | None = None
+
+
+class MemorySummarySchema(_ResponseModel):
+    id: str
+    name: str
+    description: str
+    type: Literal["project", "feedback", "user", "reference"]
+    created_at: str
+    updated_at: str
+
+
+class MemoryDetailResponse(MemorySummarySchema):
+    content: str
+    origin_session_id: str
+    updated_session_id: str | None
+
+
+class MemoryProjectSchema(_ResponseModel):
+    id: str
+    name: str
+
+
+class MemoryListResponse(_ResponseModel):
+    projects: list[MemoryProjectSchema]
+    project_id: str | None
+    memories: list[MemorySummarySchema]
+    index: str
+
+
 class McpExtensionSchema(_ResponseModel):
+    source: Literal["managed", "external"]
+    command: str | None
+    args: list[str]
+    url: str | None
+    env_keys: list[str]
+    header_keys: list[str]
+    has_secret: bool
+    args_hidden: bool
+    url_hidden: bool
     name: str
     transport: str
     enabled: bool
@@ -799,7 +959,69 @@ CLIENT_COMMAND_ADAPTER: TypeAdapter[ClientCommand] = TypeAdapter(ClientCommand)
 # ---------------------------------------------------------------------------
 
 
+class TerminalSummary(_ResponseModel):
+    terminal_id: str
+    title: str
+    cwd: str
+    session_id: str | None
+    worktree_id: str | None
+    worktree_branch: str | None
+    status: Literal["running", "exited"]
+    exit_code: int | None
+    created_at: str
+
+
+class TerminalListResponse(_ResponseModel):
+    terminals: list[TerminalSummary]
+
+
+class SubagentSummary(_ResponseModel):
+    subagent_id: str
+    alias: str
+    child_session_id: str
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    task_summary: str
+    role: str
+    result_preview: str
+    created_at: str
+    updated_at: str
+    available_actions: list[Literal["resume", "fork", "cancel"]]
+
+
+class SubagentListResponse(_ResponseModel):
+    subagents: list[SubagentSummary]
+
+
+class SubagentActionRequest(_StrictRequestModel):
+    action: Literal["resume", "fork", "cancel"]
+
+
+class SubagentActionResponse(_ResponseModel):
+    child_session_id: str
+    forked_session_id: str | None
+
+
+class BackgroundTaskSummary(_ResponseModel):
+    task_id: str
+    command: str
+    status: Literal["running", "completed", "failed", "cancelled"]
+    exit_code: int | None
+    started_at: str
+    finished_at: str | None
+    output_tail: str
+    truncated: bool
+
+
+class BackgroundTaskListResponse(_ResponseModel):
+    tasks: list[BackgroundTaskSummary]
+
+
 class CreateTerminalRequest(_StrictRequestModel):
+    title: str | None = Field(
+        default=None, min_length=1, max_length=80, pattern=r"^[^\x00-\x1f\x7f]+$"
+    )
+    session_id: str | None = Field(default=None, min_length=1, max_length=256)
+    worktree_id: WorktreeIdentifier | None = None
     command: str | None = Field(default=None, min_length=1, max_length=512)
     args: list[str] = Field(default_factory=list)
     cwd: str = Field(default=".", min_length=1, max_length=4096)
@@ -896,6 +1118,10 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         ProjectListResponse,
         CreateProjectRequest,
         UpdateProjectRequest,
+        CreateWorktreeRequest,
+        WorktreeSummarySchema,
+        WorktreeListResponse,
+        WorktreeApplyResponse,
         SessionSummarySchema,
         SessionListResponse,
         CreateSessionRequest,
@@ -905,6 +1131,10 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         PlanStepSchema,
         SessionPlanSchema,
         UndoStateResponse,
+        CheckpointSchema,
+        CheckpointListResponse,
+        RestoreCheckpointRequest,
+        RestoreCheckpointResponse,
         ContextUsageSchema,
         SessionDetailResponse,
         UpdateSessionRequest,
@@ -932,6 +1162,17 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         SettingsResponse,
         UpdateSettingsRequest,
         SkillExtensionSchema,
+        UpdateMcpRequest,
+        CreateMcpRequest,
+        UpdateSkillRequest,
+        CreateSkillRequest,
+        SkillDetailResponse,
+        CreateMemoryRequest,
+        UpdateMemoryRequest,
+        MemorySummarySchema,
+        MemoryDetailResponse,
+        MemoryProjectSchema,
+        MemoryListResponse,
         McpExtensionSchema,
         LspExtensionSchema,
         ExtensionsResponse,
@@ -972,6 +1213,14 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         UserInputResponseCommand,
         PingClientCommand,
         CreateTerminalRequest,
+        TerminalSummary,
+        TerminalListResponse,
+        SubagentSummary,
+        SubagentListResponse,
+        SubagentActionRequest,
+        SubagentActionResponse,
+        BackgroundTaskSummary,
+        BackgroundTaskListResponse,
         TerminalSessionResponse,
         TerminalInputCommand,
         TerminalResizeCommand,
@@ -1004,18 +1253,25 @@ __all__ = [
     "ApprovalRequestedPayload",
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
+    "BackgroundTaskListResponse",
+    "BackgroundTaskSummary",
     "CancelClientCommand",
+    "CheckpointListResponse",
+    "CheckpointSchema",
     "ClientCommand",
     "CompactSessionResponse",
     "CompactionCompletedPayload",
     "CompactionStartedPayload",
     "ContextUsageSchema",
     "ContextUsageUpdatedPayload",
+    "CreateMcpRequest",
+    "CreateMemoryRequest",
     "CreatePermissionRuleRequest",
     "CreateProjectRequest",
     "CreateProviderRequest",
     "CreateSessionRequest",
     "CreateSessionResponse",
+    "CreateSkillRequest",
     "CreateTerminalRequest",
     "ErrorEventPayload",
     "ErrorResponse",
@@ -1030,6 +1286,10 @@ __all__ = [
     "HealthResponse",
     "LspExtensionSchema",
     "McpExtensionSchema",
+    "MemoryDetailResponse",
+    "MemoryListResponse",
+    "MemoryProjectSchema",
+    "MemorySummarySchema",
     "PermissionRuleSchema",
     "PingClientCommand",
     "PlanStepSchema",
@@ -1048,6 +1308,8 @@ __all__ = [
     "ProviderTestResponse",
     "ProxyModeName",
     "ReasoningDeltaPayload",
+    "RestoreCheckpointRequest",
+    "RestoreCheckpointResponse",
     "SandboxProfileName",
     "ServerEventEnvelope",
     "ServerEventType",
@@ -1062,13 +1324,19 @@ __all__ = [
     "SessionToolCallSchema",
     "SessionTraceResponse",
     "SettingsResponse",
+    "SkillDetailResponse",
     "SkillExtensionSchema",
+    "SubagentActionRequest",
+    "SubagentActionResponse",
+    "SubagentListResponse",
+    "SubagentSummary",
     "SwitchProviderRequest",
     "SwitchProviderResponse",
     "TerminalClientCommand",
     "TerminalErrorEvent",
     "TerminalExitEvent",
     "TerminalInputCommand",
+    "TerminalListResponse",
     "TerminalOutputEvent",
     "TerminalPingCommand",
     "TerminalPongEvent",
@@ -1076,6 +1344,7 @@ __all__ = [
     "TerminalServerEvent",
     "TerminalSessionResponse",
     "TerminalSignalCommand",
+    "TerminalSummary",
     "TextDeltaPayload",
     "ThinkingCompletedPayload",
     "ToolCompletedPayload",
@@ -1093,10 +1362,13 @@ __all__ = [
     "TurnFailedPayload",
     "UndoExecuteResponse",
     "UndoStateResponse",
+    "UpdateMcpRequest",
+    "UpdateMemoryRequest",
     "UpdateProjectRequest",
     "UpdateProviderRequest",
     "UpdateSessionRequest",
     "UpdateSettingsRequest",
+    "UpdateSkillRequest",
     "UserInputOptionSchema",
     "UserInputRequestedPayload",
     "UserInputResolvedPayload",

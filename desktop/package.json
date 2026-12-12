@@ -9,6 +9,7 @@
     "check:types": "node scripts/generate-types.mjs --check",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "vitest run",
+    "test:e2e": "vitest run --config vitest.e2e.config.ts",
     "test:watch": "vitest",
     "build:renderer": "vite build",
     "build:electron": "node scripts/build-electron.mjs",

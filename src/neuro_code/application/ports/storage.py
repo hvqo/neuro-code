@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -42,6 +42,8 @@ class SessionStore(Protocol):
         context_affinity: str | None = None,
         sandbox_profile: SandboxProfile = SandboxProfile.OFF,
         project_id: str | None = None,
+        *,
+        alias: tuple[str, str] | None = None,
     ) -> str: ...
 
     async def import_session(self, snapshot: SessionSnapshot) -> str: ...
@@ -51,6 +53,16 @@ class SessionStore(Protocol):
     async def fork_session(self, session_id: str) -> str: ...
 
     async def append_event(self, session_id: str, event: AgentEvent) -> None: ...
+
+    async def restore_checkpoint(
+        self,
+        rolled: Sequence[WorkspaceUndoAssociation],
+        *,
+        sequence: int,
+        item_count: int,
+        truncate_at: int | None,
+        restore_code: Callable[[], Awaitable[None]],
+    ) -> bool: ...
 
     async def claim_workspace_undo(
         self,
@@ -273,6 +285,8 @@ class SessionStore(Protocol):
     ) -> list[SubagentLink]: ...
 
     async def load_events(self, session_id: str) -> list[dict[str, Any]]: ...
+
+    async def session_aliases(self, namespace: str) -> dict[str, str]: ...
 
     async def bind_session_alias(
         self,

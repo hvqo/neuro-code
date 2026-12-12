@@ -51,6 +51,7 @@ if TYPE_CHECKING:
         ReadOnlySubagentApplicationService,
     )
     from neuro_code.application.workflows.subagent_capabilities import SubagentCapabilitySet
+    from neuro_code.application.workflows.subagent_runs import SubagentRuns
     from neuro_code.application.worktrees import WorktreeApplicationService
     from neuro_code.bootstrap.factories import (
         LocalProcessSandboxFactory,
@@ -69,6 +70,10 @@ class CompositionRootMixin:
         settings: ApplicationSettings
         config: AppConfig
         store: SessionStore
+
+        @property
+        def subagent_runs(self) -> SubagentRuns: ...
+
         background_tasks: BackgroundTaskSupervisor
         _provider_factory: ProviderFactory
         _local_process_sandbox_factory: LocalProcessSandboxFactory

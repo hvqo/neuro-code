@@ -17,5 +17,5 @@
     "noEmit": true,
     "types": ["vite/client", "vitest/globals"]
   },
-  "include": ["renderer/src", "electron/bridge.d.ts"]
+  "include": ["renderer/src", "electron/bridge.d.ts", "e2e/**/*.ts", "vitest.e2e.config.ts"]
 }

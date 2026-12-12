@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from neuro_code.application.checkpoints.turn_undo import TurnWorkspaceCheckpointCoordinator
 from neuro_code.application.permissions.policy import (
     PermissionEffect,
     PermissionManager,
@@ -51,6 +52,8 @@ from neuro_code.application.sessions.service import SessionApplicationService
 from neuro_code.application.sessions.summary import SessionSummaryQueryService
 from neuro_code.application.sessions.terminal_sessions import LocalInteractiveTerminalManager
 from neuro_code.application.settings import ApplicationSettings
+from neuro_code.application.workflows.subagent_runs import SubagentRuns
+from neuro_code.bootstrap import managed_mcp
 from neuro_code.bootstrap.composition import ApplicationComposition
 from neuro_code.bootstrap.configuration import load_config
 from neuro_code.domain.conversation.events import AgentEventKind
@@ -58,17 +61,21 @@ from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.terminal.models import DEFAULT_TERMINAL_OUTPUT_CAPACITY, TerminalSize
+from neuro_code.domain.workspace.skills import editable_skill_body
 from neuro_code.domain.workspace_undo import WorkspaceUndoAssociation
+from neuro_code.infrastructure.git.inspection import project_git_diff
 from neuro_code.infrastructure.persistence.ui_preferences import JsonUiPreferencesStore
 from neuro_code.infrastructure.providers.provider_catalog import HttpProviderCatalog
 from neuro_code.infrastructure.providers.provider_settings import JsonProviderSettingsStore
 from neuro_code.infrastructure.workspace.paths import FilesystemWorkspacePathResolver
+from neuro_code.infrastructure.workspace.skill_editor import FilesystemSkillEditor
 from neuro_code.interfaces.server.app import serve_desktop_server
 from neuro_code.interfaces.server.auth import (
     resolve_server_token,
     sanitize_error_message,
     validate_loopback_host,
 )
+from neuro_code.interfaces.server.memory import DesktopMemory
 from neuro_code.interfaces.server.runtime import DesktopServerRuntime
 from neuro_code.interfaces.server.schemas import (
     CreatePermissionRuleRequest,
@@ -85,12 +92,16 @@ from neuro_code.interfaces.server.schemas import (
     SandboxProfileName,
     SessionDiffFileSchema,
     SessionDiffResponse,
+    SkillDetailResponse,
     SkillExtensionSchema,
     SwitchProviderResponse,
+    UpdateMcpRequest,
     UpdateProviderRequest,
+    UpdateSkillRequest,
     WebFetchModeName,
     WebSearchModeName,
 )
+from neuro_code.interfaces.server.worktrees import DesktopWorktrees
 from neuro_code.shared.async_utils import run_blocking
 from neuro_code.shared.errors import ConfigurationError, TerminalError
 
@@ -119,6 +130,14 @@ class BootstrapServerBackend:
     ) -> None:
         self._application = application
         self._config: AppConfig = application.config
+        self.memory = DesktopMemory(
+            self.workspace_root,
+            self.library_store,
+            application.project_memory_store,
+            application.project_memory_extractions,
+        )
+        self._extensions_lock = asyncio.Lock()
+        self._skills = FilesystemSkillEditor(self.workspace_root)
         self._git_inspection = application.create_git_inspection_service(config=self._config)
         self._ui_preferences: UiPreferencesStore = (
             ui_preferences
@@ -132,7 +151,10 @@ class BootstrapServerBackend:
         self._desktop_prefs_path = self._config.state_dir / _DESKTOP_PREFS_FILENAME
         self._desktop_prefs_lock = asyncio.Lock()
         self._permission_rules_lock = asyncio.Lock()
-        self._terminals: LocalInteractiveTerminalManager | None = None
+        self.worktrees = DesktopWorktrees(
+            application.create_worktree_service(), application.store, self._config.cwd
+        )
+        self._terminals: dict[Path, LocalInteractiveTerminalManager] = {}
         self._terminal_lock = asyncio.Lock()
 
         # Load persisted desktop-specific overrides (font scale, terminal toggle, memory toggle)
@@ -166,6 +188,10 @@ class BootstrapServerBackend:
 
     def redaction_values(self) -> tuple[str, ...]:
         return self._config.redaction_values(os.environ)
+
+    @property
+    def subagent_runs(self) -> SubagentRuns:
+        return self._application.subagent_runs
 
     @property
     def session_store(self) -> SessionStore:
@@ -581,11 +607,7 @@ class BootstrapServerBackend:
                 self._config = override_sandbox(self._config, parsed_sandbox)
                 self._application.config = self._config
                 needs_reset = True
-                async with self._terminal_lock:
-                    if self._terminals is not None:
-                        with contextlib.suppress(BaseException):
-                            await self._terminals.shutdown()
-                        self._terminals = None
+                await self.close_terminals()
             desktop_updates["sandbox_profile"] = parsed_sandbox.value
 
         if font_scale is not None:
@@ -709,24 +731,71 @@ class BootstrapServerBackend:
             await run_blocking(store.save, updated)
         return await self.list_permission_rules()
 
-    def discover_extensions(self) -> ExtensionsResponse:
-        skill_result = self._application.rediscover_skills(self._config.cwd)
+    async def edit_mcp(
+        self, name: str, body: UpdateMcpRequest | None, *, create: bool
+    ) -> McpExtensionSchema | None:
+        async with self._extensions_lock:
+            original = await run_blocking(
+                managed_mcp.edit_config, self._config, name, body, create=create
+            )
+            try:
+                await self._reload_config(preferred_profile=self._config.selected_provider)
+            except BaseException as error:
+                await run_blocking(
+                    managed_mcp.replace_config, self._config.state_dir / "config.toml", original
+                )
+                if isinstance(error, ConfigurationError):
+                    raise ValueError("Cannot reload MCP configuration") from error
+                raise
+            return managed_mcp.summary(self._config.mcp_servers[name], set()) if body else None
+
+    async def skill(
+        self, scope: str, name: str, body: UpdateSkillRequest | None, *, create: bool, delete: bool
+    ) -> SkillDetailResponse | None:
+        async with self._extensions_lock:
+            if delete:
+                await run_blocking(self._skills.delete, scope, name)
+                return None
+            if body:
+                await run_blocking(
+                    self._skills.save, scope, name, body.description, body.content, create=create
+                )
+            item, markdown = await run_blocking(self._skills.read, scope, name)
+            return SkillDetailResponse(
+                name=item.name,
+                description=item.description,
+                source=scope,
+                location=item.relative_path,
+                content=editable_skill_body(markdown),
+                markdown=markdown,
+            )
+
+    async def reload_extensions(self) -> ExtensionsResponse:
+        async with self._extensions_lock:
+            try:
+                await self._reload_config(preferred_profile=self._config.selected_provider)
+            except ConfigurationError as error:
+                raise ValueError("Cannot reload extension configuration") from error
+            return await run_blocking(self._discover_extensions)
+
+    async def discover_extensions(self) -> ExtensionsResponse:
+        async with self._extensions_lock:
+            return await run_blocking(self._discover_extensions)
+
+    def _discover_extensions(self) -> ExtensionsResponse:
         skills = [
             SkillExtensionSchema(
-                name=skill.name,
-                description=skill.description,
-                source=skill.scope.name.lower(),
-                location=skill.relative_path,
+                name=item.name,
+                description=item.description,
+                source=scope,
+                location=item.relative_path,
             )
-            for skill in skill_result.files
+            for scope in ("workspace", "user")
+            for item in self._skills.list_scope(scope)
         ]
+        external = managed_mcp.external_names(self._config)
         mcp_servers = [
-            McpExtensionSchema(
-                name=profile.name,
-                transport=profile.transport,
-                enabled=profile.enabled,
-                status="configured" if profile.enabled else "disabled",
-            )
+            managed_mcp.summary(profile, external)
             for profile in sorted(self._config.mcp_servers.values(), key=lambda p: p.name)
         ]
         lsp_servers = [
@@ -756,8 +825,9 @@ class BootstrapServerBackend:
         persisted_rules = await run_blocking(
             lambda: PermissionRuleStore(self._permission_rules_path()).load()
         )
+        root = await self.worktrees.session_root(session_id) if session_id else self.workspace_root
         binding = await self._application.create_binding(
-            config=self._config,
+            config=replace(self._config, cwd=root),
             resume_id=session_id,
             approver=approver,
             user_interaction=user_interaction,
@@ -771,6 +841,14 @@ class BootstrapServerBackend:
             unrestricted_auto=interaction_mode is InteractionMode.AUTO,
         )
         return binding
+
+    async def checkpoints(self, session_id: str) -> TurnWorkspaceCheckpointCoordinator:
+        root = await self.worktrees.session_root(session_id)
+        coordinator = self._application.create_workspace_undo_coordinator(
+            config=replace(self._config, cwd=root), interactive_terminals=self._terminals.get(root)
+        )
+        await coordinator.initialize()
+        return coordinator
 
     async def latest_undo_state(self, session_id: str) -> WorkspaceUndoAssociation | None:
         latest: WorkspaceUndoAssociation | None = None
@@ -805,11 +883,36 @@ class BootstrapServerBackend:
         self,
         session_id: str,
         binding: ConversationBinding | None,
+        *,
+        baseline: bool = False,
     ) -> SessionDiffResponse:
         del binding
+        if baseline:
+            identifier = (await self.worktrees.aliases()).get(session_id)
+            if not identifier:
+                raise ConfigurationError("Baseline diff requires a managed worktree")
+            snapshot = await self.worktrees.record(identifier)
+            patch = await self.worktrees.service.baseline_patch(identifier)
+            display = project_git_diff(patch.patch, redaction_values=self.redaction_values())
+            return SessionDiffResponse(
+                session_id=session_id,
+                base_commit_sha=snapshot.base_commit_sha,
+                files=[
+                    SessionDiffFileSchema(
+                        path=item.path,
+                        status=item.status,
+                        additions=item.additions,
+                        deletions=item.deletions,
+                    )
+                    for item in patch.files
+                ],
+                unified_diff=display.text,
+                scan_limited=display.completeness.value != "complete",
+            )
+        root = await self.worktrees.session_root(session_id)
         try:
             inspection = await self._git_inspection.inspect(
-                self._config.cwd,
+                root,
                 GitInspectionView.ALL,
             )
         except Exception:
@@ -851,10 +954,10 @@ class BootstrapServerBackend:
             scan_limited=inspection.completeness.value != "complete",
         )
 
-    async def _ensure_terminal_manager(self) -> LocalInteractiveTerminalManager:
+    async def _ensure_terminal_manager(self, root: Path) -> LocalInteractiveTerminalManager:
         async with self._terminal_lock:
-            if self._terminals is not None:
-                return self._terminals
+            if root in self._terminals:
+                return self._terminals[root]
             # Preserve any explicit deny rules from process settings; otherwise
             # allow authenticated user-initiated desktop terminals inside the
             # configured workspace and OS sandbox boundary.
@@ -869,20 +972,23 @@ class BootstrapServerBackend:
                     PermissionRule(PermissionEffect.ALLOW, "create_terminal"),
                 )
             )
-            sandbox = self._application.create_local_process_sandbox(config=self._config)
-            self._terminals = LocalInteractiveTerminalManager(
-                workspace=self._config.cwd,
+            sandbox = self._application.create_local_process_sandbox(
+                config=replace(self._config, cwd=root)
+            )
+            self._terminals[root] = LocalInteractiveTerminalManager(
+                workspace=root,
                 workspace_path_resolver=FilesystemWorkspacePathResolver(),
                 permissions=permissions,
                 sandbox_profile=self._config.sandbox_profile,
                 local_process_sandbox=sandbox,
                 protected_environment_variables=self._config.protected_environment_variables,
             )
-            return self._terminals
+            return self._terminals[root]
 
     async def create_terminal_session(
         self,
         *,
+        root: Path,
         command: str | None,
         args: Sequence[str],
         cwd: str,
@@ -891,19 +997,26 @@ class BootstrapServerBackend:
     ) -> InteractiveTerminalSession:
         if not self._interactive_terminal_enabled:
             raise TerminalError("interactive terminal is disabled in settings")
-        manager = await self._ensure_terminal_manager()
+        manager = await self._ensure_terminal_manager(root)
         if command is None:
             executable, default_args = _default_shell_argv()
             argv_args: Sequence[str] = (*default_args, *args)
         else:
             executable = command
             argv_args = tuple(args)
+        # Winsock needs SystemRoot even for loopback. Pass only shell lookup
+        # variables through the manager's existing protection and sandbox policy.
+        names = (
+            ("PATH", "SystemRoot", "PATHEXT", "ComSpec", "SystemDrive")
+            if os.name == "nt"
+            else ("PATH",)
+        )
         return await manager.create_exec(
             call_id=f"desktop-terminal-{uuid.uuid4().hex[:12]}",
             executable=executable,
             arguments=argv_args,
             cwd=cwd,
-            env={},
+            env={key: os.environ[key] for key in names if key in os.environ},
             size=TerminalSize(columns, rows),
             output_capacity=DEFAULT_TERMINAL_OUTPUT_CAPACITY,
         )
@@ -912,19 +1025,22 @@ class BootstrapServerBackend:
         self,
         terminal_id: str,
     ) -> InteractiveTerminalSession | None:
-        if self._terminals is None:
-            return None
-        try:
-            return await self._terminals.get_session(terminal_id)
-        except TerminalError:
-            return None
+        for manager in tuple(self._terminals.values()):
+            with contextlib.suppress(TerminalError):
+                session = await manager.get_session(terminal_id)
+                if session is not None:
+                    return session
+        return None
+
+    async def close_terminals(self, root: Path | None = None) -> None:
+        async with self._terminal_lock:
+            for path in tuple(self._terminals):
+                if root is None or root == path:
+                    await self._terminals.pop(path).shutdown()
 
     async def close(self) -> None:
-        if self._terminals is not None:
-            try:
-                await self._terminals.shutdown()
-            finally:
-                self._terminals = None
+        with contextlib.suppress(TerminalError):
+            await self.close_terminals()
         await self._application.close()
 
 

@@ -67,14 +67,10 @@ async function getHighlighter(): Promise<HighlighterCore> {
   return highlighterPromise;
 }
 
-export async function highlightCodeBlock(
-  code: string,
-  language: string,
-  theme: 'light' | 'dark',
-): Promise<string | null> {
+async function loadLanguage(language: string, theme: 'light' | 'dark') {
   const normalized = language.trim().toLowerCase();
   const loader = LANGUAGE_LOADERS[normalized];
-  if (!loader) {
+  if (!Object.hasOwn(LANGUAGE_LOADERS, normalized) || !loader) {
     return null;
   }
 
@@ -87,8 +83,24 @@ export async function highlightCodeBlock(
   }
 
   const shikiTheme = theme === 'dark' ? 'github-dark-default' : 'github-light';
-  return highlighter.codeToHtml(code, {
-    lang: canonical,
-    theme: shikiTheme,
-  });
+  return { highlighter, options: { lang: canonical, theme: shikiTheme } };
+}
+
+export async function highlightCodeBlock(
+  code: string,
+  language: string,
+  theme: 'light' | 'dark',
+): Promise<string | null> {
+  const loaded = await loadLanguage(language, theme);
+  return loaded?.highlighter.codeToHtml(code, loaded.options) ?? null;
+}
+
+export async function highlightDiffLines(
+  code: string,
+  path: string,
+  theme: 'light' | 'dark',
+) {
+  const suffix = path.split('/').pop()?.split('.').pop() ?? '';
+  const loaded = await loadLanguage(suffix, theme);
+  return loaded?.highlighter.codeToTokens(code, loaded.options).tokens ?? null;
 }

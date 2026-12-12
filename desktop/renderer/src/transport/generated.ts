@@ -60,19 +60,27 @@ export interface NeuroCodeDesktopServerContracts {
   ApprovalRequestedPayload?: ApprovalRequestedPayload;
   ApprovalResolvedPayload?: ApprovalResolvedPayload;
   ApprovalResponseCommand?: ApprovalResponseCommand;
+  BackgroundTaskListResponse?: BackgroundTaskListResponse;
+  BackgroundTaskSummary?: BackgroundTaskSummary;
   CancelClientCommand?: CancelClientCommand;
+  CheckpointListResponse?: CheckpointListResponse;
+  CheckpointSchema?: CheckpointSchema;
   ClientCommand?: ClientCommand;
   CompactSessionResponse?: CompactSessionResponse;
   CompactionCompletedPayload?: CompactionCompletedPayload;
   CompactionStartedPayload?: CompactionStartedPayload;
   ContextUsageSchema?: ContextUsageSchema;
   ContextUsageUpdatedPayload?: ContextUsageUpdatedPayload;
+  CreateMcpRequest?: CreateMcpRequest;
+  CreateMemoryRequest?: CreateMemoryRequest;
   CreatePermissionRuleRequest?: CreatePermissionRuleRequest;
   CreateProjectRequest?: CreateProjectRequest;
   CreateProviderRequest?: CreateProviderRequest;
   CreateSessionRequest?: CreateSessionRequest;
   CreateSessionResponse?: CreateSessionResponse;
+  CreateSkillRequest?: CreateSkillRequest;
   CreateTerminalRequest?: CreateTerminalRequest;
+  CreateWorktreeRequest?: CreateWorktreeRequest;
   ErrorEventPayload?: ErrorEventPayload;
   ErrorResponse?: ErrorResponse;
   ExtensionsResponse?: ExtensionsResponse;
@@ -85,6 +93,10 @@ export interface NeuroCodeDesktopServerContracts {
   HealthResponse?: HealthResponse;
   LspExtensionSchema?: LspExtensionSchema;
   McpExtensionSchema?: McpExtensionSchema;
+  MemoryDetailResponse?: MemoryDetailResponse;
+  MemoryListResponse?: MemoryListResponse;
+  MemoryProjectSchema?: MemoryProjectSchema;
+  MemorySummarySchema?: MemorySummarySchema;
   PermissionRuleSchema?: PermissionRuleSchema;
   PingClientCommand?: PingClientCommand;
   PlanStepSchema?: PlanStepSchema;
@@ -101,6 +113,8 @@ export interface NeuroCodeDesktopServerContracts {
   ProviderProfileSchema?: ProviderProfileSchema;
   ProviderTestResponse?: ProviderTestResponse;
   ReasoningDeltaPayload?: ReasoningDeltaPayload;
+  RestoreCheckpointRequest?: RestoreCheckpointRequest;
+  RestoreCheckpointResponse?: RestoreCheckpointResponse;
   ServerEventEnvelope?: ServerEventEnvelope;
   ServerReadyEvent?: ServerReadyEvent;
   SessionDetailResponse?: SessionDetailResponse;
@@ -113,13 +127,19 @@ export interface NeuroCodeDesktopServerContracts {
   SessionToolCallSchema?: SessionToolCallSchema;
   SessionTraceResponse?: SessionTraceResponse;
   SettingsResponse?: SettingsResponse;
+  SkillDetailResponse?: SkillDetailResponse;
   SkillExtensionSchema?: SkillExtensionSchema;
+  SubagentActionRequest?: SubagentActionRequest;
+  SubagentActionResponse?: SubagentActionResponse;
+  SubagentListResponse?: SubagentListResponse;
+  SubagentSummary?: SubagentSummary;
   SwitchProviderRequest?: SwitchProviderRequest;
   SwitchProviderResponse?: SwitchProviderResponse;
   TerminalClientCommand?: TerminalClientCommand;
   TerminalErrorEvent?: TerminalErrorEvent;
   TerminalExitEvent?: TerminalExitEvent;
   TerminalInputCommand?: TerminalInputCommand;
+  TerminalListResponse?: TerminalListResponse;
   TerminalOutputEvent?: TerminalOutputEvent;
   TerminalPingCommand?: TerminalPingCommand;
   TerminalPongEvent?: TerminalPongEvent;
@@ -127,6 +147,7 @@ export interface NeuroCodeDesktopServerContracts {
   TerminalServerEvent?: TerminalServerEvent;
   TerminalSessionResponse?: TerminalSessionResponse;
   TerminalSignalCommand?: TerminalSignalCommand;
+  TerminalSummary?: TerminalSummary;
   TextDeltaPayload?: TextDeltaPayload;
   ThinkingCompletedPayload?: ThinkingCompletedPayload;
   ToolCompletedPayload?: ToolCompletedPayload;
@@ -144,16 +165,22 @@ export interface NeuroCodeDesktopServerContracts {
   TurnFailedPayload?: TurnFailedPayload;
   UndoExecuteResponse?: UndoExecuteResponse;
   UndoStateResponse?: UndoStateResponse;
+  UpdateMcpRequest?: UpdateMcpRequest;
+  UpdateMemoryRequest?: UpdateMemoryRequest;
   UpdateProjectRequest?: UpdateProjectRequest;
   UpdateProviderRequest?: UpdateProviderRequest;
   UpdateSessionRequest?: UpdateSessionRequest;
   UpdateSettingsRequest?: UpdateSettingsRequest;
+  UpdateSkillRequest?: UpdateSkillRequest;
   UserInputOptionSchema?: UserInputOptionSchema;
   UserInputRequestedPayload?: UserInputRequestedPayload;
   UserInputResolvedPayload?: UserInputResolvedPayload;
   UserInputResponseCommand?: UserInputResponseCommand;
   WorkspaceMetadataResponse?: WorkspaceMetadataResponse;
   WorkspaceUndoStatePayload?: WorkspaceUndoStatePayload;
+  WorktreeApplyResponse?: WorktreeApplyResponse;
+  WorktreeListResponse?: WorktreeListResponse;
+  WorktreeSummarySchema?: WorktreeSummarySchema;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -194,10 +221,59 @@ export interface ApprovalResponseCommand {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "BackgroundTaskListResponse".
+ */
+export interface BackgroundTaskListResponse {
+  tasks: BackgroundTaskSummary[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "BackgroundTaskSummary".
+ */
+export interface BackgroundTaskSummary {
+  command: string;
+  exit_code: number | null;
+  finished_at: string | null;
+  output_tail: string;
+  started_at: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  task_id: string;
+  truncated: boolean;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "CancelClientCommand".
  */
 export interface CancelClientCommand {
   type?: 'cancel';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CheckpointListResponse".
+ */
+export interface CheckpointListResponse {
+  checkpoints: CheckpointSchema[];
+  session_id: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CheckpointSchema".
+ */
+export interface CheckpointSchema {
+  affected_turns: number;
+  available: boolean;
+  changed_files: string[];
+  checkpoint_id: string;
+  created_at: string;
+  is_latest: boolean;
+  prompt_preview: string;
+  turn_id: string;
+  unavailable_reason: string | null;
+  user_ordinal: number | null;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -284,6 +360,34 @@ export interface ContextUsageUpdatedPayload {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CreateMcpRequest".
+ */
+export interface CreateMcpRequest {
+  args?: string[] | null;
+  command?: string | null;
+  enabled?: boolean | null;
+  env?: {
+    [k: string]: string | null;
+  } | null;
+  headers?: {
+    [k: string]: string | null;
+  } | null;
+  name: string;
+  transport?: ('stdio' | 'http' | 'sse') | null;
+  url?: string | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CreateMemoryRequest".
+ */
+export interface CreateMemoryRequest {
+  content: string;
+  description: string;
+  name: string;
+  type?: 'project' | 'feedback' | 'user' | 'reference';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "CreatePermissionRuleRequest".
  */
 export interface CreatePermissionRuleRequest {
@@ -327,8 +431,12 @@ export interface CreateProviderRequest {
  * via the `definition` "CreateSessionRequest".
  */
 export interface CreateSessionRequest {
+  base_revision?: string | null;
+  branch_name?: string | null;
+  execution_mode?: 'local' | 'worktree';
   project_id?: string | null;
   title?: string | null;
+  worktree_id?: string | null;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -346,6 +454,7 @@ export interface SessionSummarySchema {
   context_affinity?: string | null;
   created_at: string;
   cwd: string;
+  execution_mode?: 'local' | 'worktree';
   id: string;
   model: string;
   project_id?: string | null;
@@ -354,7 +463,23 @@ export interface SessionSummarySchema {
   snippet?: string | null;
   title?: string | null;
   updated_at: string;
+  worktree_branch?: string | null;
+  worktree_id?: string | null;
+  worktree_path?: string | null;
+  worktree_state?: ('creating' | 'ready' | 'removing' | 'removed' | 'orphaned' | 'failed') | null;
+  worktree_unavailable_reason?:
+    ('directory_missing' | 'identity_mismatch' | 'git_unavailable' | 'removed') | null;
   [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CreateSkillRequest".
+ */
+export interface CreateSkillRequest {
+  content: string;
+  description: string;
+  name: string;
+  scope: 'workspace' | 'user';
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -366,6 +491,18 @@ export interface CreateTerminalRequest {
   command?: string | null;
   cwd?: string;
   rows?: number;
+  session_id?: string | null;
+  title?: string | null;
+  worktree_id?: string | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "CreateWorktreeRequest".
+ */
+export interface CreateWorktreeRequest {
+  base_revision?: string | null;
+  branch?: string | null;
+  label?: string | null;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -416,10 +553,19 @@ export interface LspExtensionSchema {
  * via the `definition` "McpExtensionSchema".
  */
 export interface McpExtensionSchema {
+  args: string[];
+  args_hidden: boolean;
+  command: string | null;
   enabled: boolean;
+  env_keys: string[];
+  has_secret: boolean;
+  header_keys: string[];
   name: string;
+  source: 'managed' | 'external';
   status: string;
   transport: string;
+  url: string | null;
+  url_hidden: boolean;
   [k: string]: unknown;
 }
 /**
@@ -522,6 +668,55 @@ export interface HealthResponse {
   api_version?: 'v1';
   status?: 'ok';
   version: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "MemoryDetailResponse".
+ */
+export interface MemoryDetailResponse {
+  content: string;
+  created_at: string;
+  description: string;
+  id: string;
+  name: string;
+  origin_session_id: string;
+  type: 'project' | 'feedback' | 'user' | 'reference';
+  updated_at: string;
+  updated_session_id: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "MemoryListResponse".
+ */
+export interface MemoryListResponse {
+  index: string;
+  memories: MemorySummarySchema[];
+  project_id: string | null;
+  projects: MemoryProjectSchema[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "MemorySummarySchema".
+ */
+export interface MemorySummarySchema {
+  created_at: string;
+  description: string;
+  id: string;
+  name: string;
+  type: 'project' | 'feedback' | 'user' | 'reference';
+  updated_at: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "MemoryProjectSchema".
+ */
+export interface MemoryProjectSchema {
+  id: string;
+  name: string;
   [k: string]: unknown;
 }
 /**
@@ -683,6 +878,41 @@ export interface ReasoningDeltaPayload {
   [k: string]: unknown;
 }
 /**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "RestoreCheckpointRequest".
+ */
+export interface RestoreCheckpointRequest {
+  mode: 'code_only' | 'code_and_conversation';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "RestoreCheckpointResponse".
+ */
+export interface RestoreCheckpointResponse {
+  checkpoint_id: string;
+  mode: 'code_only' | 'code_and_conversation';
+  restored_files: string[];
+  restored_prompt: string | null;
+  rolled_back_turns: number;
+  session_id: string;
+  undo_state: UndoStateResponse;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "UndoStateResponse".
+ */
+export interface UndoStateResponse {
+  available: boolean;
+  checkpoint_id?: string | null;
+  reason?: string | null;
+  session_id: string;
+  state: 'available' | 'rolling_back' | 'unavailable' | 'rolled_back';
+  turn_id?: string | null;
+  updated_at?: string | null;
+  [k: string]: unknown;
+}
+/**
  * Canonical server-to-client WebSocket event envelope.
  *
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -763,20 +993,6 @@ export interface SessionPlanSchema {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
- * via the `definition` "UndoStateResponse".
- */
-export interface UndoStateResponse {
-  available: boolean;
-  checkpoint_id?: string | null;
-  reason?: string | null;
-  session_id: string;
-  state: 'available' | 'rolling_back' | 'unavailable' | 'rolled_back';
-  turn_id?: string | null;
-  updated_at?: string | null;
-  [k: string]: unknown;
-}
-/**
- * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "SessionDiffFileSchema".
  */
 export interface SessionDiffFileSchema {
@@ -794,6 +1010,7 @@ export interface SessionDiffFileSchema {
  * via the `definition` "SessionDiffResponse".
  */
 export interface SessionDiffResponse {
+  base_commit_sha?: string | null;
   files: SessionDiffFileSchema[];
   omitted_files?: number;
   scan_limited?: boolean;
@@ -953,6 +1170,60 @@ export interface SettingsResponse {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SkillDetailResponse".
+ */
+export interface SkillDetailResponse {
+  content: string;
+  description: string;
+  location: string;
+  markdown: string;
+  name: string;
+  source: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SubagentActionRequest".
+ */
+export interface SubagentActionRequest {
+  action: 'resume' | 'fork' | 'cancel';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SubagentActionResponse".
+ */
+export interface SubagentActionResponse {
+  child_session_id: string;
+  forked_session_id: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SubagentListResponse".
+ */
+export interface SubagentListResponse {
+  subagents: SubagentSummary[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SubagentSummary".
+ */
+export interface SubagentSummary {
+  alias: string;
+  available_actions: ('resume' | 'fork' | 'cancel')[];
+  child_session_id: string;
+  created_at: string;
+  result_preview: string;
+  role: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  subagent_id: string;
+  task_summary: string;
+  updated_at: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "SwitchProviderRequest".
  */
 export interface SwitchProviderRequest {
@@ -1022,6 +1293,30 @@ export interface TerminalExitEvent {
   exit_code?: number | null;
   terminal_id: string;
   type?: 'exit';
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "TerminalListResponse".
+ */
+export interface TerminalListResponse {
+  terminals: TerminalSummary[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "TerminalSummary".
+ */
+export interface TerminalSummary {
+  created_at: string;
+  cwd: string;
+  exit_code: number | null;
+  session_id: string | null;
+  status: 'running' | 'exited';
+  terminal_id: string;
+  title: string;
+  worktree_branch: string | null;
+  worktree_id: string | null;
   [k: string]: unknown;
 }
 /**
@@ -1172,6 +1467,33 @@ export interface UndoExecuteResponse {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "UpdateMcpRequest".
+ */
+export interface UpdateMcpRequest {
+  args?: string[] | null;
+  command?: string | null;
+  enabled?: boolean | null;
+  env?: {
+    [k: string]: string | null;
+  } | null;
+  headers?: {
+    [k: string]: string | null;
+  } | null;
+  transport?: ('stdio' | 'http' | 'sse') | null;
+  url?: string | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "UpdateMemoryRequest".
+ */
+export interface UpdateMemoryRequest {
+  content?: string | null;
+  description?: string | null;
+  name?: string | null;
+  type?: ('project' | 'feedback' | 'user' | 'reference') | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "UpdateProjectRequest".
  */
 export interface UpdateProjectRequest {
@@ -1227,6 +1549,14 @@ export interface UpdateSettingsRequest {
   theme?: string | null;
   web_fetch_mode?: ('disabled' | 'auto' | 'local' | 'inline') | null;
   web_search_mode?: ('disabled' | 'auto' | 'inline' | 'sidecar') | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "UpdateSkillRequest".
+ */
+export interface UpdateSkillRequest {
+  content: string;
+  description: string;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -1286,5 +1616,42 @@ export interface WorkspaceUndoStatePayload {
   reason?: string | null;
   state: 'available' | 'rolling_back' | 'unavailable' | 'rolled_back';
   turn_id?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "WorktreeApplyResponse".
+ */
+export interface WorktreeApplyResponse {
+  applied: boolean;
+  files: string[];
+  worktree_id: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "WorktreeListResponse".
+ */
+export interface WorktreeListResponse {
+  git_available: boolean;
+  worktrees: WorktreeSummarySchema[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "WorktreeSummarySchema".
+ */
+export interface WorktreeSummarySchema {
+  branch: string | null;
+  changed_files: number;
+  created_at: string;
+  head_sha: string;
+  is_dirty: boolean;
+  path: string;
+  session_id: string | null;
+  state: 'creating' | 'ready' | 'removing' | 'removed' | 'orphaned' | 'failed';
+  unavailable_reason?:
+    ('directory_missing' | 'identity_mismatch' | 'git_unavailable' | 'removed') | null;
+  worktree_id: string;
   [k: string]: unknown;
 }

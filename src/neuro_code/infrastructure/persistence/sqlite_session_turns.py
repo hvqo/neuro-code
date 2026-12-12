@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import closing
 from datetime import UTC, datetime
 
@@ -160,6 +160,84 @@ class TurnsMixin(_SqliteSessionPersistenceContext):
 
         async with self._write_lock:
             return await run_blocking(start)
+
+    async def restore_checkpoint(
+        self,
+        rolled: Sequence[WorkspaceUndoAssociation],
+        *,
+        sequence: int,
+        item_count: int,
+        truncate_at: int | None,
+        restore_code: Callable[[], Awaitable[None]],
+    ) -> bool:
+        """Reserve the session until verified Git restore and durable completion.
+
+        Checkpoints have a separate database. BEGIN IMMEDIATE prevents concurrent
+        turn acceptance even from another binding or process. Never wait for an
+        external SQLite writer on the event loop.
+        """
+        session_id = rolled[-1].session_id
+        if any(
+            a.session_id != session_id or a.state is not WorkspaceUndoState.ROLLED_BACK
+            for a in rolled
+        ):
+            raise ValueError("Invalid checkpoint transitions")
+        async with self._write_lock:
+            with closing(self._connect()) as db, db:
+                db.execute("PRAGMA busy_timeout = 0")
+                try:
+                    db.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError:
+                    return False
+                row = db.execute(
+                    """SELECT messages_json,title FROM sessions WHERE id=?
+                    AND NOT EXISTS (SELECT 1 FROM session_turn_attempts WHERE session_id=? AND resolution IS NULL)
+                    AND (SELECT COALESCE(MAX(sequence),0)+1 FROM events WHERE session_id=?)=?""",
+                    (session_id, session_id, session_id, sequence),
+                ).fetchone()
+                if row is None:
+                    return False
+                items = _session_items_from_json(row[0])
+                if len(items) != item_count:
+                    return False
+                if truncate_at is not None:
+                    if not 0 <= truncate_at < item_count:
+                        return False
+                    retained = items[:truncate_at]
+                    payload = _serialize_session_items(retained)
+                    title = str(row[1])
+                    if title == fallback_session_title(items):
+                        title = fallback_session_title(retained)
+                await restore_code()
+                if truncate_at is not None:
+                    db.execute(
+                        """UPDATE sessions SET messages_json=?,title=?,
+                        context_generation_start_index=MIN(context_generation_start_index,?),
+                        context_generation_pending_turn_id=NULL,context_generation_pending_item_boundary=NULL,
+                        updated_at=CURRENT_TIMESTAMP WHERE id=?""",
+                        (payload, title, truncate_at, session_id),
+                    )
+                    db.execute(
+                        "DELETE FROM session_execution_records WHERE session_id=?", (session_id,)
+                    )
+                    db.execute(
+                        "DELETE FROM session_compaction_items WHERE session_id=? AND source_item_count>?",
+                        (session_id, truncate_at),
+                    )
+                    _upsert_search_document(
+                        db,
+                        session_id=session_id,
+                        title=title,
+                        content=searchable_session_text(retained),
+                    )
+                for offset, association in enumerate(rolled):
+                    event = AgentEvent.create(
+                        sequence + offset,
+                        AgentEventKind.WORKSPACE_UNDO_STATE,
+                        association.to_event_data(),
+                    )
+                    _insert_event_row(db, session_id=session_id, event=event)
+                return True
 
     async def claim_workspace_undo(
         self,

@@ -1041,8 +1041,9 @@ class WindowsNativeRuntimeHardeningTests(unittest.TestCase):
             bin_dir = root / "trusted-bin"
             cwd.mkdir()
             bin_dir.mkdir()
-            (cwd / "tool.exe").write_text("evil", encoding="utf-8")
-            real_tool = bin_dir / "tool.exe"
+            # Match PATHEXT literally, including on case-sensitive test hosts.
+            (cwd / "tool.EXE").write_text("evil", encoding="utf-8")
+            real_tool = bin_dir / "tool.EXE"
             real_tool.write_text("trusted", encoding="utf-8")
 
             resolved = resolve_windows_application_name(

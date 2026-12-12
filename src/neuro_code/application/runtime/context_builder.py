@@ -57,6 +57,7 @@ _UNLOADED_WORKSPACE_SNAPSHOT = object()
 _JOURNALLED_RUNTIME_REASONS = frozenset(
     {
         SyntheticReason.WORKING_SET,
+        SyntheticReason.RUNTIME_WORKTREE,
         SyntheticReason.RUNTIME_PLAN,
         SyntheticReason.RUNTIME_BUDGET,
         SyntheticReason.RUNTIME_CHECKPOINT,

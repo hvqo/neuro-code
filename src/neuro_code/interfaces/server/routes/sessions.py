@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
+from neuro_code.application.ports.worktree import WorktreeError, WorktreeFailureKind
 from neuro_code.application.sessions.item_queries import LoadSessionItemsRequest
 from neuro_code.application.sessions.lifecycle import ForkSessionRequest
 from neuro_code.application.sessions.summary import GetSessionSummaryRequest
@@ -22,6 +23,7 @@ from neuro_code.interfaces.server.schemas import (
     CreateProjectRequest,
     CreateSessionRequest,
     CreateSessionResponse,
+    CreateWorktreeRequest,
     ForkSessionResponse,
     PlanStepSchema,
     ProjectListResponse,
@@ -34,6 +36,7 @@ from neuro_code.interfaces.server.schemas import (
     UpdateProjectRequest,
     UpdateSessionRequest,
 )
+from neuro_code.interfaces.server.worktrees import SESSION_NAMESPACE
 from neuro_code.shared.errors import ConfigurationError
 
 
@@ -135,6 +138,7 @@ async def list_sessions_handler(request: web.Request) -> web.Response:
             for hit in page.results
             if project_id is None or hit.summary.project_id == project_id
         ]
+        await backend.worktrees.annotate(items)
         return json_model_response(SessionListResponse(sessions=items, total=len(items)))
 
     summaries = await backend.session_store.list_sessions(limit=limit)
@@ -143,6 +147,7 @@ async def list_sessions_handler(request: web.Request) -> web.Response:
         for summary in summaries
         if project_id is None or summary.project_id == project_id
     ]
+    await backend.worktrees.annotate(items)
     return json_model_response(SessionListResponse(sessions=items, total=len(items)))
 
 
@@ -157,21 +162,56 @@ async def create_session_handler(request: web.Request) -> web.Response:
     )
     model_name = selected.model if selected is not None else "unknown"
 
-    session_id = await backend.session_store.create_session(
-        str(backend.workspace_root),
-        provider_name,
-        model_name,
-        sandbox_profile=backend.sandbox_profile,
-        project_id=body.project_id,
-    )
+    trees = backend.worktrees
+    if body.execution_mode == "local":
+        if body.worktree_id or body.branch_name or body.base_revision:
+            raise ConfigurationError("Worktree options require worktree mode")
+        session_id = await backend.session_store.create_session(
+            str(backend.workspace_root),
+            provider_name,
+            model_name,
+            sandbox_profile=backend.sandbox_profile,
+            project_id=body.project_id,
+        )
+    else:
+        if body.worktree_id and (body.branch_name or body.base_revision):
+            raise ConfigurationError("An existing worktree cannot specify a branch or base")
+        if body.project_id and not any(
+            project.id == body.project_id for project in await backend.library_store.list_projects()
+        ):
+            raise ConfigurationError("Unknown project")
+        identifier = body.worktree_id
+        if not identifier:
+            created = await trees.create(
+                CreateWorktreeRequest(
+                    branch=body.branch_name, base_revision=body.base_revision, label=body.title
+                )
+            )
+            identifier = created.worktree_id.value
+        async with trees.lock(identifier):
+            if identifier in (await trees.aliases()).values():
+                raise WorktreeError(
+                    "Worktree already has a session", kind=WorktreeFailureKind.PATH_CONFLICT
+                )
+            root = await trees.root(identifier)
+            session_id = await backend.session_store.create_session(
+                str(root),
+                provider_name,
+                model_name,
+                sandbox_profile=backend.sandbox_profile,
+                project_id=body.project_id,
+                alias=(SESSION_NAMESPACE, identifier),
+            )
     if body.title is not None and body.title.strip():
         summary = await backend.library_store.update_session_title(session_id, body.title)
     else:
         summary = await backend.session_summary_queries.get_session_summary(
             GetSessionSummaryRequest(session_id)
         )
+    session = _session_schema(summary)
+    await trees.annotate([session])
     return json_model_response(
-        CreateSessionResponse(session=_session_schema(summary)),
+        CreateSessionResponse(session=session),
         status=201,
     )
 
@@ -199,7 +239,9 @@ async def get_session_detail_handler(request: web.Request) -> web.Response:
             ],
         )
 
-    undo = await runtime.undo_state_for_session(session_id)
+    session = _session_schema(summary)
+    await backend.worktrees.annotate([session], live=True)
+    undo = await runtime.undo_state_for_session(session_id, worktree_state=session.worktree_state)
 
     controller = runtime.peek_session_controller(session_id)
     raw_estimate = (
@@ -242,7 +284,7 @@ async def get_session_detail_handler(request: web.Request) -> web.Response:
     )
     return json_model_response(
         SessionDetailResponse(
-            session=_session_schema(summary),
+            session=session,
             messages=messages,
             plan=plan_schema,
             undo=undo,
@@ -268,22 +310,25 @@ async def update_session_handler(request: web.Request) -> web.Response:
         summary = await backend.library_store.assign_session_project(session_id, None)
     elif body.project_id is not None:
         summary = await backend.library_store.assign_session_project(session_id, body.project_id)
-    return json_model_response(_session_schema(summary))
+    session = _session_schema(summary)
+    await backend.worktrees.annotate([session])
+    return json_model_response(session)
 
 
 async def delete_session_handler(request: web.Request) -> web.Response:
     runtime = get_runtime(request)
     session_id = request.match_info["session_id"]
-    controller = runtime.peek_session_controller(session_id)
-    if controller is not None and controller.has_active_turn:
-        return json_error_response(
-            status=409,
-            code="turn_in_progress",
-            message="cannot delete a session while a turn is running",
-            redaction_values=runtime.redaction_values(),
-        )
-    await runtime.close_session_controller(session_id)
-    await runtime.backend.library_store.delete_session(session_id)
+    controller = await runtime.get_session_controller(session_id)
+    async with controller.maintenance:
+        if controller.has_active_turn:
+            return json_error_response(
+                status=409,
+                code="turn_in_progress",
+                message="cannot delete a session while a turn is running",
+                redaction_values=runtime.redaction_values(),
+            )
+        await runtime.backend.library_store.delete_session(session_id)
+        await runtime.close_session_controller(session_id)
     return web.Response(status=204)
 
 
@@ -291,6 +336,11 @@ async def fork_session_handler(request: web.Request) -> web.Response:
     runtime = get_runtime(request)
     backend = runtime.backend
     session_id = request.match_info["session_id"]
+    if session_id in await backend.worktrees.aliases():
+        raise WorktreeError(
+            "Create a separate worktree from this branch instead",
+            kind=WorktreeFailureKind.PATH_CONFLICT,
+        )
     forked_id = await backend.session_service.fork_session(ForkSessionRequest(session_id))
     forked_summary = await backend.session_summary_queries.get_session_summary(
         GetSessionSummaryRequest(forked_id)
@@ -308,15 +358,16 @@ async def compact_session_handler(request: web.Request) -> web.Response:
     runtime = get_runtime(request)
     session_id = request.match_info["session_id"]
     controller = await runtime.get_session_controller(session_id)
-    if controller.has_active_turn:
-        return json_error_response(
-            status=409,
-            code="turn_in_progress",
-            message="cannot compact a session while a turn is running",
-            redaction_values=runtime.redaction_values(),
-        )
-    binding = await controller.ensure_binding()
-    result = await binding.runner.compact_now()
+    async with controller.maintenance:
+        if controller.has_active_turn:
+            return json_error_response(
+                status=409,
+                code="turn_in_progress",
+                message="cannot compact a session while a turn is running",
+                redaction_values=runtime.redaction_values(),
+            )
+        binding = await controller.ensure_binding()
+        result = await binding.runner.compact_now()
     compacted = bool(result.triggered and result.compaction_id is not None)
     return json_model_response(
         CompactSessionResponse(
