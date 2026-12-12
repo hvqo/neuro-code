@@ -17,41 +17,8 @@ import { EMPTY_SESSION_STREAM, useStreamStore } from '../../stores/streamStore';
 import { DesktopApiError } from '../../transport/http';
 import { notifyError, notifySuccess } from '../../stores/toastStore';
 
-function UnifiedDiffView({ diffText, emptyText }: { diffText: string; emptyText: string }) {
-  if (!diffText.trim()) {
-    return (
-      <p className="py-10 text-center text-[13px]" style={{ color: 'var(--text-muted)' }}>
-        {emptyText}
-      </p>
-    );
-  }
-  const lines = diffText.split('\n');
-  return (
-    <pre
-      className="m-0 overflow-x-auto font-mono leading-[1.6]"
-      style={{ fontSize: 'var(--font-code)' }}
-    >
-      {lines.map((line, idx) => {
-        let bg = 'transparent';
-        let fg = 'var(--text-primary)';
-        if (line.startsWith('+') && !line.startsWith('+++')) {
-          bg = 'var(--diff-add-bg)';
-          fg = 'var(--diff-add-fg)';
-        } else if (line.startsWith('-') && !line.startsWith('---')) {
-          bg = 'var(--diff-del-bg)';
-          fg = 'var(--diff-del-fg)';
-        } else if (line.startsWith('@@') || line.startsWith('diff --git')) {
-          fg = 'var(--text-muted)';
-        }
-        return (
-          <div key={idx} className="whitespace-pre px-3" style={{ backgroundColor: bg, color: fg }}>
-            {line || ' '}
-          </div>
-        );
-      })}
-    </pre>
-  );
-}
+import { DiffReview } from './DiffReview';
+import { Timeline, useCheckpoints } from './Checkpoints';
 
 function ApplyDialog({ target, close }: { target: CleanupTarget; close: () => void }) {
   const t = useT();
@@ -163,6 +130,10 @@ export function DiffTab() {
     enabled: Boolean(client && (!activeSessionId || session) && !unavailable(session)),
   });
 
+  const [history, setHistory] = useState(false);
+  const checkpoints = useCheckpoints(activeSessionId, !unavailable(session));
+  const showTimeline = !!activeSessionId && history;
+
   const undoQuery = useQuery({
     queryKey: queryKeys.undo(activeSessionId ?? '__none__'),
     queryFn: async () => {
@@ -181,14 +152,15 @@ export function DiffTab() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
       void queryClient.invalidateQueries({ queryKey: queryKeys.diff(sessionId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.undo(sessionId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.checkpoints(sessionId) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
       if (res.rolled_back) {
-        notifySuccess('Workspace rolled back to previous checkpoint');
+        notifySuccess(t('checkpoint.restored'));
       } else {
-        notifyError('Rollback unavailable', res.reason ?? undefined);
+        notifyError(t('checkpoint.unavailable'), res.reason ?? undefined);
       }
     },
-    onError: (error) => notifyError('Undo rollback failed', error),
+    onError: (error) => notifyError(t('checkpoint.failed'), error),
   });
 
   const undoAvailable =
@@ -209,7 +181,7 @@ export function DiffTab() {
   const unifiedDiff = diffQuery.data?.unified_diff ?? '';
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-w-0 flex-col">
       {session?.worktree_id && (
         <div className="space-y-2 border-b border-[var(--border-hairline)] px-3 py-2 text-xs text-[var(--text-secondary)]">
           <div className="truncate font-medium" title={session.worktree_path ?? session.cwd}>
@@ -275,12 +247,29 @@ export function DiffTab() {
       {apply && <ApplyDialog target={apply} close={() => setApply(null)} />}
       {cleanup && <CleanupDialog target={cleanup} close={() => setCleanup(null)} />}
       <div
-        className="flex items-center justify-between border-b px-3.5 py-2.5"
+        className="flex flex-wrap items-center justify-between gap-1 border-b px-3.5 py-2.5"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <span className="tabular-nums text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-          {files.length} {files.length === 1 ? t('diff.fileSingular') : t('diff.filePlural')}
-        </span>
+        <div className="flex gap-1">
+          <Button
+            size="sm"
+            variant={showTimeline ? 'ghost' : 'secondary'}
+            aria-pressed={!showTimeline}
+            onClick={() => setHistory(false)}
+          >
+            {t('workbench.diff')} ({files.length})
+          </Button>
+          {activeSessionId && (
+            <Button
+              size="sm"
+              variant={showTimeline ? 'secondary' : 'ghost'}
+              aria-pressed={showTimeline}
+              onClick={() => setHistory(true)}
+            >
+              {t('checkpoint.title')} ({checkpoints.data?.checkpoints.length ?? 0})
+            </Button>
+          )}
+        </div>
         <div className="flex items-center gap-1.5">
           <Button
             variant="ghost"
@@ -288,6 +277,10 @@ export function DiffTab() {
             aria-label={t('action.refresh')}
             onClick={() => {
               void diffQuery.refetch();
+              if (activeSessionId) {
+                void checkpoints.refetch();
+                void undoQuery.refetch();
+              }
               if (session?.worktree_id)
                 void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
             }}
@@ -307,44 +300,39 @@ export function DiffTab() {
         </div>
       </div>
 
-      {files.length > 0 ? (
-        <div
-          className="max-h-40 space-y-1 overflow-y-auto border-b px-3 py-2"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          {files.map((file) => (
-            <div key={file.path} className="flex items-center justify-between gap-2 text-[13px]">
-              <span className="truncate font-mono">{file.path}</span>
-              <span
-                className="shrink-0 rounded-full px-2 py-0.5 text-[11px] uppercase"
-                style={{
-                  backgroundColor: 'var(--bg-surface-soft)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                {baseline ? '+' + file.additions + ' -' + file.deletions : file.status}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="min-h-0 flex-1 overflow-auto py-2">
-        {baseline &&
-          diffQuery.data &&
-          'scan_limited' in diffQuery.data &&
-          diffQuery.data.scan_limited && <p className="px-3 text-xs">{t('worktree.truncated')}</p>}
-        {diffQuery.error ? (
+      {showTimeline && activeSessionId ? (
+        checkpoints.isPending ? (
+          <p className="p-3 text-xs">{t('checkpoint.loading')}</p>
+        ) : checkpoints.isError ? (
           <p role="alert" className="p-3 text-xs">
-            {diffQuery.error.message}
+            {t('checkpoint.loadFailed')}
           </p>
         ) : (
-          <UnifiedDiffView
-            diffText={unifiedDiff}
-            emptyText={baseline ? t('worktree.noChanges') : t('workbench.cleanWorkingTree')}
+          <Timeline
+            key={activeSessionId}
+            sessionId={activeSessionId}
+            entries={checkpoints.data?.checkpoints ?? []}
           />
-        )}
-      </div>
+        )
+      ) : (
+        <>
+          {diffQuery.data && 'scan_limited' in diffQuery.data && diffQuery.data.scan_limited && (
+            <p className="px-3 text-xs">{t('worktree.truncated')}</p>
+          )}
+          {diffQuery.error ? (
+            <p role="alert" className="p-3 text-xs">
+              {diffQuery.error.message}
+            </p>
+          ) : (
+            <DiffReview
+              key={(activeSessionId ?? 'workspace') + scope}
+              files={files}
+              text={unifiedDiff}
+              empty={baseline ? t('worktree.noChanges') : t('workbench.cleanWorkingTree')}
+            />
+          )}
+        </>
+      )}
     </div>
   );
 }

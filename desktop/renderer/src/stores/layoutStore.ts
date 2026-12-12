@@ -227,6 +227,7 @@ interface LayoutStoreState {
   workbenchOpen: boolean;
   workbenchWidth: number;
   workbenchTab: WorkbenchTab;
+  restoredPrompt?: { sessionId: string; text: string };
   activeSessionId: string | null;
   history: (string | null)[];
   historyIndex: number;

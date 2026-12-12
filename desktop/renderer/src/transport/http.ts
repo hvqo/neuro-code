@@ -34,6 +34,7 @@ import type {
   SwitchProviderResponse,
   TerminalSessionResponse,
   UndoExecuteResponse,
+  CheckpointListResponse, RestoreCheckpointRequest, RestoreCheckpointResponse,
   UndoStateResponse,
   UpdateProjectRequest,
   UpdateProviderRequest,
@@ -262,6 +263,14 @@ export class DesktopHttpClient {
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/diff` +
         (scope === 'baseline' ? '?scope=baseline' : ''),
     );
+  }
+
+  getCheckpoints(sessionId: string): Promise<CheckpointListResponse> {
+    return this.request('GET', `/api/v1/sessions/${encodeURIComponent(sessionId)}/checkpoints`);
+  }
+
+  restoreCheckpoint(sessionId: string, checkpointId: string, body: RestoreCheckpointRequest): Promise<RestoreCheckpointResponse> {
+    return this.request('POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/checkpoints/${encodeURIComponent(checkpointId)}/restore`, { body });
   }
 
   getSessionUndo(sessionId: string): Promise<UndoStateResponse> {

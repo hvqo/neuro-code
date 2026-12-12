@@ -227,12 +227,14 @@ export function ServerProvider({
               });
             void queryClient.invalidateQueries({ queryKey: queryKeys.diff(sessionId) });
             void queryClient.invalidateQueries({ queryKey: queryKeys.undo(sessionId) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.checkpoints(sessionId) });
             void queryClient.invalidateQueries({ queryKey: queryKeys.trace(sessionId) });
             void queryClient.invalidateQueries({ queryKey: ['sessions'] });
             void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
             void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
           } else if (envelope.type === 'workspace_undo_state') {
             void queryClient.invalidateQueries({ queryKey: queryKeys.undo(sessionId) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.checkpoints(sessionId) });
             void queryClient.invalidateQueries({ queryKey: queryKeys.diff(sessionId) });
           } else if (envelope.type === 'compaction_completed') {
             void queryClient.invalidateQueries({ queryKey: queryKeys.sessionDetail(sessionId) });

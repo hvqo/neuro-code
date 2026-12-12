@@ -22,6 +22,7 @@ export const queryKeys = {
   sessionDetail: (sessionId: string) => ['session-detail', sessionId] as const,
   git: ['workspace-git'] as const,
   diff: (sessionId: string) => ['session-diff', sessionId] as const,
+  checkpoints: (sessionId: string) => ['session-checkpoints', sessionId] as const,
   undo: (sessionId: string) => ['session-undo', sessionId] as const,
   providers: ['providers'] as const,
   providerCatalog: ['provider-catalog'] as const,

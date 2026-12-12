@@ -1,5 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
+import { RestoreDialog, useCheckpoints } from '../workbench/Checkpoints';
+import type { CheckpointSchema } from '../../transport/generated';
 import { ConnectionBanner } from '../../app/ConnectionBanner';
 import { useServer } from '../../app/ServerContext';
 import { NeuroLogo } from '../../design-system/NeuroLogo';
@@ -54,6 +57,16 @@ export function ConversationPane() {
     setExecution({});
     setDraftSeed(null);
   }, [activeSessionId, connection?.workspace]);
+
+  const [restoreTarget, setRestoreTarget] = useState<CheckpointSchema>();
+  const restoredPrompt = useLayoutStore((s) => s.restoredPrompt);
+  useEffect(() => {
+    if (restoredPrompt && restoredPrompt.sessionId === activeSessionId) {
+      setDraftSeed({ id: Date.now(), text: restoredPrompt.text });
+      useLayoutStore.setState({ restoredPrompt: undefined });
+    }
+  }, [restoredPrompt, activeSessionId]);
+  useEffect(() => setRestoreTarget(undefined), [activeSessionId]);
 
   const stream = useStreamStore((s) =>
     activeSessionId ? (s.sessions[activeSessionId] ?? EMPTY_SESSION_STREAM) : EMPTY_SESSION_STREAM,
@@ -261,6 +274,18 @@ export function ConversationPane() {
   const currentSession = detailQuery.data
     ? withWorktree(detailQuery.data.session, trees.data?.worktrees)
     : undefined;
+  const checkpoints = useCheckpoints(
+    activeSessionId,
+    !!currentSession && !unavailable(currentSession),
+  );
+  const nodes = checkpoints.data?.checkpoints;
+  const byOrdinal = useMemo(
+    () =>
+      new Map(
+        nodes?.filter((n) => n.available && n.user_ordinal != null).map((n) => [n.user_ordinal, n]),
+      ),
+    [nodes],
+  );
   const gitAvailable = trees.data?.git_available ?? false;
   const blocked =
     creating ||
@@ -359,6 +384,14 @@ export function ConversationPane() {
       } relative flex min-w-0 flex-1 flex-col overflow-hidden`}
     >
       <ConnectionBanner />
+      {activeSessionId && restoreTarget && nodes && (
+        <RestoreDialog
+          sessionId={activeSessionId}
+          entries={nodes}
+          target={restoreTarget}
+          close={() => setRestoreTarget(undefined)}
+        />
+      )}
 
       {/* Main conversation stream or clean empty state */}
       <div
@@ -401,8 +434,20 @@ export function ConversationPane() {
           <div className="mx-auto max-w-[780px] space-y-5 pb-8 pt-4">
             {conversationBlocks.map((block) => {
               if (block.kind === 'user') {
+                const node = byOrdinal.get(block.userOrdinal);
                 return (
-                  <div key={block.key} className="flex justify-end">
+                  <div key={block.key} className="group flex items-center justify-end gap-1.5">
+                    {node && !stream.isStreaming && (
+                      <button
+                        type="button"
+                        title={t('checkpoint.before')}
+                        aria-label={t('checkpoint.before')}
+                        onClick={() => setRestoreTarget(node)}
+                        className="rounded-lg p-2 text-[var(--text-muted)] opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--bg-hover)] focus:opacity-100"
+                      >
+                        <RotateCcw size={14} />
+                      </button>
+                    )}
                     <div
                       className="max-w-[82%] whitespace-pre-wrap rounded-[18px] px-4 py-2.5"
                       style={{
