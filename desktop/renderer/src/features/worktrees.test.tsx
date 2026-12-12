@@ -14,12 +14,20 @@ import { DesktopApiError, type DesktopHttpClient } from '../transport/http';
 import { ConversationPane } from './conversation/ConversationPane';
 import { Sidebar } from './sidebar/Sidebar';
 import { DiffTab } from './workbench/DiffTab';
+import { WorkbenchDrawer } from './workbench/WorkbenchDrawer';
+import { RunsTab } from './workbench/RunsTab';
 import { TerminalTab } from './workbench/TerminalTab';
 
-const { close, send } = vi.hoisted(() => ({ close: vi.fn(), send: vi.fn(() => true) }));
+const { connect, dispose, focus, close, send } = vi.hoisted(() => ({
+  connect: vi.fn(),
+  dispose: vi.fn(),
+  focus: vi.fn(),
+  close: vi.fn(),
+  send: vi.fn(() => true),
+}));
 vi.mock('../transport/ws', () => ({
   TerminalSocketClient: class {
-    connect() {}
+    connect = connect;
     close = close;
   },
   SessionSocketClient: class {
@@ -36,8 +44,8 @@ vi.mock('@xterm/xterm', () => ({
     options = {};
     loadAddon() {}
     open() {}
-    focus() {}
-    dispose() {}
+    focus = focus;
+    dispose = dispose;
     onData() {
       return { dispose() {} };
     }
@@ -64,6 +72,16 @@ const local = { id: 'b', cwd: '/repo', execution_mode: 'local' };
 
 function setup(children: ReactNode, git = true, history = false) {
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const terminals: {
+    terminal_id: string;
+    title: string;
+    session_id: string | null;
+    worktree_id: string | null;
+    worktree_branch: string | null;
+    cwd: string;
+    status: string;
+  }[] = [];
+  let count = 0;
   const api = {
     cache,
     applyWorktree: vi.fn(async () => ({ applied: true, files: ['hello.txt'] })),
@@ -116,7 +134,70 @@ function setup(children: ReactNode, git = true, history = false) {
     getSessionUndo: vi.fn(async () => ({ available: true })),
     executeSessionUndo: vi.fn(async () => ({ rolled_back: true })),
     deleteWorktree: vi.fn(async () => {}),
-    createTerminal: vi.fn(async () => ({ terminal_id: 'pty' })),
+    getTerminals: vi.fn(async () => ({ terminals: [...terminals] })),
+    createTerminal: vi.fn(
+      async ({ session_id, title }: { session_id: string | null; title: string }) => {
+        const tree = session_id === 'a';
+        const terminal_id = 'pty' + ++count;
+        terminals.push({
+          terminal_id,
+          title,
+          session_id,
+          worktree_id: tree ? 'wt-a' : null,
+          worktree_branch: tree ? session.worktree_branch : null,
+          cwd: tree ? session.cwd : local.cwd,
+          status: 'running',
+        });
+        return { terminal_id };
+      },
+    ),
+    deleteTerminal: vi.fn(async (id: string) => {
+      terminals.splice(
+        terminals.findIndex((t) => t.terminal_id === id),
+        1,
+      );
+    }),
+    getSubagents: vi.fn(async () => ({
+      subagents: history
+        ? [
+            {
+              subagent_id: 'child-task',
+              child_session_id: 'child',
+              alias: 'test',
+              role: 'read_only',
+              status: 'running',
+              updated_at: '2026-12-01T00:00:00Z',
+              task_summary: 'inspect files',
+              result_preview: 'Looked at two files',
+              available_actions: ['cancel'],
+            },
+          ]
+        : [],
+    })),
+    subagentAction: vi.fn(async () => ({ child_session_id: 'child' })),
+    getBackgroundTasks: vi.fn(async () => ({
+      tasks: history
+        ? [
+            {
+              task_id: 'watch',
+              command: 'npm run dev',
+              output_tail: 'watching',
+              truncated: true,
+              status: 'running',
+              started_at: '2026-12-01T00:00:00Z',
+            },
+            {
+              task_id: 'build',
+              command: 'npm run build',
+              status: 'completed',
+              started_at: '2026-12-01T00:00:00Z',
+              finished_at: '2026-12-01T00:00:20Z',
+              exit_code: 0,
+            },
+          ]
+        : [],
+    })),
+    cancelBackgroundTask: vi.fn(async () => ({})),
   };
   render(
     <QueryClientProvider client={cache}>
@@ -218,21 +299,81 @@ it('never offers force removal for a running turn', async () => {
   expect(screen.queryByText('Discard changes and remove')).toBeNull();
 });
 
-it('closes the old PTY and starts a new session-scoped terminal when switching', async () => {
-  useLayoutStore.setState({ activeSessionId: 'a' });
-  const api = setup(<TerminalTab />);
+it('keeps shells alive across sessions, tabs and the drawer, then closes just the selected PTY', async () => {
+  const user = userEvent.setup();
+  useLayoutStore.setState({ activeSessionId: 'a', workbenchOpen: true, workbenchTab: 'terminal' });
+  const api = setup(<WorkbenchDrawer />);
   expect(await screen.findByText('Worktree (neuro/feature-a) · /managed/a')).toBeVisible();
-  await waitFor(() =>
-    expect(api.createTerminal).toHaveBeenCalledWith(expect.objectContaining({ session_id: 'a' })),
-  );
+  await waitFor(() => expect(connect).toHaveBeenCalledOnce());
+  expect(api.createTerminal).toHaveBeenCalledWith(expect.objectContaining({ session_id: 'a' }));
   act(() => useLayoutStore.getState().selectSession('b'));
+  const add = screen.getByRole('button', { name: 'New shell' });
+  await waitFor(() => expect(add).toBeEnabled());
+  await user.click(add);
   expect(await screen.findByText('Local · /repo')).toBeVisible();
-  expect(close).toHaveBeenCalledOnce();
-  await waitFor(() =>
-    expect(api.createTerminal).toHaveBeenLastCalledWith(
-      expect.objectContaining({ session_id: 'b' }),
-    ),
+  expect(api.createTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ session_id: 'b' }));
+  await waitFor(() => expect(connect).toHaveBeenCalledTimes(2));
+  await user.click(screen.getByText('Terminal 1'));
+  expect(screen.getByText('Worktree (neuro/feature-a) · /managed/a')).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: 'Diff' }));
+  await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+  act(() => useLayoutStore.getState().setWorkbenchOpen(false));
+  act(() => useLayoutStore.getState().setWorkbenchOpen(true));
+  expect(close).not.toHaveBeenCalled();
+  expect(dispose).not.toHaveBeenCalled();
+  expect(connect).toHaveBeenCalledTimes(2);
+  focus.mockClear();
+  await user.click(screen.getByRole('button', { name: 'Close Terminal 1' }));
+  expect(api.deleteTerminal).toHaveBeenCalledExactlyOnceWith('pty1');
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(dispose).toHaveBeenCalledOnce();
+  expect(screen.getByText('Local · /repo')).toBeVisible();
+  await waitFor(() => expect(focus).toHaveBeenCalled());
+  act(() => useLayoutStore.getState().selectSession('a'));
+  await user.click(screen.getByRole('button', { name: 'Restart' }));
+  await waitFor(() => expect(api.deleteTerminal).toHaveBeenLastCalledWith('pty2'));
+  expect(api.createTerminal).toHaveBeenLastCalledWith(expect.objectContaining({ session_id: 'b' }));
+});
+
+it('reports a server PTY limit without disposing the existing shell', async () => {
+  const user = userEvent.setup();
+  const api = setup(
+    <>
+      <TerminalTab />
+      <ToastViewport />
+    </>,
   );
+  await screen.findByText('Terminal 1');
+  api.createTerminal.mockRejectedValueOnce(new DesktopApiError(409, 'terminal_limit', 'limit'));
+  await user.click(screen.getByRole('button', { name: 'New shell' }));
+  expect(await screen.findByText(/Eight terminals/)).toBeVisible();
+  expect(close).not.toHaveBeenCalled();
+  expect(api.deleteTerminal).not.toHaveBeenCalled();
+});
+
+it('shows linked children and owned commands with bounded output and controls', async () => {
+  const user = userEvent.setup();
+  useLayoutStore.setState({ activeSessionId: 'a' });
+  const api = setup(<RunsTab />, true, true);
+  await user.click(await screen.findByText('Result preview'));
+  expect(screen.getByText('Looked at two files')).toBeVisible();
+  await user.click(screen.getAllByText(/Output tail/)[0]!);
+  expect(screen.getByText('watching')).toBeVisible();
+  expect(screen.getByText(/Exit code 0/)).toBeVisible();
+  await user.click(screen.getAllByRole('button', { name: 'Stop' })[0]!);
+  expect(api.subagentAction).toHaveBeenCalledWith('a', 'child-task', { action: 'cancel' });
+  await user.click(screen.getAllByRole('button', { name: 'Stop' })[1]!);
+  expect(api.cancelBackgroundTask).toHaveBeenCalledWith('a', 'watch');
+  await user.click(screen.getAllByRole('button', { name: 'View child session' })[0]!);
+  expect(useLayoutStore.getState().activeSessionId).toBe('child');
+});
+
+it('has empty runs states when the active session has no work', async () => {
+  useLayoutStore.setState({ activeSessionId: 'b' });
+  setup(<RunsTab />);
+  expect(await screen.findByText('No subagents for this session.')).toBeVisible();
+  expect(await screen.findByText('No background tasks for this session.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
 });
 
 it('places notifications below the title bar at the horizontal center', () => {

@@ -548,3 +548,73 @@ it('restores code and conversation to before the second turn, then resends on th
   expect(await readFile(file, 'utf8')).toBe(original);
   expect(git('status', '--porcelain')).toBe('');
 }, 150_000);
+
+it('keeps two PTYs independent and deletes only the selected shell', async () => {
+  const opened: {
+    id: string;
+    pid: number;
+    socket: TerminalSocketClient;
+    log: string;
+    closed: boolean;
+  }[] = [];
+  async function start(title: string) {
+    const { terminal_id: id, process_id: pid } = await http.createTerminal({
+      title,
+      args: windows ? ['/d'] : [],
+    });
+    const entry = {
+      id,
+      pid,
+      log: '',
+      closed: false,
+      socket: new TerminalSocketClient({
+        terminalId: id,
+        wsBaseUrl,
+        token,
+        webSocketFactory,
+        onOutput: (event) => {
+          entry.log += event.data;
+        },
+        onClose: () => {
+          entry.closed = true;
+        },
+      }),
+    };
+    opened.push(entry);
+    entry.socket.connect();
+    return entry;
+  }
+  async function echo(entry: (typeof opened)[number], mark: string) {
+    const cmd = windows ? 'echo RUNS^_' + mark + '\r' : "echo RUNS''_" + mark + '\r';
+    await vi.waitUntil(() => entry.socket.sendInput(cmd), { timeout: 5000 });
+    await vi.waitUntil(() => stripVTControlCharacters(entry.log).includes('RUNS_' + mark), {
+      timeout: 10000,
+    });
+  }
+  try {
+    const left = await start('left');
+    const right = await start('right');
+    await Promise.all([echo(left, 'LEFT'), echo(right, 'RIGHT')]);
+    expect(left.log).not.toContain('RUNS_RIGHT');
+    expect(right.log).not.toContain('RUNS_LEFT');
+    const running = async () =>
+      (await http.getTerminals()).terminals
+        .filter((t) => t.status === 'running')
+        .map((t) => t.terminal_id);
+    expect(await running()).toEqual(expect.arrayContaining([left.id, right.id]));
+    // Read the close frame while the DELETE handler waits for its peer.
+    await http.deleteTerminal(left.id);
+    await vi.waitUntil(() => left.closed, { timeout: 5000 });
+    await waitForExit(left.pid);
+    expect(await running()).not.toContain(left.id);
+    expect(await running()).toContain(right.id);
+    await echo(right, 'SURVIVED');
+  } finally {
+    for (const entry of opened) {
+      entry.socket.close();
+      if ((await http.getTerminals()).terminals.some((t) => t.terminal_id === entry.id))
+        await http.deleteTerminal(entry.id);
+      await waitForExit(entry.pid);
+    }
+  }
+});
