@@ -421,6 +421,7 @@ class AgentConversation:
         prompt: str,
         *,
         sink: EventSink | None = None,
+        worktree_notice: str | None = None,
         content_parts: Sequence[ContentPart] = (),
         cancellation_policy: TurnCancellationPolicy = TurnCancellationPolicy.RETAIN,
         turn_source: TurnSource = TurnSource.USER,
@@ -455,6 +456,8 @@ class AgentConversation:
                 "turn_source": turn_source,
                 "model_request_source": model_request_source,
             }
+            if worktree_notice is not None:
+                runtime_kwargs["worktree_notice"] = worktree_notice
             if verification_requirements is not None:
                 runtime_kwargs["verification_requirements"] = verification_requirements
             if verification_workspace_mutation_id is not None:

@@ -576,6 +576,7 @@ class AgentRuntime:
         prompt: str,
         *,
         sink: EventSink | None = None,
+        worktree_notice: str | None = None,
         content_parts: Sequence[ContentPart] = (),
         plan_execution_requested: bool = False,
         plan_execution_task_id: str | None = None,
@@ -625,6 +626,7 @@ class AgentRuntime:
             effective_requirements = NormalTurnRequirementsPolicy.resolve(None)
         return await self._loop_runner.run(
             prompt,
+            worktree_notice=worktree_notice,
             sink=sink,
             content_parts=content_parts,
             plan_execution_requested=plan_execution_requested,

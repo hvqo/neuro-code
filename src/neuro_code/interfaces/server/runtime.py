@@ -201,6 +201,8 @@ class ServerBackend(Protocol):
         self,
         session_id: str,
         binding: ConversationBinding | None,
+        *,
+        baseline: bool = False,
     ) -> SessionDiffResponse: ...
 
     @property
@@ -650,6 +652,7 @@ class SessionController:
             binding = await self.ensure_binding()
             result = await binding.runner.run(
                 prompt_text,
+                worktree_notice=await self._runtime.backend.worktrees.turn_notice(self.session_id),
                 sink=_sink,
                 content_parts=content_parts,
                 turn_id=turn_id,

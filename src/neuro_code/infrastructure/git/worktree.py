@@ -43,8 +43,10 @@ from neuro_code.application.ports.worktree import (
     MAX_GIT_OUTPUT_BYTES,
     MINIMUM_GIT_VERSION,
     GitWorktreeRecord,
+    WorktreeChange,
     WorktreeError,
     WorktreeFailureKind,
+    WorktreePatch,
 )
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.worktree import WorktreeRepositoryIdentity, WorktreeStatus
@@ -383,6 +385,24 @@ def _path_from_output(value: bytes, *, base: Path, field_name: str) -> Path:
         ) from error
 
 
+def _verify_worktree_backlink(source: Path, git_dir: Path) -> None:
+    # A replaced .git file can point at a sibling's index, even at the same HEAD.
+    pointer = git_dir / "gitdir"
+    try:
+        if not pointer.is_file() or pointer.is_symlink() or (source / ".git").is_symlink():
+            raise OSError("invalid worktree pointer")
+        with pointer.open("rb") as stream:
+            target = _path_from_output(
+                stream.read(32769), base=git_dir, field_name="worktree pointer"
+            )
+        if target != source / ".git":
+            raise OSError("worktree pointer mismatch")
+    except (OSError, ValueError) as error:
+        raise WorktreeError(
+            "Git worktree registration mismatch", kind=WorktreeFailureKind.IDENTITY_MISMATCH
+        ) from error
+
+
 def _parse_field(field: bytes) -> tuple[str, str | None]:
     rendered = os.fsdecode(field)
     if " " not in rendered:
@@ -579,6 +599,8 @@ class LocalGitWorktreeAdapter:
             base=source,
             field_name="Git common dir",
         )
+        if git_dir.parent == common_dir / "worktrees":
+            await run_blocking(lambda: _verify_worktree_backlink(source, git_dir))
         head = _validate_sha(_decode_output(head_result.stdout), field_name="repository HEAD")
         return WorktreeRepositoryIdentity(
             common_dir=common_dir,
@@ -663,19 +685,145 @@ class LocalGitWorktreeAdapter:
         )
         return branch
 
-    async def branch_exists(self, path: Path, branch: str, /) -> bool:
-        branch = _validate_branch(branch)
-        try:
-            await self._run_git(
+    async def conflicting_branch(self, path: Path, branch: str, /) -> str | None:
+        requested = os.path.normcase(_validate_branch(branch)).replace(os.sep, "/")
+        refs = await self._run_git(
+            path, ("for-each-ref", "--format=%(refname:strip=2)", "refs/heads/")
+        )
+        for name in _decode_output(refs.stdout).splitlines():
+            existing = os.path.normcase(name).replace(os.sep, "/")
+            if (
+                existing == requested
+                or requested.startswith(existing + "/")
+                or existing.startswith(requested + "/")
+            ):
+                return name
+        return None
+
+    async def baseline_patch(self, path: Path, base: str, /) -> WorktreePatch:
+        """Produce one bounded patch without staging files or moving either HEAD."""
+        base = _validate_sha(base, field_name="baseline")
+        if (await self._run_git(path, ("ls-files", "-u", "-z"))).stdout:
+            raise WorktreeError("Resolve worktree conflicts first", kind=WorktreeFailureKind.DIRTY)
+        flags = (
+            "--no-renames",
+            "--binary",
+            "--full-index",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--ignore-submodules=none",
+        )
+        tracked = await self._run_git(path, ("diff", *flags, base, "--"))
+        patch = bytearray(tracked.stdout)
+        others = await self._run_git(path, ("ls-files", "--others", "--exclude-standard", "-z"))
+        for raw in others.stdout.split(b"\0"):
+            if not raw:
+                continue
+            name = raw.decode("utf-8", "strict")
+            target = path / name
+            if not await run_blocking(target.is_file) or await run_blocking(target.is_symlink):
+                raise WorktreeError(
+                    "Unsupported untracked file", kind=WorktreeFailureKind.UNSAFE_GIT_CONFIGURATION
+                )
+            added = await self._run_git(
                 path,
-                ("show-ref", "--verify", "--quiet", f"refs/heads/{branch}"),
-                failure_kind=WorktreeFailureKind.COMMAND_FAILED,
+                ("diff", "--no-index", *flags, "--", "/dev/null", name),
+                accepted_returncodes=frozenset({1}),
             )
+            patch.extend(added.stdout)
+            if len(patch) > MAX_GIT_OUTPUT_BYTES:
+                raise WorktreeError(
+                    "Worktree patch exceeds the size limit", kind=WorktreeFailureKind.OUTPUT_LIMIT
+                )
+        if not patch:
+            return WorktreePatch((), b"")
+        data = bytes(patch)
+        stats = await self._run_git(path, ("apply", "--numstat", "-z", "-"), stdin=data)
+        entries = stats.stdout.rstrip(b"\0").split(b"\0")
+        sections = re.split(rb"(?m)(?=^diff --git )", data)[1:]
+        if not sections or len(entries) != len(sections):
+            raise WorktreeError("Incomplete patch summary", kind=WorktreeFailureKind.PROTOCOL)
+        changes = []
+        for row, section in zip(entries, sections, strict=True):
+            plus, minus, filename = row.split(b"\t", 2)
+            header = section.split(b"\n", 2)[1]
+            changes.append(
+                WorktreeChange(
+                    filename.decode("utf-8"),
+                    "created"
+                    if header.startswith(b"new file mode")
+                    else "deleted"
+                    if header.startswith(b"deleted file mode")
+                    else "modified",
+                    0 if plus == b"-" else int(plus),
+                    0 if minus == b"-" else int(minus),
+                )
+            )
+        return WorktreePatch(tuple(changes), data)
+
+    async def apply_patch(self, path: Path, patch: WorktreePatch, /) -> None:
+        """Never use --reject, --3way or --index. All hunks must preflight together."""
+        args = ("apply", "--whitespace=nowarn")
+        # Read both columns of porcelain status, including staged, untracked
+        # and unmerged entries. Renames are two paths, as in the patch.
+        status = await self._run_git(
+            path, ("status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all")
+        )
+        dirty: set[str] = set()
+        conflicts: list[str] = []
+        for row in status.stdout.split(b"\0"):
+            if not row:
+                continue
+            code, name = row[:2], row[3:].decode("utf-8")
+            if b"U" in code or code in {b"DD", b"AA"}:
+                conflicts.append(name)
+            dirty.add(os.path.normcase(name))
+        names = [item.path for item in patch.files]
+        conflicts.extend(name for name in names if os.path.normcase(name) in dirty)
+        try:
+            await self._run_git(path, (*args, "--check", "-"), stdin=patch.patch)
         except WorktreeError as error:
-            if error.kind is WorktreeFailureKind.COMMAND_FAILED:
-                return False
-            raise
-        return True
+            if error.kind is not WorktreeFailureKind.COMMAND_FAILED:
+                raise
+            # Diagnostics quote paths differently across platforms. Bisect the
+            # failing patch using read-only checks, never apply a partial result.
+            sections = re.split(rb"(?m)(?=^diff --git )", patch.patch)[1:]
+            pending = [(0, len(names))]
+            while pending:
+                start, stop = pending.pop()
+                if stop - start == 1:
+                    conflicts.append(names[start])
+                    continue
+                middle = (start + stop) // 2
+                for left, right in ((start, middle), (middle, stop)):
+                    try:
+                        await self._run_git(
+                            path, (*args, "--check", "-"), stdin=b"".join(sections[left:right])
+                        )
+                    except WorktreeError:
+                        pending.append((left, right))
+        else:
+            if not conflicts:
+                try:
+                    await self._run_git(path, (*args, "-"), stdin=patch.patch)
+                    return
+                except WorktreeError as error:
+                    if error.kind is not WorktreeFailureKind.COMMAND_FAILED:
+                        raise
+                    # A writer outside the daemon may have raced the check.
+                    raise WorktreeError(
+                        "Could not apply the checked patch. Refresh and retry.",
+                        kind=WorktreeFailureKind.APPLY_CONFLICT,
+                        detail={"conflicting_files": names},
+                    ) from error
+        raise WorktreeError(
+            "Patch conflicts with the local workspace",
+            kind=WorktreeFailureKind.APPLY_CONFLICT,
+            detail={"conflicting_files": sorted(set(conflicts)) or names},
+        )
 
     async def preflight_checkout(self, repository_path: Path, commit_sha: str, /) -> None:
         """Reject effective external checkout filters for one exact commit.
@@ -766,7 +914,22 @@ class LocalGitWorktreeAdapter:
         else:
             branch = _validate_branch(branch)
             args = ("worktree", "add", "-b", branch, "--", str(target_path), commit_sha)
-        await self._run_git(repository_path, args, failure_kind=WorktreeFailureKind.COMMAND_FAILED)
+        try:
+            await self._run_git(
+                repository_path, args, failure_kind=WorktreeFailureKind.COMMAND_FAILED
+            )
+        except WorktreeError as error:
+            if branch and "cannot lock ref" in str(error):
+                raise WorktreeError(
+                    "Branch name is in use. Choose another name or leave it blank.",
+                    kind=WorktreeFailureKind.BRANCH_CONFLICT,
+                    detail={
+                        "branch": branch,
+                        "conflicting_branch": await self.conflicting_branch(repository_path, branch)
+                        or branch,
+                    },
+                ) from error
+            raise
 
     async def inspect_status(self, path: Path, /) -> WorktreeStatus:
         records = await self.list_worktrees(path)

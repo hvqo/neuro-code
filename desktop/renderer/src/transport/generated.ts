@@ -155,6 +155,7 @@ export interface NeuroCodeDesktopServerContracts {
   UserInputResponseCommand?: UserInputResponseCommand;
   WorkspaceMetadataResponse?: WorkspaceMetadataResponse;
   WorkspaceUndoStatePayload?: WorkspaceUndoStatePayload;
+  WorktreeApplyResponse?: WorktreeApplyResponse;
   WorktreeListResponse?: WorktreeListResponse;
   WorktreeSummarySchema?: WorktreeSummarySchema;
 }
@@ -366,6 +367,8 @@ export interface SessionSummarySchema {
   worktree_id?: string | null;
   worktree_path?: string | null;
   worktree_state?: ('creating' | 'ready' | 'removing' | 'removed' | 'orphaned' | 'failed') | null;
+  worktree_unavailable_reason?:
+    ('directory_missing' | 'identity_mismatch' | 'git_unavailable' | 'removed') | null;
   [k: string]: unknown;
 }
 /**
@@ -817,6 +820,7 @@ export interface SessionDiffFileSchema {
  * via the `definition` "SessionDiffResponse".
  */
 export interface SessionDiffResponse {
+  base_commit_sha?: string | null;
   files: SessionDiffFileSchema[];
   omitted_files?: number;
   scan_limited?: boolean;
@@ -1313,6 +1317,16 @@ export interface WorkspaceUndoStatePayload {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "WorktreeApplyResponse".
+ */
+export interface WorktreeApplyResponse {
+  applied: boolean;
+  files: string[];
+  worktree_id: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "WorktreeListResponse".
  */
 export interface WorktreeListResponse {
@@ -1333,6 +1347,8 @@ export interface WorktreeSummarySchema {
   path: string;
   session_id: string | null;
   state: 'creating' | 'ready' | 'removing' | 'removed' | 'orphaned' | 'failed';
+  unavailable_reason?:
+    ('directory_missing' | 'identity_mismatch' | 'git_unavailable' | 'removed') | null;
   worktree_id: string;
   [k: string]: unknown;
 }

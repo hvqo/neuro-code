@@ -53,6 +53,7 @@ _MICROCOMPACTION_MARKER = (
 _VOLATILE_PROJECTION_REASONS = frozenset(
     {
         SyntheticReason.WORKING_SET,
+        SyntheticReason.RUNTIME_WORKTREE,
         SyntheticReason.RUNTIME_PLAN,
         SyntheticReason.RUNTIME_BUDGET,
         SyntheticReason.RUNTIME_CHECKPOINT,

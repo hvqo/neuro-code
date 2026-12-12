@@ -112,9 +112,13 @@ async def session_diff_handler(request: web.Request) -> web.Response:
     session_id = request.match_info["session_id"]
     await runtime.backend.session_store.get_session(session_id)
     controller = runtime.peek_session_controller(session_id)
+    scope = request.query.get("scope", "working")
+    if scope not in {"baseline", "working"}:
+        raise ConfigurationError("Unknown diff scope")
     diff = await runtime.backend.session_workspace_diff(
         session_id,
         controller.binding if controller is not None else None,
+        baseline=scope == "baseline",
     )
     return json_model_response(diff)
 

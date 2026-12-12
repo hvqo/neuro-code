@@ -2077,6 +2077,18 @@
     },
     "SessionDiffResponse": {
       "properties": {
+        "base_commit_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Commit Sha"
+        },
         "files": {
           "items": {
             "$ref": "#/$defs/SessionDiffFileSchema"
@@ -2371,6 +2383,24 @@
           ],
           "default": null,
           "title": "Worktree State"
+        },
+        "worktree_unavailable_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "directory_missing",
+                "identity_mismatch",
+                "git_unavailable",
+                "removed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worktree Unavailable Reason"
         }
       },
       "required": [
@@ -4557,6 +4587,32 @@
       "title": "WorkspaceUndoStatePayload",
       "type": "object"
     },
+    "WorktreeApplyResponse": {
+      "properties": {
+        "applied": {
+          "title": "Applied",
+          "type": "boolean"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Files",
+          "type": "array"
+        },
+        "worktree_id": {
+          "title": "Worktree Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "worktree_id",
+        "applied",
+        "files"
+      ],
+      "title": "WorktreeApplyResponse",
+      "type": "object"
+    },
     "WorktreeListResponse": {
       "properties": {
         "git_available": {
@@ -4633,6 +4689,24 @@
           ],
           "title": "State",
           "type": "string"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "directory_missing",
+                "identity_mismatch",
+                "git_unavailable",
+                "removed"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unavailable Reason"
         },
         "worktree_id": {
           "title": "Worktree Id",
@@ -4753,6 +4827,7 @@
     "UserInputResponseCommand",
     "WorkspaceMetadataResponse",
     "WorkspaceUndoStatePayload",
+    "WorktreeApplyResponse",
     "WorktreeListResponse",
     "WorktreeSummarySchema"
   ],
@@ -5055,6 +5130,9 @@
     },
     "WorkspaceUndoStatePayload": {
       "$ref": "#/$defs/WorkspaceUndoStatePayload"
+    },
+    "WorktreeApplyResponse": {
+      "$ref": "#/$defs/WorktreeApplyResponse"
     },
     "WorktreeListResponse": {
       "$ref": "#/$defs/WorktreeListResponse"

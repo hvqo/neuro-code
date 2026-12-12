@@ -59,6 +59,7 @@ from neuro_code.domain.conversation.reasoning import ReasoningEffort
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.terminal.models import DEFAULT_TERMINAL_OUTPUT_CAPACITY, TerminalSize
 from neuro_code.domain.workspace_undo import WorkspaceUndoAssociation
+from neuro_code.infrastructure.git.inspection import project_git_diff
 from neuro_code.infrastructure.persistence.ui_preferences import JsonUiPreferencesStore
 from neuro_code.infrastructure.providers.provider_catalog import HttpProviderCatalog
 from neuro_code.infrastructure.providers.provider_settings import JsonProviderSettingsStore
@@ -806,8 +807,32 @@ class BootstrapServerBackend:
         self,
         session_id: str,
         binding: ConversationBinding | None,
+        *,
+        baseline: bool = False,
     ) -> SessionDiffResponse:
         del binding
+        if baseline:
+            identifier = (await self.worktrees.aliases()).get(session_id)
+            if not identifier:
+                raise ConfigurationError("Baseline diff requires a managed worktree")
+            snapshot = await self.worktrees.record(identifier)
+            patch = await self.worktrees.service.baseline_patch(identifier)
+            display = project_git_diff(patch.patch, redaction_values=self.redaction_values())
+            return SessionDiffResponse(
+                session_id=session_id,
+                base_commit_sha=snapshot.base_commit_sha,
+                files=[
+                    SessionDiffFileSchema(
+                        path=item.path,
+                        status=item.status,
+                        additions=item.additions,
+                        deletions=item.deletions,
+                    )
+                    for item in patch.files
+                ],
+                unified_diff=display.text,
+                scan_limited=display.completeness.value != "complete",
+            )
         root = await self.worktrees.session_root(session_id)
         try:
             inspection = await self._git_inspection.inspect(

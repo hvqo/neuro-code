@@ -1409,7 +1409,7 @@ class WorktreeApplicationTests(unittest.TestCase):
                 git.repository_identity = AsyncMock(return_value=identity)
                 git.resolve_commit = AsyncMock(return_value=head)
                 git.validate_branch = AsyncMock(side_effect=lambda _path, branch: branch)
-                git.branch_exists = AsyncMock(return_value=False)
+                git.conflicting_branch = AsyncMock(return_value=None)
                 git.preflight_checkout = AsyncMock()
                 git.list_worktrees = AsyncMock(return_value=())
                 git.inspect_status = AsyncMock(

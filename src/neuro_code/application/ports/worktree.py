@@ -10,10 +10,10 @@ Git 适配器拥有 argv 构造、子进程执行和 porcelain 解析;应用代�
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from neuro_code.domain.worktree import (
     WorktreeCreateRequest,
@@ -44,6 +44,7 @@ class WorktreeFailureKind(StrEnum):
     OUTPUT_LIMIT = "output_limit"
     PROTOCOL = "protocol"
     PATH_CONFLICT = "path_conflict"
+    APPLY_CONFLICT = "apply_conflict"
     BRANCH_CONFLICT = "branch_conflict"
     IDENTITY_MISMATCH = "identity_mismatch"
     DIRTY = "dirty"
@@ -58,7 +59,10 @@ class WorktreeFailureKind(StrEnum):
 class WorktreeError(Exception):
     """Expected, typed, bounded failure from a worktree operation."""
 
-    def __init__(self, message: str, *, kind: WorktreeFailureKind) -> None:
+    def __init__(
+        self, message: str, *, kind: WorktreeFailureKind, detail: dict[str, object] | None = None
+    ) -> None:
+        self.detail = detail
         self.kind = kind
         super().__init__(message[:MAX_GIT_ERROR_BYTES])
 
@@ -97,6 +101,20 @@ class GitWorktreeRecord:
             raise ValueError("Git worktree record lock reason is invalid")
 
 
+@dataclass(frozen=True, slots=True)
+class WorktreeChange:
+    path: str
+    status: Literal["created", "deleted", "modified"]
+    additions: int
+    deletions: int
+
+
+@dataclass(frozen=True, slots=True)
+class WorktreePatch:
+    files: tuple[WorktreeChange, ...]
+    patch: bytes = field(repr=False)
+
+
 class GitWorktreePort(Protocol):
     """Local-only typed Git boundary used by the application service."""
 
@@ -106,7 +124,11 @@ class GitWorktreePort(Protocol):
 
     async def validate_branch(self, path: Path, branch: str, /) -> str: ...
 
-    async def branch_exists(self, path: Path, branch: str, /) -> bool: ...
+    async def conflicting_branch(self, path: Path, branch: str, /) -> str | None: ...
+
+    async def baseline_patch(self, path: Path, base: str, /) -> WorktreePatch: ...
+
+    async def apply_patch(self, path: Path, patch: WorktreePatch, /) -> None: ...
 
     async def preflight_checkout(self, path: Path, commit_sha: str, /) -> None: ...
 
@@ -176,6 +198,8 @@ __all__ = [
     "GitWorktreeRecord",
     "ManagedWorktreeStore",
     "WorktreeApplication",
+    "WorktreeChange",
     "WorktreeError",
     "WorktreeFailureKind",
+    "WorktreePatch",
 ]

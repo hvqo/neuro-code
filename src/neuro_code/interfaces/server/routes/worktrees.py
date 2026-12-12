@@ -15,7 +15,7 @@ from neuro_code.interfaces.server.routes.common import (
     json_model_response,
     parse_json_body,
 )
-from neuro_code.interfaces.server.schemas import CreateWorktreeRequest
+from neuro_code.interfaces.server.schemas import CreateWorktreeRequest, WorktreeApplyResponse
 from neuro_code.shared.errors import ConfigurationError
 
 
@@ -33,6 +33,31 @@ async def inspect_worktree(request: web.Request) -> web.Response:
     trees = get_runtime(request).backend.worktrees
     snapshot = await trees.inspect(request.match_info["worktree_id"])
     return json_model_response(trees.project(snapshot, await trees.aliases()))
+
+
+async def apply_worktree(request: web.Request) -> web.Response:
+    runtime = get_runtime(request)
+    trees = runtime.backend.worktrees
+    identifier = request.match_info["worktree_id"]
+    snapshot = await trees.record(identifier)
+    async with trees.lock(identifier):
+        owner = trees.project(snapshot, await trees.aliases()).session_id
+        controller = await runtime.get_session_controller(owner) if owner else None
+        async with controller.maintenance if controller else nullcontext():
+            if controller and controller.has_active_turn:
+                return json_error_response(
+                    status=409,
+                    code="turn_in_progress",
+                    message="Cannot apply a worktree during an active turn",
+                )
+            patch = await trees.service.baseline_patch(identifier, apply=True)
+    return json_model_response(
+        WorktreeApplyResponse(
+            worktree_id=identifier,
+            applied=bool(patch.files),
+            files=[item.path for item in patch.files],
+        )
+    )
 
 
 async def delete_worktree(request: web.Request) -> web.Response:
@@ -71,4 +96,5 @@ def register_worktree_routes(app: web.Application) -> None:
     app.router.add_get(f"{API_PREFIX}/worktrees", list_worktrees)
     app.router.add_post(f"{API_PREFIX}/worktrees", create_worktree)
     app.router.add_get(f"{API_PREFIX}/worktrees/{{worktree_id}}", inspect_worktree)
+    app.router.add_post(f"{API_PREFIX}/worktrees/{{worktree_id}}/apply", apply_worktree)
     app.router.add_delete(f"{API_PREFIX}/worktrees/{{worktree_id}}", delete_worktree)

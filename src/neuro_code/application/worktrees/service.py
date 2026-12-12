@@ -27,6 +27,7 @@ from neuro_code.application.ports.worktree import (
     ManagedWorktreeStore,
     WorktreeError,
     WorktreeFailureKind,
+    WorktreePatch,
 )
 from neuro_code.domain.worktree import (
     WorktreeCreateRequest,
@@ -66,7 +67,7 @@ def _record_matches_snapshot(record: GitWorktreeRecord, snapshot: WorktreeSnapsh
                 and snapshot.kind is WorktreeKind.MANAGED_BRANCH
             )
         )
-        and record.detached is (snapshot.kind is WorktreeKind.DETACHED)
+        and record.detached is (snapshot.branch is None)
         and record.branch == expected_branch
     )
 
@@ -208,10 +209,12 @@ class WorktreeApplicationService:
                 repository.source_worktree,
                 request.branch or f"neuro/worktree/{worktree_id.value}",
             )
-            if await self._git.branch_exists(repository.source_worktree, branch):
+            conflict = await self._git.conflicting_branch(repository.source_worktree, branch)
+            if conflict:
                 raise WorktreeError(
-                    "managed worktree branch already exists",
+                    f"Branch conflicts with '{conflict}'. Choose another name or leave it blank.",
                     kind=WorktreeFailureKind.BRANCH_CONFLICT,
+                    detail={"branch": branch, "conflicting_branch": conflict},
                 )
         elif request.branch is not None:
             raise WorktreeError(
@@ -269,7 +272,7 @@ class WorktreeApplicationService:
             if current is not None and current.state is WorktreeState.CREATING:
                 await self._transition(current, replace(current, state=WorktreeState.FAILED))
             raise
-        ready = replace(intent, state=WorktreeState.READY, status=status)
+        ready = replace(intent, state=WorktreeState.READY, status=status, head_sha=status.head_sha)
         return await self._transition(intent, ready)
 
     async def list_managed(self, *, reconcile: bool = True) -> tuple[WorktreeSnapshot, ...]:
@@ -325,6 +328,35 @@ class WorktreeApplicationService:
         # Additional roots are deliberately empty; callers must delegate any
         # extra authority explicitly in a future capability.
         return WorktreeWorkspaceBinding(primary_root=snapshot.canonical_path)
+
+    async def baseline_patch(self, identifier: str, *, apply: bool = False) -> WorktreePatch:
+        snapshot = await self.record(identifier)
+        lock = await self._repository_lock(snapshot.repository.repository_id)
+        async with lock:
+            snapshot = await self.record(identifier)
+            if (
+                not snapshot.managed
+                or snapshot.ownership is not WorktreeOwnership.MANAGED
+                or snapshot.state not in {WorktreeState.READY, WorktreeState.ORPHANED}
+            ):
+                raise WorktreeError(
+                    "Worktree is unavailable", kind=WorktreeFailureKind.FAILED_STATE
+                )
+            current = await self._reconcile_one(snapshot)
+            if (current.state, current.branch, current.head_sha) != (
+                snapshot.state,
+                snapshot.branch,
+                snapshot.head_sha,
+            ):
+                current = await self._transition(snapshot, current)
+            if current.state is not WorktreeState.READY:
+                raise WorktreeError(
+                    "Worktree identity changed", kind=WorktreeFailureKind.IDENTITY_MISMATCH
+                )
+            patch = await self._git.baseline_patch(current.canonical_path, current.base_commit_sha)
+            if apply and patch.files:
+                await self._git.apply_patch(current.repository.source_worktree, patch)
+            return patch
 
     async def remove(self, request: WorktreeRemoveRequest) -> WorktreeSnapshot:
         self._require_initialized()
@@ -473,6 +505,27 @@ class WorktreeApplicationService:
                 else WorktreeState.ORPHANED
             )
             return replace(snapshot, state=state, status=None)
+        # Branch and HEAD can move inside a registered checkout. Keep the original
+        # commit immutable, including when recovering a branch mismatch from v2.
+        if snapshot.kind is WorktreeKind.MANAGED_BRANCH and not actual.prunable:
+            try:
+                linked = await self._git.repository_identity(snapshot.canonical_path)
+            except WorktreeError:
+                return replace(snapshot, state=WorktreeState.ORPHANED, status=None)
+            if (
+                linked.source_worktree != snapshot.canonical_path
+                or linked.common_dir != repository.common_dir
+                or linked.git_dir.parent != repository.common_dir / "worktrees"
+                or linked.head_sha != actual.head_sha
+            ):
+                return replace(snapshot, state=WorktreeState.ORPHANED, status=None)
+            if snapshot.state in {WorktreeState.READY, WorktreeState.ORPHANED}:
+                snapshot = replace(
+                    snapshot,
+                    branch=_status_from_record(actual).branch,
+                    head_sha=actual.head_sha,
+                    state=WorktreeState.READY,
+                )
         if actual.prunable or not _record_matches_snapshot(actual, snapshot):
             return replace(
                 snapshot, state=WorktreeState.ORPHANED, status=_status_from_record(actual)
@@ -481,7 +534,9 @@ class WorktreeApplicationService:
             status = await self._git.inspect_status(snapshot.canonical_path)
         except WorktreeError:
             return replace(snapshot, state=WorktreeState.FAILED, status=_status_from_record(actual))
-        return replace(snapshot, state=WorktreeState.READY, status=status)
+        if status.branch != snapshot.branch or status.head_sha != actual.head_sha:
+            return replace(snapshot, state=WorktreeState.ORPHANED, status=None)
+        return replace(snapshot, state=WorktreeState.READY, status=status, head_sha=status.head_sha)
 
     async def get_handle(self, worktree_id: str, /) -> WorktreeHandle:
         snapshot = await self.inspect(worktree_id)

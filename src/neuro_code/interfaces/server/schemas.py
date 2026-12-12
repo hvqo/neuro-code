@@ -113,6 +113,9 @@ class UpdateProjectRequest(_StrictRequestModel):
 
 
 WorktreeStateName = Literal["creating", "ready", "removing", "removed", "orphaned", "failed"]
+WorktreeUnavailableReason = Literal[
+    "directory_missing", "identity_mismatch", "git_unavailable", "removed"
+]
 WorktreeIdentifier = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,127}$")]
 GitRef = Annotated[str, Field(min_length=1, max_length=512)]
 
@@ -128,11 +131,18 @@ class WorktreeSummarySchema(_ResponseModel):
     path: str
     branch: str | None
     head_sha: str
+    unavailable_reason: WorktreeUnavailableReason | None = None
     state: WorktreeStateName
     is_dirty: bool
     changed_files: int
     session_id: str | None
     created_at: str
+
+
+class WorktreeApplyResponse(_ResponseModel):
+    worktree_id: str
+    applied: bool
+    files: list[str]
 
 
 class WorktreeListResponse(_ResponseModel):
@@ -146,6 +156,7 @@ class SessionSummarySchema(_ResponseModel):
     worktree_branch: str | None = None
     worktree_path: str | None = None
     worktree_state: WorktreeStateName | None = None
+    worktree_unavailable_reason: WorktreeUnavailableReason | None = None
     id: str
     cwd: str
     provider: str
@@ -301,6 +312,7 @@ class SessionDiffResponse(_ResponseModel):
     session_id: str
     files: list[SessionDiffFileSchema]
     unified_diff: str
+    base_commit_sha: str | None = None
     omitted_files: int = 0
     scan_limited: bool = False
 
@@ -938,6 +950,7 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         CreateWorktreeRequest,
         WorktreeSummarySchema,
         WorktreeListResponse,
+        WorktreeApplyResponse,
         SessionSummarySchema,
         SessionListResponse,
         CreateSessionRequest,

@@ -154,6 +154,7 @@ class ConversationRunner(Protocol):
         prompt: str,
         *,
         sink: EventSink | None = None,
+        worktree_notice: str | None = None,
         content_parts: Sequence[ContentPart] = (),
         cancellation_policy: TurnCancellationPolicy = TurnCancellationPolicy.RETAIN,
         turn_source: TurnSource = TurnSource.USER,

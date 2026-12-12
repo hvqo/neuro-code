@@ -35,7 +35,7 @@ from neuro_code.domain.worktree import (
 )
 from neuro_code.shared.async_utils import run_blocking
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 _SQLITE_TIMEOUT_SECONDS = 30.0
 
 
@@ -96,17 +96,21 @@ class SqliteManagedWorktreeStore(ManagedWorktreeStore):
                             kind=WorktreeFailureKind.PROTOCOL,
                         )
                     version = int(version_row[0])
-                    if version not in {1, SCHEMA_VERSION}:
+                    if version not in {1, 2, SCHEMA_VERSION}:
                         raise WorktreeError(
                             f"unsupported managed worktree schema version: {version}",
                             kind=WorktreeFailureKind.PROTOCOL,
                         )
                     _ensure_schema(connection)
-                    if not _has_version_column(connection):
+                    columns = {
+                        row[1] for row in connection.execute("PRAGMA table_info(managed_worktrees)")
+                    }
+                    if "version" not in columns:
                         connection.execute(
-                            "ALTER TABLE managed_worktrees "
-                            "ADD COLUMN version INTEGER NOT NULL DEFAULT 0"
+                            "ALTER TABLE managed_worktrees ADD COLUMN version INTEGER NOT NULL DEFAULT 0"
                         )
+                    if "head_sha" not in columns:
+                        connection.execute("ALTER TABLE managed_worktrees ADD COLUMN head_sha TEXT")
                     if version != SCHEMA_VERSION:
                         connection.execute(
                             "UPDATE schema_meta SET version = ? WHERE singleton = 1",
@@ -129,7 +133,7 @@ class SqliteManagedWorktreeStore(ManagedWorktreeStore):
                     """
                     SELECT worktree_id, common_dir, source_worktree, git_dir, repository_head_sha,
                            canonical_path, base_revision, base_commit_sha, branch, kind,
-                           ownership, state, created_at, managed, created_by_session_id, version
+                           ownership, state, created_at, managed, created_by_session_id, version, head_sha
                     FROM managed_worktrees
                     WHERE worktree_id = ?
                     """,
@@ -154,7 +158,7 @@ class SqliteManagedWorktreeStore(ManagedWorktreeStore):
                     """
                     SELECT worktree_id, common_dir, source_worktree, git_dir, repository_head_sha,
                            canonical_path, base_revision, base_commit_sha, branch, kind,
-                           ownership, state, created_at, managed, created_by_session_id, version
+                           ownership, state, created_at, managed, created_by_session_id, version, head_sha
                     FROM managed_worktrees
                     ORDER BY created_at ASC, worktree_id ASC
                     """
@@ -191,8 +195,8 @@ class SqliteManagedWorktreeStore(ManagedWorktreeStore):
                             worktree_id, common_dir, source_worktree, git_dir,
                             repository_head_sha, canonical_path, base_revision,
                             base_commit_sha, branch, kind, ownership, state,
-                            created_at, updated_at, managed, created_by_session_id, version
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            created_at, updated_at, managed, created_by_session_id, version, head_sha
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             snapshot.worktree_id.value,
@@ -212,6 +216,7 @@ class SqliteManagedWorktreeStore(ManagedWorktreeStore):
                             int(snapshot.managed),
                             snapshot.created_by_session_id,
                             snapshot.version,
+                            snapshot.head_sha,
                         ),
                     )
                 return snapshot
@@ -276,7 +281,7 @@ class SqliteManagedWorktreeStore(ManagedWorktreeStore):
                             updated_at = ?,
                             managed = ?,
                             created_by_session_id = ?,
-                            version = ?
+                            version = ?, head_sha = ?
                         WHERE {conditions}
                         """,
                         (
@@ -295,6 +300,7 @@ class SqliteManagedWorktreeStore(ManagedWorktreeStore):
                             int(snapshot.managed),
                             snapshot.created_by_session_id,
                             expected_version + 1,
+                            snapshot.head_sha,
                             *parameters,
                         ),
                     )
@@ -363,7 +369,8 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
             updated_at TEXT NOT NULL,
             managed INTEGER NOT NULL CHECK (managed IN (0, 1)),
             created_by_session_id TEXT,
-            version INTEGER NOT NULL DEFAULT 0
+            version INTEGER NOT NULL DEFAULT 0,
+            head_sha TEXT
         )
         """
     )
@@ -375,15 +382,8 @@ def _ensure_schema(connection: sqlite3.Connection) -> None:
     )
 
 
-def _has_version_column(connection: sqlite3.Connection) -> bool:
-    return any(
-        row[1] == "version"
-        for row in connection.execute("PRAGMA table_info(managed_worktrees)").fetchall()
-    )
-
-
 def _snapshot_from_row(row: Sequence[object] | None) -> WorktreeSnapshot:
-    if row is None or len(row) != 16:
+    if row is None or len(row) != 17:
         raise WorktreeError(
             "managed worktree record is malformed", kind=WorktreeFailureKind.PROTOCOL
         )
@@ -407,6 +407,7 @@ def _snapshot_from_row(row: Sequence[object] | None) -> WorktreeSnapshot:
             managed=bool(row[13]),
             created_by_session_id=None if row[14] is None else str(row[14]),
             version=int(str(row[15])),
+            head_sha=None if row[16] is None else str(row[16]),
         )
     except (TypeError, ValueError) as error:
         raise WorktreeError(

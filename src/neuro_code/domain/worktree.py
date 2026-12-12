@@ -273,6 +273,7 @@ class WorktreeSnapshot:
     created_by_session_id: str | None = None
     status: WorktreeStatus | None = None
     version: int = 0
+    head_sha: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.worktree_id, WorktreeId):
@@ -327,7 +328,16 @@ class WorktreeSnapshot:
             raise ValueError("worktree snapshot version must be a non-negative integer")
         if self.kind is WorktreeKind.DETACHED and self.branch is not None:
             raise ValueError("detached snapshot must not expose a branch")
-        if self.kind is WorktreeKind.MANAGED_BRANCH and self.branch is None:
+        if self.head_sha is not None:
+            object.__setattr__(
+                self, "head_sha", _validate_sha(self.head_sha, field_name="worktree HEAD")
+            )
+        # A managed branch can later be checked out at a detached commit.
+        if (
+            self.kind is WorktreeKind.MANAGED_BRANCH
+            and self.branch is None
+            and self.head_sha is None
+        ):
             raise ValueError("managed branch snapshot must expose a branch")
 
     @property

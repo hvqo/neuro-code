@@ -396,6 +396,7 @@ def create_auth_middleware(
                 json_error_response(
                     status=status,
                     code=f"worktree_{error.kind.value}",
+                    detail=error.detail,
                     message=str(error),
                     redaction_values=_redactions(),
                 ),
