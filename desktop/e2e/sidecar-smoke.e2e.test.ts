@@ -434,3 +434,42 @@ it('executes input on a real PTY, resizes and exits the shell', async () => {
   expect(error).toBeUndefined();
   client.close();
 });
+
+it('edits user MCP, scoped skills and indexed project memory through the sidecar', async () => {
+  const name = 'e2e-managed';
+  const profile = await http.createMcp({
+    name,
+    transport: 'stdio',
+    command: 'node',
+    enabled: false,
+    env: { ACCESS_TOKEN: 'fixture-secret' },
+  });
+  expect(profile.env_keys).toEqual(['ACCESS_TOKEN']);
+  expect(JSON.stringify(profile)).not.toContain('fixture-secret');
+  await http.updateMcp(name, { args: ['--version'], env: { ACCESS_TOKEN: '' } });
+  expect((await http.reloadExtensions()).mcp_servers).toMatchObject([
+    { name, enabled: false, args: ['--version'] },
+  ]);
+  await http.deleteMcp(name);
+
+  const skill = { name, scope: 'workspace', description: 'Smoke', content: 'Original' } as const;
+  await http.createSkill(skill);
+  await http.updateSkill(skill.scope, name, { description: 'New', content: 'Revised' });
+  expect((await http.getSkill(skill.scope, name)).content).toBe('Revised');
+  expect((await http.reloadExtensions()).skills).toMatchObject([{ name, source: skill.scope }]);
+  await http.deleteSkill(skill.scope, name);
+  expect(await http.getExtensions()).toMatchObject({ skills: [], mcp_servers: [] });
+
+  const project = await http.createProject({ name: 'Memory smoke', cwd: workspace });
+  const memory = await http.createMemory(
+    { name: 'Reminder', description: 'Smoke', content: 'First' }, project.id,
+  );
+  const index = path.join(root, 'state', 'project-memory', project.id, 'MEMORY.md');
+  await http.updateMemory(memory.id, { name: 'Edited', content: 'Second' }, project.id);
+  expect((await http.getMemory(memory.id, project.id)).content).toBe('Second');
+  expect(await readFile(index, 'utf8')).toContain('Edited');
+  await http.deleteMemory(memory.id, project.id);
+  expect((await http.listMemory(project.id)).memories).toEqual([]);
+  expect(existsSync(index)).toBe(false);
+  expect(git('status', '--porcelain')).toBe('');
+});
