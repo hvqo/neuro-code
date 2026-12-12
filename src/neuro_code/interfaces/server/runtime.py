@@ -44,6 +44,7 @@ from neuro_code.application.sessions.library import SessionLibraryStore
 from neuro_code.application.sessions.service import SessionApplicationService
 from neuro_code.application.sessions.summary import SessionSummaryQueryService
 from neuro_code.application.trace.collector import TraceCollector
+from neuro_code.application.workflows.subagent_runs import SubagentRuns
 from neuro_code.domain.conversation.events import AgentEvent, AgentEventKind
 from neuro_code.domain.conversation.interaction_mode import InteractionMode
 from neuro_code.domain.conversation.messages import Message, Role
@@ -107,6 +108,7 @@ from neuro_code.interfaces.server.schemas import (
     WebSearchModeName,
     WorkspaceUndoStatePayload,
 )
+from neuro_code.interfaces.server.terminals import TerminalRegistry
 from neuro_code.interfaces.server.worktrees import DesktopWorktrees
 from neuro_code.shared.errors import ConfigurationError, NeuroCodeError
 from neuro_code.shared.syntax_theme import SyntaxTheme
@@ -124,6 +126,9 @@ class ServerBackend(Protocol):
     def sandbox_profile(self) -> SandboxProfile: ...
 
     def redaction_values(self) -> tuple[str, ...]: ...
+
+    @property
+    def subagent_runs(self) -> SubagentRuns: ...
 
     @property
     def session_store(self) -> SessionStore: ...
@@ -293,6 +298,7 @@ class SessionController:
         self._runtime = runtime
         self._binding: ConversationBinding | None = None
         self._binding_lock = asyncio.Lock()
+        self.task_cancellation = asyncio.Lock()
         self.maintenance = asyncio.Lock()
         self._subscribers: set[web.WebSocketResponse] = set()
         self._seq = 0
@@ -1028,6 +1034,7 @@ class DesktopServerRuntime:
 
     def __init__(self, backend: ServerBackend) -> None:
         self.backend = backend
+        self.terminals = TerminalRegistry()
         self._sessions: dict[str, SessionController] = {}
         self._sessions_lock = asyncio.Lock()
         self._shutdown_lock = asyncio.Lock()
@@ -1312,6 +1319,7 @@ class DesktopServerRuntime:
             self._closed = True
             controllers = list(self._sessions.values())
             self._sessions.clear()
+        await self.terminals.shutdown()
         for controller in controllers:
             with contextlib.suppress(BaseException):
                 await controller.close()

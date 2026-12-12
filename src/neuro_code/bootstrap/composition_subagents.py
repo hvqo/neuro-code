@@ -85,6 +85,7 @@ class CompositionSubagentMixin(CompositionRootMixin):
         return IsolatedSubagentExecutionService(
             self.store,
             factory,
+            runs=self.subagent_runs,
             global_policy=self.subagent_global_policy(),
             requested_capability_factory=factory.requested_capabilities,
             timeout_seconds=timeout_seconds,

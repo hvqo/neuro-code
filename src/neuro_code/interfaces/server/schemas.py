@@ -959,7 +959,67 @@ CLIENT_COMMAND_ADAPTER: TypeAdapter[ClientCommand] = TypeAdapter(ClientCommand)
 # ---------------------------------------------------------------------------
 
 
+class TerminalSummary(_ResponseModel):
+    terminal_id: str
+    title: str
+    cwd: str
+    session_id: str | None
+    worktree_id: str | None
+    worktree_branch: str | None
+    status: Literal["running", "exited"]
+    exit_code: int | None
+    created_at: str
+
+
+class TerminalListResponse(_ResponseModel):
+    terminals: list[TerminalSummary]
+
+
+class SubagentSummary(_ResponseModel):
+    subagent_id: str
+    alias: str
+    child_session_id: str
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
+    task_summary: str
+    role: str
+    result_preview: str
+    created_at: str
+    updated_at: str
+    available_actions: list[Literal["resume", "fork", "cancel"]]
+
+
+class SubagentListResponse(_ResponseModel):
+    subagents: list[SubagentSummary]
+
+
+class SubagentActionRequest(_StrictRequestModel):
+    action: Literal["resume", "fork", "cancel"]
+
+
+class SubagentActionResponse(_ResponseModel):
+    child_session_id: str
+    forked_session_id: str | None
+
+
+class BackgroundTaskSummary(_ResponseModel):
+    task_id: str
+    command: str
+    status: Literal["running", "completed", "failed", "cancelled"]
+    exit_code: int | None
+    started_at: str
+    finished_at: str | None
+    output_tail: str
+    truncated: bool
+
+
+class BackgroundTaskListResponse(_ResponseModel):
+    tasks: list[BackgroundTaskSummary]
+
+
 class CreateTerminalRequest(_StrictRequestModel):
+    title: str | None = Field(
+        default=None, min_length=1, max_length=80, pattern=r"^[^\x00-\x1f\x7f]+$"
+    )
     session_id: str | None = Field(default=None, min_length=1, max_length=256)
     worktree_id: WorktreeIdentifier | None = None
     command: str | None = Field(default=None, min_length=1, max_length=512)
@@ -1153,6 +1213,14 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         UserInputResponseCommand,
         PingClientCommand,
         CreateTerminalRequest,
+        TerminalSummary,
+        TerminalListResponse,
+        SubagentSummary,
+        SubagentListResponse,
+        SubagentActionRequest,
+        SubagentActionResponse,
+        BackgroundTaskSummary,
+        BackgroundTaskListResponse,
         TerminalSessionResponse,
         TerminalInputCommand,
         TerminalResizeCommand,
@@ -1185,6 +1253,8 @@ __all__ = [
     "ApprovalRequestedPayload",
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
+    "BackgroundTaskListResponse",
+    "BackgroundTaskSummary",
     "CancelClientCommand",
     "CheckpointListResponse",
     "CheckpointSchema",
@@ -1256,12 +1326,17 @@ __all__ = [
     "SettingsResponse",
     "SkillDetailResponse",
     "SkillExtensionSchema",
+    "SubagentActionRequest",
+    "SubagentActionResponse",
+    "SubagentListResponse",
+    "SubagentSummary",
     "SwitchProviderRequest",
     "SwitchProviderResponse",
     "TerminalClientCommand",
     "TerminalErrorEvent",
     "TerminalExitEvent",
     "TerminalInputCommand",
+    "TerminalListResponse",
     "TerminalOutputEvent",
     "TerminalPingCommand",
     "TerminalPongEvent",
@@ -1269,6 +1344,7 @@ __all__ = [
     "TerminalServerEvent",
     "TerminalSessionResponse",
     "TerminalSignalCommand",
+    "TerminalSummary",
     "TextDeltaPayload",
     "ThinkingCompletedPayload",
     "ToolCompletedPayload",

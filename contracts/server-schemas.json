@@ -145,6 +145,90 @@
       "title": "ApprovalResponseCommand",
       "type": "object"
     },
+    "BackgroundTaskListResponse": {
+      "properties": {
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/BackgroundTaskSummary"
+          },
+          "title": "Tasks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tasks"
+      ],
+      "title": "BackgroundTaskListResponse",
+      "type": "object"
+    },
+    "BackgroundTaskSummary": {
+      "properties": {
+        "command": {
+          "title": "Command",
+          "type": "string"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Exit Code"
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Finished At"
+        },
+        "output_tail": {
+          "title": "Output Tail",
+          "type": "string"
+        },
+        "started_at": {
+          "title": "Started At",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "task_id": {
+          "title": "Task Id",
+          "type": "string"
+        },
+        "truncated": {
+          "title": "Truncated",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task_id",
+        "command",
+        "status",
+        "exit_code",
+        "started_at",
+        "finished_at",
+        "output_tail",
+        "truncated"
+      ],
+      "title": "BackgroundTaskSummary",
+      "type": "object"
+    },
     "CancelClientCommand": {
       "additionalProperties": false,
       "properties": {
@@ -1018,6 +1102,21 @@
           ],
           "default": null,
           "title": "Session Id"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "maxLength": 80,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
         },
         "worktree_id": {
           "anyOf": [
@@ -3270,6 +3369,139 @@
       "title": "SkillExtensionSchema",
       "type": "object"
     },
+    "SubagentActionRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "resume",
+            "fork",
+            "cancel"
+          ],
+          "title": "Action",
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "SubagentActionRequest",
+      "type": "object"
+    },
+    "SubagentActionResponse": {
+      "properties": {
+        "child_session_id": {
+          "title": "Child Session Id",
+          "type": "string"
+        },
+        "forked_session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Forked Session Id"
+        }
+      },
+      "required": [
+        "child_session_id",
+        "forked_session_id"
+      ],
+      "title": "SubagentActionResponse",
+      "type": "object"
+    },
+    "SubagentListResponse": {
+      "properties": {
+        "subagents": {
+          "items": {
+            "$ref": "#/$defs/SubagentSummary"
+          },
+          "title": "Subagents",
+          "type": "array"
+        }
+      },
+      "required": [
+        "subagents"
+      ],
+      "title": "SubagentListResponse",
+      "type": "object"
+    },
+    "SubagentSummary": {
+      "properties": {
+        "alias": {
+          "title": "Alias",
+          "type": "string"
+        },
+        "available_actions": {
+          "items": {
+            "enum": [
+              "resume",
+              "fork",
+              "cancel"
+            ],
+            "type": "string"
+          },
+          "title": "Available Actions",
+          "type": "array"
+        },
+        "child_session_id": {
+          "title": "Child Session Id",
+          "type": "string"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "result_preview": {
+          "title": "Result Preview",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "subagent_id": {
+          "title": "Subagent Id",
+          "type": "string"
+        },
+        "task_summary": {
+          "title": "Task Summary",
+          "type": "string"
+        },
+        "updated_at": {
+          "title": "Updated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "subagent_id",
+        "alias",
+        "child_session_id",
+        "status",
+        "task_summary",
+        "role",
+        "result_preview",
+        "created_at",
+        "updated_at",
+        "available_actions"
+      ],
+      "title": "SubagentSummary",
+      "type": "object"
+    },
     "SwitchProviderRequest": {
       "additionalProperties": false,
       "properties": {
@@ -3446,6 +3678,22 @@
       "title": "TerminalInputCommand",
       "type": "object"
     },
+    "TerminalListResponse": {
+      "properties": {
+        "terminals": {
+          "items": {
+            "$ref": "#/$defs/TerminalSummary"
+          },
+          "title": "Terminals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "terminals"
+      ],
+      "title": "TerminalListResponse",
+      "type": "object"
+    },
     "TerminalOutputEvent": {
       "properties": {
         "data": {
@@ -3617,6 +3865,91 @@
         "signal"
       ],
       "title": "TerminalSignalCommand",
+      "type": "object"
+    },
+    "TerminalSummary": {
+      "properties": {
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        },
+        "cwd": {
+          "title": "Cwd",
+          "type": "string"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Exit Code"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Session Id"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "exited"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "terminal_id": {
+          "title": "Terminal Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "worktree_branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Worktree Branch"
+        },
+        "worktree_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Worktree Id"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "title",
+        "cwd",
+        "session_id",
+        "worktree_id",
+        "worktree_branch",
+        "status",
+        "exit_code",
+        "created_at"
+      ],
+      "title": "TerminalSummary",
       "type": "object"
     },
     "TextDeltaPayload": {
@@ -5577,6 +5910,8 @@
     "ApprovalRequestedPayload",
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
+    "BackgroundTaskListResponse",
+    "BackgroundTaskSummary",
     "CancelClientCommand",
     "CheckpointListResponse",
     "CheckpointSchema",
@@ -5643,17 +5978,23 @@
     "SettingsResponse",
     "SkillDetailResponse",
     "SkillExtensionSchema",
+    "SubagentActionRequest",
+    "SubagentActionResponse",
+    "SubagentListResponse",
+    "SubagentSummary",
     "SwitchProviderRequest",
     "SwitchProviderResponse",
     "TerminalErrorEvent",
     "TerminalExitEvent",
     "TerminalInputCommand",
+    "TerminalListResponse",
     "TerminalOutputEvent",
     "TerminalPingCommand",
     "TerminalPongEvent",
     "TerminalResizeCommand",
     "TerminalSessionResponse",
     "TerminalSignalCommand",
+    "TerminalSummary",
     "TextDeltaPayload",
     "ThinkingCompletedPayload",
     "ToolCompletedPayload",
@@ -5702,6 +6043,12 @@
     },
     "ApprovalResponseCommand": {
       "$ref": "#/$defs/ApprovalResponseCommand"
+    },
+    "BackgroundTaskListResponse": {
+      "$ref": "#/$defs/BackgroundTaskListResponse"
+    },
+    "BackgroundTaskSummary": {
+      "$ref": "#/$defs/BackgroundTaskSummary"
     },
     "CancelClientCommand": {
       "$ref": "#/$defs/CancelClientCommand"
@@ -5904,6 +6251,18 @@
     "SkillExtensionSchema": {
       "$ref": "#/$defs/SkillExtensionSchema"
     },
+    "SubagentActionRequest": {
+      "$ref": "#/$defs/SubagentActionRequest"
+    },
+    "SubagentActionResponse": {
+      "$ref": "#/$defs/SubagentActionResponse"
+    },
+    "SubagentListResponse": {
+      "$ref": "#/$defs/SubagentListResponse"
+    },
+    "SubagentSummary": {
+      "$ref": "#/$defs/SubagentSummary"
+    },
     "SwitchProviderRequest": {
       "$ref": "#/$defs/SwitchProviderRequest"
     },
@@ -5921,6 +6280,9 @@
     },
     "TerminalInputCommand": {
       "$ref": "#/$defs/TerminalInputCommand"
+    },
+    "TerminalListResponse": {
+      "$ref": "#/$defs/TerminalListResponse"
     },
     "TerminalOutputEvent": {
       "$ref": "#/$defs/TerminalOutputEvent"
@@ -5942,6 +6304,9 @@
     },
     "TerminalSignalCommand": {
       "$ref": "#/$defs/TerminalSignalCommand"
+    },
+    "TerminalSummary": {
+      "$ref": "#/$defs/TerminalSummary"
     },
     "TextDeltaPayload": {
       "$ref": "#/$defs/TextDeltaPayload"

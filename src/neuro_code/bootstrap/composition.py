@@ -13,6 +13,7 @@ workflow, and discovery methods are provided by cohesive mixins.
 from __future__ import annotations
 
 import os
+from functools import cached_property
 
 from neuro_code.application.memory.project_memory import ProjectMemoryRecallService
 from neuro_code.application.memory.project_memory_extraction import ProjectMemoryExtractionManager
@@ -25,6 +26,7 @@ from neuro_code.application.sessions import SessionApplicationService
 from neuro_code.application.sessions.binding import ConversationBindingResourceScope
 from neuro_code.application.sessions.summary import SessionSummaryQueryService
 from neuro_code.application.settings import ApplicationSettings
+from neuro_code.application.workflows.subagent_runs import SubagentRuns
 from neuro_code.bootstrap.composition_bindings import CompositionBindingMixin
 from neuro_code.bootstrap.composition_discovery import CompositionDiscoveryMixin
 from neuro_code.bootstrap.composition_lifecycle import CompositionLifecycleMixin
@@ -59,6 +61,10 @@ class ApplicationComposition(
 
     管理共享的配置、持久化和会话资源.
     """
+
+    @cached_property
+    def subagent_runs(self) -> SubagentRuns:
+        return SubagentRuns(tuple(self.config.redaction_values(os.environ)))
 
     def __init__(
         self,

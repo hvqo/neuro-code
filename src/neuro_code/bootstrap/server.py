@@ -52,6 +52,7 @@ from neuro_code.application.sessions.service import SessionApplicationService
 from neuro_code.application.sessions.summary import SessionSummaryQueryService
 from neuro_code.application.sessions.terminal_sessions import LocalInteractiveTerminalManager
 from neuro_code.application.settings import ApplicationSettings
+from neuro_code.application.workflows.subagent_runs import SubagentRuns
 from neuro_code.bootstrap import managed_mcp
 from neuro_code.bootstrap.composition import ApplicationComposition
 from neuro_code.bootstrap.configuration import load_config
@@ -187,6 +188,10 @@ class BootstrapServerBackend:
 
     def redaction_values(self) -> tuple[str, ...]:
         return self._config.redaction_values(os.environ)
+
+    @property
+    def subagent_runs(self) -> SubagentRuns:
+        return self._application.subagent_runs
 
     @property
     def session_store(self) -> SessionStore:
@@ -999,12 +1004,19 @@ class BootstrapServerBackend:
         else:
             executable = command
             argv_args = tuple(args)
+        # Winsock needs SystemRoot even for loopback. Pass only shell lookup
+        # variables through the manager's existing protection and sandbox policy.
+        names = (
+            ("PATH", "SystemRoot", "PATHEXT", "ComSpec", "SystemDrive")
+            if os.name == "nt"
+            else ("PATH",)
+        )
         return await manager.create_exec(
             call_id=f"desktop-terminal-{uuid.uuid4().hex[:12]}",
             executable=executable,
             arguments=argv_args,
             cwd=cwd,
-            env={},
+            env={key: os.environ[key] for key in names if key in os.environ},
             size=TerminalSize(columns, rows),
             output_capacity=DEFAULT_TERMINAL_OUTPUT_CAPACITY,
         )

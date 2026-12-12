@@ -85,6 +85,7 @@ async def delete_worktree(request: web.Request) -> web.Response:
                 )
             if controller:
                 await controller.reset_binding()
+            await runtime.terminals.shutdown(current.canonical_path)
             await runtime.backend.close_terminals(current.canonical_path)
             await trees.service.remove(
                 WorktreeRemoveRequest(snapshot.worktree_id, force=force == ["true"])

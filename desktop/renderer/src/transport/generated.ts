@@ -60,6 +60,8 @@ export interface NeuroCodeDesktopServerContracts {
   ApprovalRequestedPayload?: ApprovalRequestedPayload;
   ApprovalResolvedPayload?: ApprovalResolvedPayload;
   ApprovalResponseCommand?: ApprovalResponseCommand;
+  BackgroundTaskListResponse?: BackgroundTaskListResponse;
+  BackgroundTaskSummary?: BackgroundTaskSummary;
   CancelClientCommand?: CancelClientCommand;
   CheckpointListResponse?: CheckpointListResponse;
   CheckpointSchema?: CheckpointSchema;
@@ -127,12 +129,17 @@ export interface NeuroCodeDesktopServerContracts {
   SettingsResponse?: SettingsResponse;
   SkillDetailResponse?: SkillDetailResponse;
   SkillExtensionSchema?: SkillExtensionSchema;
+  SubagentActionRequest?: SubagentActionRequest;
+  SubagentActionResponse?: SubagentActionResponse;
+  SubagentListResponse?: SubagentListResponse;
+  SubagentSummary?: SubagentSummary;
   SwitchProviderRequest?: SwitchProviderRequest;
   SwitchProviderResponse?: SwitchProviderResponse;
   TerminalClientCommand?: TerminalClientCommand;
   TerminalErrorEvent?: TerminalErrorEvent;
   TerminalExitEvent?: TerminalExitEvent;
   TerminalInputCommand?: TerminalInputCommand;
+  TerminalListResponse?: TerminalListResponse;
   TerminalOutputEvent?: TerminalOutputEvent;
   TerminalPingCommand?: TerminalPingCommand;
   TerminalPongEvent?: TerminalPongEvent;
@@ -140,6 +147,7 @@ export interface NeuroCodeDesktopServerContracts {
   TerminalServerEvent?: TerminalServerEvent;
   TerminalSessionResponse?: TerminalSessionResponse;
   TerminalSignalCommand?: TerminalSignalCommand;
+  TerminalSummary?: TerminalSummary;
   TextDeltaPayload?: TextDeltaPayload;
   ThinkingCompletedPayload?: ThinkingCompletedPayload;
   ToolCompletedPayload?: ToolCompletedPayload;
@@ -210,6 +218,29 @@ export interface ApprovalResponseCommand {
   decision: 'allow_once' | 'allow_session' | 'deny';
   reason?: string | null;
   type?: 'approval_response';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "BackgroundTaskListResponse".
+ */
+export interface BackgroundTaskListResponse {
+  tasks: BackgroundTaskSummary[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "BackgroundTaskSummary".
+ */
+export interface BackgroundTaskSummary {
+  command: string;
+  exit_code: number | null;
+  finished_at: string | null;
+  output_tail: string;
+  started_at: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  task_id: string;
+  truncated: boolean;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -461,6 +492,7 @@ export interface CreateTerminalRequest {
   cwd?: string;
   rows?: number;
   session_id?: string | null;
+  title?: string | null;
   worktree_id?: string | null;
 }
 /**
@@ -1151,6 +1183,47 @@ export interface SkillDetailResponse {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SubagentActionRequest".
+ */
+export interface SubagentActionRequest {
+  action: 'resume' | 'fork' | 'cancel';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SubagentActionResponse".
+ */
+export interface SubagentActionResponse {
+  child_session_id: string;
+  forked_session_id: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SubagentListResponse".
+ */
+export interface SubagentListResponse {
+  subagents: SubagentSummary[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SubagentSummary".
+ */
+export interface SubagentSummary {
+  alias: string;
+  available_actions: ('resume' | 'fork' | 'cancel')[];
+  child_session_id: string;
+  created_at: string;
+  result_preview: string;
+  role: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  subagent_id: string;
+  task_summary: string;
+  updated_at: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "SwitchProviderRequest".
  */
 export interface SwitchProviderRequest {
@@ -1220,6 +1293,30 @@ export interface TerminalExitEvent {
   exit_code?: number | null;
   terminal_id: string;
   type?: 'exit';
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "TerminalListResponse".
+ */
+export interface TerminalListResponse {
+  terminals: TerminalSummary[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "TerminalSummary".
+ */
+export interface TerminalSummary {
+  created_at: string;
+  cwd: string;
+  exit_code: number | null;
+  session_id: string | null;
+  status: 'running' | 'exited';
+  terminal_id: string;
+  title: string;
+  worktree_branch: string | null;
+  worktree_id: string | null;
   [k: string]: unknown;
 }
 /**

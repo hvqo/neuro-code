@@ -6,13 +6,17 @@ import asyncio
 import contextlib
 import json
 from contextlib import nullcontext
+from datetime import UTC, datetime
 
 from aiohttp import WSMsgType, web
 from pydantic import ValidationError
 
-from neuro_code.application.ports.terminal import InteractiveTerminalSession
 from neuro_code.domain.terminal.models import TerminalSignal, TerminalSize
-from neuro_code.interfaces.server.auth import json_error_response, sanitize_error_message
+from neuro_code.interfaces.server.auth import (
+    json_error_response,
+    sanitize_error_message,
+    sanitize_text,
+)
 from neuro_code.interfaces.server.routes.common import (
     API_PREFIX,
     get_runtime,
@@ -25,13 +29,16 @@ from neuro_code.interfaces.server.schemas import (
     TerminalErrorEvent,
     TerminalExitEvent,
     TerminalInputCommand,
+    TerminalListResponse,
     TerminalOutputEvent,
     TerminalPingCommand,
     TerminalPongEvent,
     TerminalResizeCommand,
     TerminalSessionResponse,
     TerminalSignalCommand,
+    TerminalSummary,
 )
+from neuro_code.interfaces.server.terminals import ManagedTerminal
 from neuro_code.shared.errors import ConfigurationError, TerminalError, ToolError
 from neuro_code.shared.redaction import redact_sensitive_text
 
@@ -61,17 +68,43 @@ async def create_terminal_handler(request: web.Request) -> web.Response:
             root = await trees.root(identifier)
         else:
             root = runtime.backend.workspace_root
-        try:
-            session = await runtime.backend.create_terminal_session(
-                root=root,
-                command=body.command,
-                args=body.args,
-                cwd=body.cwd,
-                columns=body.columns,
-                rows=body.rows,
+        branch = (await trees.record(identifier)).branch if identifier else None
+        registry = runtime.terminals
+        async with registry.lock:
+            if not await registry.admit():
+                return json_error_response(
+                    status=409,
+                    code="terminal_limit",
+                    message="At most 8 terminals can run at once",
+                    redaction_values=runtime.redaction_values(),
+                )
+            try:
+                session = await runtime.backend.create_terminal_session(
+                    root=root,
+                    command=body.command,
+                    args=body.args,
+                    cwd=body.cwd,
+                    columns=body.columns,
+                    rows=body.rows,
+                )
+            except ToolError as error:
+                raise TerminalError("Invalid terminal workspace path") from error
+            summary = TerminalSummary(
+                terminal_id=session.session_id,
+                title=sanitize_text(
+                    (body.title or "").strip() or body.command or "Shell",
+                    redaction_values=runtime.redaction_values(),
+                    max_chars=80,
+                ),
+                cwd=str((root / body.cwd).resolve()),
+                session_id=body.session_id,
+                worktree_id=identifier,
+                worktree_branch=branch,
+                status="running",
+                exit_code=None,
+                created_at=datetime.now(UTC).isoformat(),
             )
-        except ToolError as error:
-            raise TerminalError("Invalid terminal workspace path") from error
+            registry.add(ManagedTerminal(session, root, summary))
     return json_model_response(
         TerminalSessionResponse(
             terminal_id=session.session_id,
@@ -83,13 +116,48 @@ async def create_terminal_handler(request: web.Request) -> web.Response:
     )
 
 
+async def list_terminals(request: web.Request) -> web.Response:
+    runtime = get_runtime(request)
+    entries = tuple(runtime.terminals.entries.values())
+    branches: dict[str, str | None] = {}
+    for entry in entries:
+        identifier = entry.summary.worktree_id
+        if identifier and identifier not in branches:
+            branches[identifier] = (await runtime.backend.worktrees.inspect(identifier)).branch
+    return json_model_response(
+        TerminalListResponse(
+            terminals=[
+                item.summary.model_copy(
+                    update={"worktree_branch": branches[item.summary.worktree_id]}
+                )
+                if item.summary.worktree_id
+                else item.summary
+                for item in entries
+            ]
+        )
+    )
+
+
+async def delete_terminal(request: web.Request) -> web.Response:
+    registry = get_runtime(request).terminals
+    async with registry.lock:
+        key = request.match_info["terminal_id"]
+        item = registry.entries.get(key)
+        if not item:
+            raise web.HTTPNotFound
+        await item.close()
+        del registry.entries[key]
+    return web.Response(status=204)
+
+
 async def _pump_terminal_output(
     *,
     terminal_id: str,
-    session: InteractiveTerminalSession,
+    item: ManagedTerminal,
     ws: web.WebSocketResponse,
     redaction_values: tuple[str, ...],
 ) -> None:
+    session = item.session
     offset = 0
     try:
         while not ws.closed:
@@ -110,8 +178,19 @@ async def _pump_terminal_output(
                     dropped_bytes=chunk.dropped_bytes,
                 )
                 await ws.send_json(event.model_dump(mode="json"))
+            # ConPTY can keep its output pipe open after the shell has exited.
+            if (
+                not chunk.data
+                and not chunk.eof
+                and await session.wait(timeout_seconds=0) is not None
+            ):
+                await session.close()
+                continue
             if chunk.eof:
                 exit_code = await session.wait(timeout_seconds=0.5)
+                if exit_code is not None:
+                    item.exited(exit_code)
+                    await session.close()
                 exit_event = TerminalExitEvent(
                     terminal_id=terminal_id,
                     exit_code=exit_code,
@@ -136,13 +215,13 @@ async def _pump_terminal_output(
 async def terminal_ws_handler(request: web.Request) -> web.StreamResponse:
     """Stream terminal I/O and resize/signal commands over WebSocket.
 
-    Ensures the child PTY session is always closed when the WebSocket closes.
+    Detach without terminating a still-running shell.
     """
 
     runtime = get_runtime(request)
     terminal_id = request.match_info["terminal_id"]
-    session = await runtime.backend.get_terminal_session(terminal_id)
-    if session is None:
+    item = runtime.terminals.entries.get(terminal_id)
+    if item is None:
         return json_error_response(
             status=404,
             code="terminal_not_found",
@@ -154,12 +233,17 @@ async def terminal_ws_handler(request: web.Request) -> web.StreamResponse:
         heartbeat=30.0,
         protocols=_accepted_ws_protocols(request),
     )
-    await ws.prepare(request)
+    session = item.session
+    async with runtime.terminals.lock:
+        if runtime.terminals.entries.get(terminal_id) is not item:
+            raise web.HTTPNotFound
+        await ws.prepare(request)
+        item.sockets.add(ws)
     redactions = runtime.redaction_values()
     pump_task = asyncio.create_task(
         _pump_terminal_output(
             terminal_id=terminal_id,
-            session=session,
+            item=item,
             ws=ws,
             redaction_values=redactions,
         ),
@@ -205,12 +289,16 @@ async def terminal_ws_handler(request: web.Request) -> web.StreamResponse:
         pump_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, BaseException):
             await pump_task
-        with contextlib.suppress(BaseException):
-            await session.close()
+        item.sockets.discard(ws)
+        if not item.sockets and item.summary.status == "exited":
+            with contextlib.suppress(TerminalError):
+                await session.close()
     return ws
 
 
 def register_terminal_ws_routes(app: web.Application) -> None:
+    app.router.add_get(f"{API_PREFIX}/terminals", list_terminals)
+    app.router.add_delete(f"{API_PREFIX}/terminals/{{terminal_id}}", delete_terminal)
     app.router.add_post(f"{API_PREFIX}/terminals", create_terminal_handler)
     app.router.add_get(f"{API_PREFIX}/ws/terminals/{{terminal_id}}", terminal_ws_handler)
 

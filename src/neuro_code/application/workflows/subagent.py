@@ -35,6 +35,7 @@ from neuro_code.application.workflows.subagent_capabilities import (
     MAX_SUBAGENT_STEPS,
     SubagentCapabilitySet,
 )
+from neuro_code.application.workflows.subagent_runs import SubagentRuns
 from neuro_code.domain.execution import AgentExecutionOutcome
 from neuro_code.domain.session_tasks import (
     SessionTask,
@@ -368,6 +369,7 @@ class IsolatedSubagentExecutionService:
         "_global_policy",
         "_max_concurrent",
         "_requested_capability_factory",
+        "_runs",
         "_runtime_factory",
         "_semaphore",
         "_store",
@@ -381,6 +383,7 @@ class IsolatedSubagentExecutionService:
         *,
         global_policy: SubagentCapabilitySet,
         requested_capability_factory: SubagentCapabilityRequestFactory,
+        runs: SubagentRuns | None = None,
         timeout_seconds: float = 120.0,
         max_concurrent: int = DEFAULT_SUBAGENT_CONCURRENCY,
     ) -> None:
@@ -409,6 +412,7 @@ class IsolatedSubagentExecutionService:
         if not callable(requested_capability_factory):
             raise ConfigurationError("subagent capability request factory is invalid")
         self._store = store
+        self._runs = runs
         self._runtime_factory = runtime_factory
         self._global_policy = global_policy
         self._requested_capability_factory = requested_capability_factory
@@ -486,7 +490,13 @@ class IsolatedSubagentExecutionService:
 
             try:
                 async with asyncio.timeout(self._timeout_seconds):
-                    result = await runtime.run(_compose_subagent_prompt(request), sink=sink)
+                    if self._runs is not None:
+                        self._runs.remember(link, request.prompt)
+                        result = await self._runs.run(
+                            link, runtime.run(_compose_subagent_prompt(request), sink=sink)
+                        )
+                    else:
+                        result = await runtime.run(_compose_subagent_prompt(request), sink=sink)
                 if result.session_id != runtime.child_session_id:
                     raise ConfigurationError(
                         "isolated subagent runtime returned a different child session"
@@ -496,6 +506,9 @@ class IsolatedSubagentExecutionService:
                 await asyncio.shield(
                     self._finish_task(request.parent_session_id, task, SessionTaskStatus.CANCELLED)
                 )
+                owner = asyncio.current_task()
+                if self._runs is not None and owner is not None and not owner.cancelling():
+                    raise ConfigurationError("Subagent was cancelled") from None
                 raise
             except TimeoutError as error:
                 await self._discard_runtime(runtime)
@@ -511,6 +524,8 @@ class IsolatedSubagentExecutionService:
             if cleanup_error is not None:
                 await self._finish_task(request.parent_session_id, task, SessionTaskStatus.FAILED)
                 raise cleanup_error
+            if self._runs is not None:
+                self._runs.remember(link, request.prompt, result.response)
             completed = await self._finish_task(
                 request.parent_session_id,
                 task,
