@@ -4,7 +4,6 @@ import { ToastViewport } from '../design-system/ToastViewport';
 import { PanelResizeHandle, TooltipProvider } from '../design-system/primitives';
 import { ConversationPane } from '../features/conversation/ConversationPane';
 import { SettingsView } from '../features/settings/SettingsView';
-import { ExtensionsDialog } from '../features/sidebar/ExtensionsDialog';
 import { SearchDialog } from '../features/sidebar/SearchDialog';
 import { Sidebar } from '../features/sidebar/Sidebar';
 import { WorkbenchDrawer } from '../features/workbench/WorkbenchDrawer';
@@ -125,7 +124,6 @@ function DesktopShell() {
       )}
 
       <SearchDialog />
-      <ExtensionsDialog />
       <ToastViewport />
     </>
   );

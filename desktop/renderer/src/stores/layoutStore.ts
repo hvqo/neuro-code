@@ -6,6 +6,8 @@ export type DesktopFontScale = 'standard' | 'comfortable' | 'large';
 export type DesktopLanguage = 'en' | 'zh-CN';
 export type WorkbenchTab = 'diff' | 'terminal' | 'plan' | 'trace';
 export type ActiveAppView = 'workspace' | 'settings';
+export type IntegrationTab = 'mcp' | 'skills' | 'memory' | 'lsp';
+
 export type SettingsSectionId =
   | 'general'
   | 'appearance'
@@ -230,8 +232,7 @@ interface LayoutStoreState {
   historyIndex: number;
   collapsedProjects: Record<string, boolean>;
   searchOpen: boolean;
-  skillsOpen: boolean;
-  mcpOpen: boolean;
+  integrationTab: IntegrationTab;
 
   setThemeMode: (mode: DesktopThemeMode) => void;
   setTheme: (theme: DesktopTheme) => void;
@@ -257,8 +258,7 @@ interface LayoutStoreState {
   goForward: () => void;
   toggleProjectCollapsed: (projectId: string) => void;
   setSearchOpen: (open: boolean) => void;
-  setSkillsOpen: (open: boolean) => void;
-  setMcpOpen: (open: boolean) => void;
+  openIntegration: (tab: IntegrationTab) => void;
 }
 
 const initialThemeMode = loadInitialThemeMode();
@@ -297,8 +297,7 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
   historyIndex: 0,
   collapsedProjects: {},
   searchOpen: false,
-  skillsOpen: false,
-  mcpOpen: false,
+  integrationTab: 'mcp',
 
   setThemeMode: (mode) => {
     const resolved = resolveThemeMode(mode);
@@ -552,6 +551,6 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
     })),
 
   setSearchOpen: (open) => set({ searchOpen: open }),
-  setSkillsOpen: (open) => set({ skillsOpen: open }),
-  setMcpOpen: (open) => set({ mcpOpen: open }),
+  openIntegration: (tab) =>
+    set({ activeView: 'settings', settingsSection: 'integrations', integrationTab: tab }),
 }));

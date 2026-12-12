@@ -12,6 +12,9 @@ import type {
   WorktreeSummarySchema,
   ErrorResponse,
   ExtensionsResponse,
+  CreateMcpRequest, UpdateMcpRequest, McpExtensionSchema,
+  CreateSkillRequest, UpdateSkillRequest, SkillDetailResponse,
+  CreateMemoryRequest, UpdateMemoryRequest, MemoryListResponse, MemoryDetailResponse,
   ForkSessionResponse,
   GitInspectionResponse,
   HealthResponse,
@@ -335,6 +338,71 @@ export class DesktopHttpClient {
 
   getExtensions(): Promise<ExtensionsResponse> {
     return this.request<ExtensionsResponse>('GET', '/api/v1/extensions');
+  }
+
+  reloadExtensions(): Promise<ExtensionsResponse> {
+    return this.request('POST', '/api/v1/extensions/reload');
+  }
+
+  createMcp(body: CreateMcpRequest): Promise<McpExtensionSchema> {
+    return this.request('POST', '/api/v1/extensions/mcp', { body });
+  }
+
+  updateMcp(name: string, body: UpdateMcpRequest): Promise<McpExtensionSchema> {
+    return this.request('PATCH', `/api/v1/extensions/mcp/${encodeURIComponent(name)}`, { body });
+  }
+
+  deleteMcp(name: string): Promise<void> {
+    return this.request('DELETE', `/api/v1/extensions/mcp/${encodeURIComponent(name)}`, { expectEmpty: true });
+  }
+
+  private skillPath(scope: string, name: string): string {
+    return `/api/v1/extensions/skills/${encodeURIComponent(scope)}/${encodeURIComponent(name)}`;
+  }
+
+  getSkill(scope: string, name: string): Promise<SkillDetailResponse> {
+    return this.request('GET', this.skillPath(scope, name));
+  }
+
+  createSkill(body: CreateSkillRequest): Promise<SkillDetailResponse> {
+    return this.request('POST', '/api/v1/extensions/skills', { body });
+  }
+
+  updateSkill(scope: string, name: string, body: UpdateSkillRequest): Promise<SkillDetailResponse> {
+    return this.request('PUT', this.skillPath(scope, name), { body });
+  }
+
+  deleteSkill(scope: string, name: string): Promise<void> {
+    return this.request('DELETE', this.skillPath(scope, name), { expectEmpty: true });
+  }
+
+  private memoryPath(projectId?: string, id?: string): string {
+    const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : '';
+    return `/api/v1/memory${id !== undefined ? '/' + encodeURIComponent(id) : ''}${query}`;
+  }
+
+  listMemory(projectId?: string): Promise<MemoryListResponse> {
+    return this.request('GET', this.memoryPath(projectId));
+  }
+
+  getMemory(id: string, projectId?: string): Promise<MemoryDetailResponse> {
+    return this.request('GET', this.memoryPath(projectId, id));
+  }
+
+  createMemory(body: CreateMemoryRequest, projectId?: string): Promise<MemoryDetailResponse> {
+    return this.request('POST', this.memoryPath(projectId), { body });
+  }
+
+  updateMemory(id: string, body: UpdateMemoryRequest, projectId?: string): Promise<MemoryDetailResponse> {
+    return this.request('PATCH', this.memoryPath(projectId, id), { body });
+  }
+
+  deleteMemory(id: string, projectId?: string): Promise<void> {
+    return this.request('DELETE', this.memoryPath(projectId, id), { expectEmpty: true });
+  }
+
+  clearMemory(projectId?: string): Promise<void> {
+    return this.request('DELETE', this.memoryPath(projectId), { expectEmpty: true });
   }
 
   getSessionTrace(sessionId: string): Promise<SessionTraceResponse> {

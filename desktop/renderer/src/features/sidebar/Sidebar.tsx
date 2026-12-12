@@ -53,8 +53,7 @@ export function Sidebar() {
   const collapsedProjects = useLayoutStore((s) => s.collapsedProjects);
   const toggleProjectCollapsed = useLayoutStore((s) => s.toggleProjectCollapsed);
   const openSettings = useLayoutStore((s) => s.openSettings);
-  const setSkillsOpen = useLayoutStore((s) => s.setSkillsOpen);
-  const setMcpOpen = useLayoutStore((s) => s.setMcpOpen);
+  const openIntegration = useLayoutStore((s) => s.openIntegration);
 
   const streamingSessions = useStreamStore((s) => s.sessions);
 
@@ -501,7 +500,7 @@ export function Sidebar() {
 
         <button
           type="button"
-          onClick={() => setSkillsOpen(true)}
+          onClick={() => openIntegration('skills')}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
           style={{ fontSize: 'var(--font-sidebar)', color: 'var(--text-secondary)' }}
         >
@@ -511,7 +510,7 @@ export function Sidebar() {
 
         <button
           type="button"
-          onClick={() => setMcpOpen(true)}
+          onClick={() => openIntegration('mcp')}
           className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 transition-colors hover:bg-[var(--bg-hover)]"
           style={{ fontSize: 'var(--font-sidebar)', color: 'var(--text-secondary)' }}
         >

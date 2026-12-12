@@ -27,5 +27,8 @@ export const queryKeys = {
   providerCatalog: ['provider-catalog'] as const,
   settings: ['settings'] as const,
   extensions: ['extensions'] as const,
+  skillDetail: (scope: string, name: string) => ['extensions', 'skill', scope, name] as const,
+  memory: (projectId?: string) => ['memory', projectId] as const,
+  memoryDetail: (projectId: string | undefined, id: string) => ['memory', projectId, id] as const,
   trace: (sessionId: string) => ['session-trace', sessionId] as const,
 };

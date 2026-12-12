@@ -22,7 +22,6 @@ import { useLayoutStore, type SettingsSectionId } from '../../stores/layoutStore
 import { queryKeys } from '../../stores/queryClient';
 import {
   DataSessionsSection,
-  IntegrationsSection,
   ShortcutsSection,
   ToolsSafetySection,
 } from './CapabilitiesAndDataSections';
@@ -31,6 +30,7 @@ import {
   GeneralSection,
   useSettingsMutation,
 } from './GeneralAndAppearanceSections';
+import { IntegrationsSection } from './IntegrationsSection';
 import { ProvidersSection } from './ProvidersSection';
 
 interface NavItem {
