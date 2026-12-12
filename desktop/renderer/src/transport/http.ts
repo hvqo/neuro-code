@@ -33,6 +33,12 @@ import type {
   SwitchProviderRequest,
   SwitchProviderResponse,
   TerminalSessionResponse,
+  TerminalListResponse,
+  SubagentListResponse,
+  SubagentActionRequest,
+  SubagentActionResponse,
+  BackgroundTaskListResponse,
+  BackgroundTaskSummary,
   UndoExecuteResponse,
   CheckpointListResponse, RestoreCheckpointRequest, RestoreCheckpointResponse,
   UndoStateResponse,
@@ -421,7 +427,31 @@ export class DesktopHttpClient {
     );
   }
 
+  getSubagents(id: string) {
+    return this.request<SubagentListResponse>('GET', `/api/v1/sessions/${encodeURIComponent(id)}/subagents`);
+  }
+
+  subagentAction(id: string, child: string, body: SubagentActionRequest) {
+    return this.request<SubagentActionResponse>('POST', `/api/v1/sessions/${encodeURIComponent(id)}/subagents/${encodeURIComponent(child)}/actions`, { body });
+  }
+
+  getBackgroundTasks(id: string) {
+    return this.request<BackgroundTaskListResponse>('GET', `/api/v1/sessions/${encodeURIComponent(id)}/background-tasks`);
+  }
+
+  cancelBackgroundTask(id: string, task: string) {
+    return this.request<BackgroundTaskSummary>('POST', `/api/v1/sessions/${encodeURIComponent(id)}/background-tasks/${encodeURIComponent(task)}/cancel`);
+  }
+
   // Terminals
+  getTerminals() {
+    return this.request<TerminalListResponse>('GET', '/api/v1/terminals');
+  }
+
+  deleteTerminal(id: string) {
+    return this.request<void>('DELETE', `/api/v1/terminals/${encodeURIComponent(id)}`, { expectEmpty: true });
+  }
+
   createTerminal(body: CreateTerminalRequest = {}): Promise<TerminalSessionResponse> {
     return this.request<TerminalSessionResponse>('POST', '/api/v1/terminals', { body });
   }

@@ -14,6 +14,9 @@ export const queryClient = new QueryClient({
 });
 
 export const queryKeys = {
+  terminals: ['terminals'] as const,
+  subagents: (id: string) => ['subagents', id] as const,
+  backgroundTasks: (id: string) => ['background-tasks', id] as const,
   workspace: ['workspace'] as const,
   worktrees: ['worktrees'] as const,
   projects: ['projects'] as const,

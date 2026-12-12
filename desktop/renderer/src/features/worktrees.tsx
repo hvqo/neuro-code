@@ -105,6 +105,7 @@ export function CleanupDialog({ target, close }: { target: CleanupTarget; close:
     },
     onSuccess() {
       for (const key of [
+        queryKeys.terminals,
         queryKeys.worktrees,
         ['sessions'],
         ['session-detail'],

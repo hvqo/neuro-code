@@ -4,7 +4,7 @@ export type DesktopTheme = 'light' | 'dark';
 export type DesktopThemeMode = 'light' | 'dark' | 'system';
 export type DesktopFontScale = 'standard' | 'comfortable' | 'large';
 export type DesktopLanguage = 'en' | 'zh-CN';
-export type WorkbenchTab = 'diff' | 'terminal' | 'plan' | 'trace';
+export type WorkbenchTab = 'diff' | 'terminal' | 'plan' | 'runs' | 'trace';
 export type ActiveAppView = 'workspace' | 'settings';
 export type IntegrationTab = 'mcp' | 'skills' | 'memory' | 'lsp';
 

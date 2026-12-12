@@ -190,6 +190,15 @@ export function ServerProvider({
         },
         onEvent: (envelope) => {
           useStreamStore.getState().applyServerEvent(envelope);
+          if (
+            envelope.type === 'tool_started' ||
+            envelope.type === 'tool_completed' ||
+            envelope.type === 'tool_failed' ||
+            envelope.type.startsWith('turn_')
+          ) {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.subagents(sessionId) });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.backgroundTasks(sessionId) });
+          }
           if (envelope.type === 'turn_failed') {
             const errMsg =
               typeof envelope.payload?.error === 'string'
@@ -231,6 +240,7 @@ export function ServerProvider({
             void queryClient.invalidateQueries({ queryKey: queryKeys.trace(sessionId) });
             void queryClient.invalidateQueries({ queryKey: ['sessions'] });
             void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
+            void queryClient.invalidateQueries({ queryKey: queryKeys.terminals });
             void queryClient.invalidateQueries({ queryKey: queryKeys.workspace });
           } else if (envelope.type === 'workspace_undo_state') {
             void queryClient.invalidateQueries({ queryKey: queryKeys.undo(sessionId) });

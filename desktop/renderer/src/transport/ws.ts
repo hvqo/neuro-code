@@ -244,6 +244,7 @@ export interface TerminalSocketOptions {
   wsBaseUrl: string;
   token: string;
   terminalId: string;
+  onOpen?: () => void;
   onOutput: (event: TerminalOutputEvent) => void;
   onExit?: (event: TerminalExitEvent) => void;
   onError?: (event: TerminalErrorEvent) => void;
@@ -255,6 +256,7 @@ export class TerminalSocketClient {
   private readonly wsBaseUrl: string;
   private readonly token: string;
   private readonly terminalId: string;
+  private readonly onOpen?: () => void;
   private readonly onOutput: (event: TerminalOutputEvent) => void;
   private readonly onExit?: (event: TerminalExitEvent) => void;
   private readonly onError?: (event: TerminalErrorEvent) => void;
@@ -266,6 +268,7 @@ export class TerminalSocketClient {
     this.wsBaseUrl = options.wsBaseUrl.replace(/\/+$/, '');
     this.token = options.token;
     this.terminalId = options.terminalId;
+    this.onOpen = options.onOpen;
     this.onOutput = options.onOutput;
     this.onExit = options.onExit;
     this.onError = options.onError;
@@ -277,6 +280,9 @@ export class TerminalSocketClient {
     const url = `${this.wsBaseUrl}/api/v1/ws/terminals/${encodeURIComponent(this.terminalId)}?token=${encodeURIComponent(this.token)}`;
     const ws = this.createSocket(url);
     this.socket = ws;
+    ws.onopen = () => {
+      if (this.socket === ws) this.onOpen?.();
+    };
 
     ws.onmessage = (event) => {
       if (this.socket !== ws || typeof event.data !== 'string') return;
