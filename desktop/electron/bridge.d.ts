@@ -25,6 +25,7 @@ export interface DesktopWindowControls {
 }
 
 export interface NeuroDesktopBridge {
+  getPathForFile: (file: File) => string;
   platform: NodeJS.Platform;
   getServerConnection: () => Promise<DesktopServerConnection>;
   selectWorkspaceDirectory: () => Promise<SelectWorkspaceResult>;

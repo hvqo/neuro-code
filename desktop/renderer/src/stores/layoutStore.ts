@@ -23,6 +23,59 @@ const LANGUAGE_STORAGE_KEY = 'neuro-desktop-language';
 const SIDEBAR_WIDTH_STORAGE_KEY = 'neuro-desktop-sidebar-width';
 const WORKBENCH_WIDTH_STORAGE_KEY = 'neuro-desktop-workbench-width';
 
+type ComposerDraft = { text: string; attachments: { path: string; name: string }[] };
+const DRAFT_STORAGE_KEY = 'neuro-composer-drafts-v1';
+function drafts(): Map<string, ComposerDraft> {
+  const data = new Map<string, ComposerDraft>();
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw || raw.length > 500000) return data;
+    const rows: [string, ComposerDraft][] = JSON.parse(raw);
+    for (const [key, draft] of rows) {
+      if (
+        typeof key === 'string' &&
+        typeof draft?.text === 'string' &&
+        Array.isArray(draft.attachments) &&
+        draft.attachments.every((a) => typeof a?.path === 'string' && typeof a.name === 'string')
+      ) {
+        data.set(key, {
+          text: draft.text,
+          attachments: draft.attachments.map(({ name, path }) => ({ name, path })),
+        });
+      }
+    }
+  } catch {
+    /* Storage may be disabled or contain an incomplete value. */
+  }
+  return data;
+}
+
+export function readComposerDraft(key: string) {
+  return drafts().get(key);
+}
+
+export function saveComposerDraft(key: string, draft: ComposerDraft) {
+  const data = drafts();
+  data.delete(key);
+  if (draft.text || draft.attachments.length) {
+    const entry = {
+      text: draft.text,
+      attachments: draft.attachments.map(({ path, name }) => ({ path, name })),
+    };
+    if (JSON.stringify(entry).length > 100000) return false;
+    data.set(key, entry);
+  }
+  const rows = [...data].slice(-24);
+  while (rows.length && JSON.stringify(rows).length > 500000) rows.shift();
+  try {
+    if (rows.length) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(rows));
+    else localStorage.removeItem(DRAFT_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export const DEFAULT_SIDEBAR_WIDTH = 268;
 export const MIN_SIDEBAR_WIDTH = 210;
 export const MAX_SIDEBAR_WIDTH = 420;

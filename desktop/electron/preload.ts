@@ -2,7 +2,7 @@
  * Sandboxed preload script exposing only the minimal allowlisted desktop API.
  */
 
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type {
   DesktopServerConnection,
   NeuroDesktopBridge,
@@ -24,6 +24,13 @@ const IPC = {
 
 const bridge: NeuroDesktopBridge = {
   platform: process.platform,
+  getPathForFile: (file: File) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return '';
+    }
+  },
   getServerConnection: (): Promise<DesktopServerConnection> =>
     ipcRenderer.invoke(IPC.GET_SERVER_CONNECTION),
   selectWorkspaceDirectory: (): Promise<SelectWorkspaceResult> =>

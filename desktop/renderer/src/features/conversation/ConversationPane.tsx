@@ -51,7 +51,10 @@ export function ConversationPane() {
   const [execution, setExecution] = useState<CreateSessionRequest>({});
   const [creating, setCreating] = useState(false);
   const trees = useWorktrees();
-  const [draftSeed, setDraftSeed] = useState<{ id: number; text: string } | null>(null);
+  type Seed = { id: number; text: string; edit?: boolean };
+  const [draftSeed, storeSeed] = useState<(Seed & { owner: string | null }) | null>(null);
+  const setDraftSeed = (seed: Seed | null) =>
+    storeSeed(seed && { ...seed, owner: activeSessionId });
 
   useEffect(() => {
     setExecution({});
@@ -171,7 +174,7 @@ export function ConversationPane() {
   const handleSend = async (promptText: string, attachmentPaths: string[]) => {
     if (!client) {
       notifyError('Cannot send message', 'Local Neuro Code backend is not connected.');
-      return;
+      return false;
     }
     if (providersQuery.isSuccess && !hasReadyProvider) {
       notifyError(
@@ -184,10 +187,10 @@ export function ConversationPane() {
           onClick: () => openSettings('providers'),
         },
       );
-      return;
+      return false;
     }
 
-    if (blocked) return;
+    if (blocked) return false;
     try {
       let targetSessionId = activeSessionId;
       const newTree = canChooseEnvironment && execution.execution_mode === 'worktree';
@@ -209,15 +212,15 @@ export function ConversationPane() {
       }
       const attachments = attachmentPaths.map((filePath) => ({ path: filePath }));
       pinnedToBottomRef.current = true;
-      await sendPrompt(targetSessionId, promptText, attachments);
+      return await sendPrompt(targetSessionId, promptText, attachments);
     } catch (error) {
-      setDraftSeed({ id: Date.now(), text: promptText });
       notifyError(
         execution.execution_mode === 'worktree'
           ? t('worktree.createFailed')
           : 'Failed to start conversation turn',
         creationError(t, error),
       );
+      return false;
     } finally {
       setCreating(false);
     }
@@ -578,6 +581,39 @@ export function ConversationPane() {
       >
         <Composer
           key={activeSessionId ?? 'draft'}
+          client={client}
+          sessionId={activeSessionId}
+          workspaceKey={connection?.workspace}
+          onUndo={() => {
+            if (
+              !activeSessionId ||
+              !client ||
+              blocked ||
+              stream.isStreaming ||
+              !window.confirm(t('composer.confirmUndo'))
+            )
+              return;
+            void client
+              .executeSessionUndo(activeSessionId)
+              .then((result) => {
+                if (!result.rolled_back) {
+                  notifyError(t('composer.undoError'), result.reason ?? undefined);
+                  return;
+                }
+                for (const queryKey of [
+                  queryKeys.diff(activeSessionId),
+                  queryKeys.undo(activeSessionId),
+                  queryKeys.checkpoints(activeSessionId),
+                  queryKeys.worktrees,
+                  queryKeys.workspace,
+                  queryKeys.git,
+                ]) {
+                  void queryClient.invalidateQueries({ queryKey });
+                }
+                notifyInfo(t('checkpoint.restored'));
+              })
+              .catch((error) => notifyError(t('composer.undoError'), error));
+          }}
           session={currentSession}
           gitAvailable={gitAvailable}
           canChooseEnvironment={canChooseEnvironment}
@@ -590,8 +626,8 @@ export function ConversationPane() {
           contextUsage={contextUsage}
           isStreaming={stream.isStreaming}
           isCompacting={stream.isCompacting || compactMutation.isPending}
-          draftSeed={draftSeed}
-          onSend={(promptText, paths) => void handleSend(promptText, paths)}
+          draftSeed={draftSeed?.owner === activeSessionId ? draftSeed : null}
+          onSend={handleSend}
           onCancel={() => {
             if (activeSessionId) cancelTurn(activeSessionId);
           }}

@@ -1,4 +1,8 @@
 import type {
+  AttachmentUploadRequest,
+  AttachmentUploadResponse,
+  WorkspaceFilesResponse,
+  PromptCommandsResponse,
   CompactSessionResponse,
   CreatePermissionRuleRequest,
   CreateProjectRequest,
@@ -243,6 +247,21 @@ export class DesktopHttpClient {
       'POST',
       `/api/v1/sessions/${encodeURIComponent(sessionId)}/fork`,
     );
+  }
+
+  searchFiles(query: string, sessionId?: string) {
+    const params = new URLSearchParams({ q: query, limit: '50' });
+    if (sessionId) params.set('session_id', sessionId);
+    return this.request<WorkspaceFilesResponse>('GET', '/api/v1/workspace/files?' + params);
+  }
+
+  getCommands(sessionId?: string) {
+    const suffix = sessionId ? '?session_id=' + encodeURIComponent(sessionId) : '';
+    return this.request<PromptCommandsResponse>('GET', '/api/v1/commands' + suffix);
+  }
+
+  uploadAttachment(body: AttachmentUploadRequest) {
+    return this.request<AttachmentUploadResponse>('POST', '/api/v1/attachments/upload', { body });
   }
 
   compactSession(sessionId: string): Promise<CompactSessionResponse> {
