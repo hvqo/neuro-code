@@ -130,7 +130,8 @@ export function DiffTab() {
     enabled: Boolean(client && (!activeSessionId || session) && !unavailable(session)),
   });
 
-  const [history, setHistory] = useState(false);
+  const history = useLayoutStore((s) => s.showCheckpoints);
+  const setHistory = (showCheckpoints: boolean) => useLayoutStore.setState({ showCheckpoints });
   const checkpoints = useCheckpoints(activeSessionId, !unavailable(session));
   const showTimeline = !!activeSessionId && history;
 

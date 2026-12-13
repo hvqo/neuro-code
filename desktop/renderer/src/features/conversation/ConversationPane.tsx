@@ -620,6 +620,26 @@ export function ConversationPane() {
           client={client}
           sessionId={activeSessionId}
           workspaceKey={connection?.workspace}
+          onStart={async (mode) => {
+            if (!client || creating || stream.isStreaming) return;
+            setCreating(true);
+            try {
+              const result =
+                mode === 'fork' && activeSessionId
+                  ? await client.forkSession(activeSessionId)
+                  : await client.createSession({
+                      execution_mode: mode === 'worktree' ? 'worktree' : 'local',
+                      project_id: currentSession?.project_id,
+                    });
+              selectSession(result.session.id);
+              void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+              void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
+            } catch (error) {
+              notifyError(t('slash.failed'), creationError(t, error));
+            } finally {
+              setCreating(false);
+            }
+          }}
           onUndo={() => {
             if (
               !activeSessionId ||

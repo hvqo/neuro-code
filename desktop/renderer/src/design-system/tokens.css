@@ -338,6 +338,17 @@ kbd,
   border-bottom: 0.5px solid var(--border-hairline);
 }
 
+.neuro-suggestions {
+  background-color: rgb(255 255 255 / 98%);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 12%);
+}
+
+[data-theme='dark'] .neuro-suggestions {
+  background-color: rgb(27 28 30 / 98%);
+}
+
 .neuro-acrylic-composer {
   background-color: var(--glass-composer-bg);
   -webkit-backdrop-filter: saturate(185%) blur(24px);

@@ -280,6 +280,7 @@ interface LayoutStoreState {
   workbenchOpen: boolean;
   workbenchWidth: number;
   workbenchTab: WorkbenchTab;
+  showCheckpoints: boolean;
   restoredPrompt?: { sessionId: string; text: string };
   activeSessionId: string | null;
   history: (string | null)[];
@@ -306,7 +307,7 @@ interface LayoutStoreState {
   setWorkbenchWidth: (width: number, viewportWidth?: number) => void;
   resetWorkbenchWidth: () => void;
   reconcilePanelWidthsForViewport: (viewportWidth?: number) => void;
-  setWorkbenchTab: (tab: WorkbenchTab) => void;
+  setWorkbenchTab: (tab: WorkbenchTab, showCheckpoints?: boolean) => void;
   selectSession: (sessionId: string | null) => void;
   goBack: () => void;
   goForward: () => void;
@@ -346,6 +347,7 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
   workbenchOpen: false,
   workbenchWidth: initialWorkbenchWidth,
   workbenchTab: 'diff',
+  showCheckpoints: false,
   activeSessionId: null,
   history: [null],
   historyIndex: 0,
@@ -546,7 +548,7 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
       }
       return reconciled;
     }),
-  setWorkbenchTab: (tab) =>
+  setWorkbenchTab: (tab, showCheckpoints = false) =>
     set((state) => {
       const reconciled = reconcilePanelWidths(
         state.sidebarWidth,
@@ -555,7 +557,7 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
         true,
         getViewportWidth(),
       );
-      return { workbenchTab: tab, workbenchOpen: true, ...reconciled };
+      return { workbenchTab: tab, workbenchOpen: true, showCheckpoints, ...reconciled };
     }),
 
   selectSession: (sessionId) =>

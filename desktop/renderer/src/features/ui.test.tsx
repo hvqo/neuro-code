@@ -226,6 +226,7 @@ describe('Composer', () => {
     const searchFiles = vi.fn(async () => ({ files: ['a.ts', 'src/b.ts'] }));
     const client = {
       searchFiles,
+      getExtensions: vi.fn(async () => ({ skills: [] })),
       getCommands: vi.fn(async () => ({
         commands: [
           {
@@ -240,14 +241,15 @@ describe('Composer', () => {
     render(<Composer {...baseProps} client={client} sessionId="target" onSend={onSend} />);
     const input = screen.getByLabelText('Prompt input');
     await user.type(input, 'See @ts{Enter}');
+    expect(screen.getByRole('listbox')).toHaveClass('neuro-suggestions');
     expect(await screen.findByText('src/b.ts')).toBeVisible();
     expect(searchFiles).toHaveBeenLastCalledWith('ts', 'target');
     await user.keyboard('{ArrowDown}{Enter}');
     expect(input).toHaveValue('See @src/b.ts ');
     await user.clear(input);
     await user.type(input, '/review src');
-    await screen.findByText('/review');
-    await user.keyboard('{Tab}');
+    await screen.findByText(/· Review files/);
+    await user.keyboard('{ArrowDown}{Tab}');
     expect(input).toHaveValue('Review src');
     await user.clear(input);
     await user.type(input, '/{ArrowUp}{Escape}');
@@ -257,6 +259,65 @@ describe('Composer', () => {
     expect(useLayoutStore.getState()).toMatchObject({
       workbenchOpen: true,
       workbenchTab: 'terminal',
+    });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('groups bilingual workflow and skill suggestions, filters and opens the right tools', async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const onStart = vi.fn();
+    const client = {
+      getCommands: async () => ({ commands: [] }),
+      getExtensions: async () => ({
+        skills: [{ name: 'lint-docs', description: 'Check documentation' }],
+      }),
+    } as unknown as DesktopHttpClient;
+    render(
+      <Composer {...baseProps} client={client} sessionId="b" onSend={onSend} onStart={onStart} />,
+    );
+    const input = screen.getByLabelText('Prompt input');
+    await user.type(input, '/');
+    const panel = screen.getByRole('listbox');
+    expect(panel).toHaveClass('neuro-suggestions', 'max-h-72', 'overflow-y-auto');
+    expect(screen.getByText('Coding workflows')).toBeVisible();
+    expect(screen.getByText('Session and workbench')).toBeVisible();
+    expect(await screen.findByText('Skills and custom commands')).toBeVisible();
+    expect(screen.getByText(/Check documentation/)).toBeVisible();
+    expect(screen.getAllByRole('option')).toHaveLength(21);
+    await user.keyboard('rev');
+    expect(screen.getByText('/review')).toBeVisible();
+    expect(screen.queryByText('/memory')).toBeNull();
+    await user.keyboard('{Enter}');
+    expect((input as HTMLTextAreaElement).value).toContain('Git changes');
+    await user.clear(input);
+    await user.type(input, '/修复');
+    expect(screen.getByText('/fix')).toBeVisible();
+    await user.clear(input);
+    await user.type(input, '/fix broken tests{Tab}');
+    expect((input as HTMLTextAreaElement).value).toContain('broken tests');
+    await user.clear(input);
+    await user.type(input, '/lint-docs README');
+    await screen.findByText('/lint-docs');
+    await user.keyboard('{Enter}');
+    expect((input as HTMLTextAreaElement).value).toContain('skill tool');
+    expect((input as HTMLTextAreaElement).value).toContain('README');
+    await user.clear(input);
+    await user.type(input, '/checkpoints{Enter}');
+    expect(useLayoutStore.getState()).toMatchObject({
+      workbenchTab: 'diff',
+      showCheckpoints: true,
+    });
+    await user.type(input, '/diff{Enter}');
+    expect(useLayoutStore.getState().showCheckpoints).toBe(false);
+    await user.type(input, '/fork{Enter}/worktree{Enter}/new{Enter}');
+    expect(onStart.mock.calls).toEqual([['fork'], ['worktree'], ['local']]);
+    await user.type(input, '/mem');
+    expect(screen.getByText('/memory')).toBeVisible();
+    await user.keyboard('{Enter}');
+    expect(useLayoutStore.getState()).toMatchObject({
+      activeView: 'settings',
+      integrationTab: 'memory',
     });
     expect(onSend).not.toHaveBeenCalled();
   });

@@ -47,6 +47,7 @@ export interface ComposerProps {
   sessionId?: string | null;
   workspaceKey?: string;
   onUndo?: () => void;
+  onStart?: (mode: 'local' | 'worktree' | 'fork') => void;
   workspace: WorkspaceMetadataResponse | null;
   session?: SessionSummarySchema;
   canChooseEnvironment?: boolean;
@@ -112,6 +113,7 @@ function DraftComposer({
   client,
   sessionId,
   storageId,
+  onStart,
   onUndo,
   workspace,
   session,
@@ -175,6 +177,7 @@ function DraftComposer({
     sessionId: sessionId ?? undefined,
     text,
     setText,
+    onStart,
     onUndo,
     onCompact,
     busy: isStreaming || disabled || isCompacting,

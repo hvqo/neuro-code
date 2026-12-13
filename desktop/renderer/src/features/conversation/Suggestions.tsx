@@ -1,18 +1,35 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { useT } from '../../i18n';
+import { translate, useT, type TranslationKey } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
 import type { DesktopHttpClient } from '../../transport/http';
-import type { PromptCommandSchema } from '../../transport/generated';
+import type { PromptCommandSchema, SkillExtensionSchema } from '../../transport/generated';
 
 const actions = {
-  new: 'nav.newConversation',
+  new: 'slash.local',
+  worktree: 'worktree.new',
+  fork: 'action.fork',
   compact: 'composer.compactNow',
   undo: 'workbench.undo',
+  checkpoints: 'checkpoint.title',
   diff: 'workbench.diff',
   terminal: 'workbench.terminal',
   runs: 'workbench.runs',
+  trace: 'workbench.trace',
+  mcp: 'nav.mcp',
+  skills: 'nav.skills',
+  memory: 'settings.integrations.memory',
   settings: 'settings.title',
 } as const;
+const workflows = ['review', 'fix', 'test', 'explain', 'plan', 'commit'] as const;
+function matches(query: string, name: string, ...keywords: string[]) {
+  const word = query.toLowerCase();
+  const normalized = name.toLowerCase();
+  if (normalized.includes(word) || keywords.some((k) => k.toLowerCase().includes(word)))
+    return true;
+  let index = 0;
+  for (const letter of normalized) if (letter === word[index]) index++;
+  return index === word.length;
+}
 type Action = keyof typeof actions;
 type Item = { name: string; detail: string; group: string; action?: Action; template?: string };
 
@@ -22,6 +39,7 @@ export function useSuggestions({
   input,
   text,
   setText,
+  onStart,
   onUndo,
   onCompact,
   busy,
@@ -31,6 +49,7 @@ export function useSuggestions({
   input: RefObject<HTMLTextAreaElement | null>;
   text: string;
   setText: (s: string) => void;
+  onStart?: (mode: 'local' | 'worktree' | 'fork') => void;
   onUndo?: () => void;
   onCompact: () => void;
   busy: boolean;
@@ -40,6 +59,7 @@ export function useSuggestions({
   const [index, highlight] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const [files, setFiles] = useState<string[]>([]);
+  const [skills, setSkills] = useState<SkillExtensionSchema[]>([]);
   const [commands, setCommands] = useState<PromptCommandSchema[]>([]);
   const [status, setStatus] = useState<'loading' | 'error' | 'ready'>('ready');
   const prefix = cursor === null ? '' : text.slice(0, cursor);
@@ -51,6 +71,7 @@ export function useSuggestions({
   useEffect(() => {
     setFiles([]);
     setCommands([]);
+    setSkills([]);
     if (!mode || !client) {
       setStatus('ready');
       return;
@@ -64,8 +85,17 @@ export function useSuggestions({
             const response = await client.searchFiles(search, sessionId);
             if (active) setFiles(response.files);
           } else {
-            const response = await client.getCommands(sessionId);
-            if (active) setCommands(response.commands);
+            const [custom, extensions] = await Promise.allSettled([
+              client.getCommands(sessionId),
+              client.getExtensions(),
+            ]);
+            if (!active) return;
+            if (custom.status === 'fulfilled') setCommands(custom.value.commands);
+            if (extensions.status === 'fulfilled') setSkills(extensions.value.skills);
+            if (custom.status === 'rejected' || extensions.status === 'rejected') {
+              setStatus('error');
+              return;
+            }
           }
           if (active) setStatus('ready');
         } catch {
@@ -84,34 +114,58 @@ export function useSuggestions({
   if (mode === 'files')
     for (const file of files) items.push({ name: file, detail: '', group: t('composer.files') });
   if (mode === 'commands') {
-    const matches = (name: string) => name.toLowerCase().startsWith(query.toLowerCase());
+    const match = (name: string, key: TranslationKey) =>
+      matches(query, name, translate('en', key), translate('zh-CN', key));
+    for (const workflow of workflows) {
+      const key = `slash.${workflow}` as const;
+      if (match(workflow, key))
+        items.push({
+          name: '/' + workflow,
+          detail: t(key),
+          group: t('slash.workflows'),
+          template: t(`slash.${workflow}Prompt`),
+        });
+    }
     for (const action of Object.keys(actions) as Action[]) {
       if (
-        !matches(action) ||
-        (!sessionId && ['compact', 'undo'].includes(action)) ||
-        (busy && ['compact', 'undo', 'new'].includes(action))
+        !match(action, actions[action]) ||
+        (!sessionId && ['compact', 'undo', 'fork', 'checkpoints'].includes(action)) ||
+        (busy && ['compact', 'undo', 'new', 'fork', 'worktree'].includes(action))
       )
         continue;
       items.push({
         name: '/' + action,
         detail: t(actions[action]),
-        group: t('composer.builtin'),
+        group: t('slash.actions'),
         action,
       });
     }
-    for (const cmd of commands)
-      if (matches(cmd.name))
+    for (const skill of skills) {
+      if (matches(query, skill.name, skill.description))
+        items.push({
+          name: '/' + skill.name,
+          detail: t('slash.skill') + ' · ' + skill.description,
+          group: t('slash.dynamic'),
+          template: t('slash.skillPrompt').replace('$SKILL', () => JSON.stringify(skill.name)),
+        });
+    }
+    for (const cmd of commands) {
+      if (matches(query, cmd.name, cmd.description))
         items.push({
           name: '/' + cmd.name,
-          detail: cmd.description,
-          group: t(cmd.source === 'workspace' ? 'composer.workspace' : 'composer.user'),
+          detail:
+            t(cmd.source === 'workspace' ? 'composer.workspace' : 'composer.user') +
+            ' · ' +
+            cmd.description,
+          group: t('slash.dynamic'),
           template: cmd.template,
         });
+    }
   }
   const current = index < items.length ? index : 0;
   useEffect(() => {
     list.current?.querySelector('[aria-selected=true]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [current, mode]);
+  }, [current, mode, query, items.length]);
   function track(el: HTMLTextAreaElement) {
     move(el.selectionStart === el.selectionEnd ? el.selectionStart : null);
     highlight(0);
@@ -127,7 +181,19 @@ export function useSuggestions({
     const layout = useLayoutStore.getState();
     switch (item.action) {
       case 'new':
-        layout.selectSession(null);
+        onStart?.('local');
+        break;
+      case 'worktree':
+      case 'fork':
+        onStart?.(item.action);
+        break;
+      case 'checkpoints':
+        layout.setWorkbenchTab('diff', true);
+        break;
+      case 'mcp':
+      case 'skills':
+      case 'memory':
+        layout.openIntegration(item.action);
         break;
       case 'compact':
         onCompact();
@@ -140,6 +206,7 @@ export function useSuggestions({
         break;
       case 'diff':
       case 'terminal':
+      case 'trace':
       case 'runs':
         layout.setWorkbenchTab(item.action);
         break;
@@ -169,10 +236,10 @@ export function useSuggestions({
       ref={list}
       role="listbox"
       aria-label={t(mode === 'files' ? 'composer.files' : 'composer.builtin')}
-      className="neuro-acrylic-card absolute inset-x-0 bottom-full z-40 mb-2 max-h-[min(35vh,300px)] overflow-auto rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1.5 text-[13px] shadow-lg backdrop-blur-xl"
+      className="neuro-suggestions absolute inset-x-0 bottom-full z-40 mb-2 max-h-72 overflow-y-auto rounded-2xl p-1.5 text-[13px]"
     >
       {items.map((item, i) => (
-        <div key={item.group + item.name}>
+        <div key={item.group + item.name + i}>
           {items[i - 1]?.group !== item.group && (
             <div className="px-3 py-1 text-[11px] text-[var(--text-muted)]">{item.group}</div>
           )}
@@ -187,7 +254,9 @@ export function useSuggestions({
             className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left aria-selected:bg-[var(--bg-active-nav)]"
           >
             <span className="truncate font-mono">{item.name}</span>
-            <span className="truncate text-xs text-[var(--text-muted)]">{item.detail}</span>
+            <span title={item.detail} className="truncate text-xs text-[var(--text-muted)]">
+              {item.detail}
+            </span>
           </button>
         </div>
       ))}
