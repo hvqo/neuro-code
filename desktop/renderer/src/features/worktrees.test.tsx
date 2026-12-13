@@ -98,6 +98,7 @@ function setup(children: ReactNode, git = true, history = false) {
       messages: history
         ? [
             { role: 'user', content: 'First prompt' },
+            { role: 'assistant', content: 'First answer' },
             { role: 'user', content: 'Second prompt' },
           ]
         : [],
@@ -219,6 +220,7 @@ function setup(children: ReactNode, git = true, history = false) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.clearAllMocks();
   useToastStore.getState().clear();
   useStreamStore.setState({ sessions: {} });
@@ -538,3 +540,25 @@ it.each(['code_only', 'code_and_conversation'])(
     expect(api.getCheckpoints.mock.calls.length).toBeGreaterThan(1);
   },
 );
+
+it('copies an answer, edits a question and retries only after confirmation', async () => {
+  useLayoutStore.setState({ activeSessionId: 'a' });
+  const user = userEvent.setup();
+  setup(<ConversationPane />, true, true);
+  await screen.findByText('First answer');
+  await user.click(screen.getAllByRole('button', { name: 'Copy' })[1]!);
+  expect(await navigator.clipboard.readText()).toBe('First answer');
+  expect(screen.getByRole('button', { name: 'Copied' })).toBeVisible();
+  await user.click(screen.getAllByRole('button', { name: 'Edit and resend' })[0]!);
+  expect(screen.getByLabelText('Prompt input')).toHaveValue('First prompt');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    const retry = screen.getByRole('button', { name: 'Regenerate' });
+    await user.click(retry);
+    expect(send).not.toHaveBeenCalled();
+    await user.click(retry);
+    await waitFor(() => expect(send).toHaveBeenCalledWith('First prompt', []));
+  } finally {
+    confirm.mockRestore();
+  }
+});

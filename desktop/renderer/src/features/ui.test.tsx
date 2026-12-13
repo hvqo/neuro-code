@@ -17,7 +17,7 @@ import {
 import type { ToolActivityItem } from '../stores/streamStore';
 import { notifyError, useToastStore } from '../stores/toastStore';
 import type { DesktopHttpClient } from '../transport/http';
-import { ApprovalCard } from './conversation/ApprovalCard';
+import { ApprovalCard, ApprovalSummary } from './conversation/ApprovalCard';
 import { Composer } from './conversation/Composer';
 import { ToolActivityList } from './conversation/ToolActivityGroup';
 import { TurnProcessDisclosure } from './conversation/TurnProcessDisclosure';
@@ -48,6 +48,39 @@ describe('Desktop monochrome theme store', () => {
 });
 
 describe('ApprovalCard', () => {
+  it('returns the selected scope ID and displays the decision confirmed by the server', () => {
+    const onDecision = vi.fn();
+    const scope = { id: 'opaque-2', kind: 'command_family', pattern: 'test', label: 'tests' };
+    const request = {
+      approval_id: 'one',
+      call_id: 'call',
+      tool_name: 'shell',
+      reason: 'requested',
+      summary: 'pytest',
+      scope_candidates: [scope],
+    };
+    const view = render(<ApprovalCard approval={request} onDecision={onDecision} />);
+    fireEvent.click(
+      screen.getByRole('button', { name: /Always allow this session.*Test commands/ }),
+    );
+    expect(onDecision).toHaveBeenCalledWith('one', 'allow_session', undefined, scope.id);
+    view.rerender(
+      <ApprovalSummary result={{ ...request, allowed: true, decision: 'allow_session', scope }} />,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(/Granted for this session.*Test commands/);
+    view.rerender(
+      <ApprovalSummary
+        result={{
+          ...request,
+          allowed: true,
+          decision: 'allow_once',
+          reason: 'Invalid or unavailable scope; approved once only',
+        }}
+      />,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Allowed once only');
+  });
+
   it('renders tool details and invokes allow_once, allow_session, and deny with reason', async () => {
     const user = userEvent.setup();
     const onDecision = vi.fn();
@@ -183,6 +216,113 @@ describe('ToolActivityList', () => {
 });
 
 describe('Composer', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    useLayoutStore.setState({ language: 'en' });
+  });
+  it('selects files at the caret, expands templates and routes actions without sending', async () => {
+    const user = userEvent.setup();
+    const onSend = vi.fn();
+    const searchFiles = vi.fn(async () => ({ files: ['a.ts', 'src/b.ts'] }));
+    const client = {
+      searchFiles,
+      getCommands: vi.fn(async () => ({
+        commands: [
+          {
+            name: 'review',
+            source: 'workspace',
+            description: 'Review files',
+            template: 'Review $ARGUMENTS',
+          },
+        ],
+      })),
+    } as unknown as DesktopHttpClient;
+    render(<Composer {...baseProps} client={client} sessionId="target" onSend={onSend} />);
+    const input = screen.getByLabelText('Prompt input');
+    await user.type(input, 'See @ts{Enter}');
+    expect(await screen.findByText('src/b.ts')).toBeVisible();
+    expect(searchFiles).toHaveBeenLastCalledWith('ts', 'target');
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(input).toHaveValue('See @src/b.ts ');
+    await user.clear(input);
+    await user.type(input, '/review src');
+    await screen.findByText('/review');
+    await user.keyboard('{Tab}');
+    expect(input).toHaveValue('Review src');
+    await user.clear(input);
+    await user.type(input, '/{ArrowUp}{Escape}');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await user.clear(input);
+    await user.type(input, '/terminal{Enter}');
+    expect(useLayoutStore.getState()).toMatchObject({
+      workbenchOpen: true,
+      workbenchTab: 'terminal',
+    });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('uploads clipboard images and accepts native drops, with removable previews', async () => {
+    const uploadAttachment = vi.fn(async () => ({ path: '/state/one.png' }));
+    const client = { uploadAttachment } as unknown as DesktopHttpClient;
+    const onSend = vi.fn();
+    render(<Composer {...baseProps} client={client} onSend={onSend} />);
+    const input = screen.getByLabelText('Prompt input');
+    expect(fireEvent.paste(input, { clipboardData: { items: [{ type: 'text/plain' }] } })).toBe(
+      true,
+    );
+    const file = new File(['png'], 'capture.png', { type: 'image/png' });
+    expect(
+      fireEvent.paste(input, {
+        clipboardData: { items: [{ type: file.type, getAsFile: () => file }] },
+      }),
+    ).toBe(false);
+    expect(await screen.findByAltText(file.name)).toHaveAttribute(
+      'src',
+      'data:image/png;base64,cG5n',
+    );
+    expect(uploadAttachment).toHaveBeenCalledWith({
+      data: 'cG5n',
+      filename: file.name,
+      mime_type: file.type,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove capture.png' }));
+    expect(screen.queryByAltText(file.name)).toBeNull();
+    vi.stubGlobal('neuroDesktop', { getPathForFile: () => '/repo/test.txt' });
+    try {
+      fireEvent.dragOver(input, { dataTransfer: { types: ['Files'] } });
+      fireEvent.drop(input, { dataTransfer: { files: [new File(['ok'], 'test.txt')] } });
+      expect(await screen.findByText('test.txt')).toBeVisible();
+      fireEvent.change(input, { target: { value: 'read' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(onSend).toHaveBeenCalledWith('read', ['/repo/test.txt']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('restores separate drafts after a remount and clears only successful sends', async () => {
+    const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const draw = (id: string) => <Composer {...baseProps} sessionId={id} onSend={send} />;
+    const { rerender, unmount } = render(draw('a'));
+    const input = () => screen.getByLabelText('Prompt input');
+    fireEvent.change(input(), { target: { value: 'one' } });
+    rerender(draw('b'));
+    expect(input()).toHaveValue('');
+    fireEvent.change(input(), { target: { value: 'two' } });
+    unmount();
+    const view = render(draw('a'));
+    expect(input()).toHaveValue('one');
+    const user = userEvent.setup();
+    await user.type(input(), '{Enter}');
+    expect(input()).toHaveValue('one');
+    await user.type(input(), '{Enter}');
+    expect(input()).toHaveValue('');
+    view.rerender(draw('b'));
+    expect(input()).toHaveValue('two');
+    view.rerender(draw('a'));
+    expect(input()).toHaveValue('');
+  });
+
   const baseProps = {
     workspace: {
       workspace: 'D:/PyCharmProject/neuro-code',
@@ -472,9 +612,7 @@ describe('TurnProcessDisclosure folding lifecycle', () => {
     expect(screen.getByText('查看源码目录结构')).toBeInTheDocument();
 
     // Once answer begins (working flips to false), the work process folds automatically into one summary row.
-    rerender(
-      <TurnProcessDisclosure steps={sampleSteps} working={false} durationMs={90_000} />,
-    );
+    rerender(<TurnProcessDisclosure steps={sampleSteps} working={false} durationMs={90_000} />);
     expect(screen.getByRole('button', { name: /用时 1分钟 30秒/ })).toHaveAttribute(
       'aria-expanded',
       'false',
