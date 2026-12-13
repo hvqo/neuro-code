@@ -255,6 +255,24 @@ export class DesktopHttpClient {
     return this.request<WorkspaceFilesResponse>('GET', '/api/v1/workspace/files?' + params);
   }
 
+  async getSessionAttachment(
+    sessionId: string,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const path = `/api/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`;
+    const response = await this.fetchImpl(this.baseUrl + path, {
+      signal,
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${this.token}` },
+    });
+    const mime = response.headers.get('Content-Type') ?? '';
+    if (!response.ok || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) {
+      throw new DesktopApiError(response.status, 'attachment_unavailable', 'Image unavailable');
+    }
+    return response.blob();
+  }
+
   getCommands(sessionId?: string) {
     const suffix = sessionId ? '?session_id=' + encodeURIComponent(sessionId) : '';
     return this.request<PromptCommandsResponse>('GET', '/api/v1/commands' + suffix);

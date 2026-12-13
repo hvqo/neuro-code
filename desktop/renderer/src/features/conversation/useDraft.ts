@@ -5,7 +5,7 @@ import { notifyError } from '../../stores/toastStore';
 import type { DesktopHttpClient } from '../../transport/http';
 import type { AttachmentUploadRequest } from '../../transport/generated';
 
-type Attachment = { path: string; name: string; preview?: string };
+import type { PendingAttachment as Attachment } from '../../stores/streamStore';
 export function localFile(path: string): Attachment {
   return { path, name: path.split(/[\\/]/).pop() || path };
 }

@@ -1,6 +1,8 @@
 import { useLayoutStore, type DesktopLanguage } from '../stores/layoutStore';
 
 const EN = {
+  'attachment.preview': 'View image',
+  'attachment.expired': 'Image expired or unavailable',
   // Navigation & Sidebar
   'nav.newConversation': 'New Conversation',
   'nav.skills': 'Skills',
@@ -449,6 +451,8 @@ const EN = {
 export type TranslationKey = keyof typeof EN;
 
 const ZH_CN: Record<TranslationKey, string> = {
+  'attachment.preview': '查看原图',
+  'attachment.expired': '图片已过期或不可用',
   'nav.newConversation': '新建对话',
   'nav.skills': '技能 (Skills)',
   'nav.mcp': 'MCP 服务',

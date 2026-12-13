@@ -26,6 +26,7 @@ import {
   PopoverTrigger,
 } from '../../design-system/primitives';
 import type { DesktopHttpClient } from '../../transport/http';
+import type { PendingAttachment } from '../../stores/streamStore';
 import { useDraft, localFile, useFileInput } from './useDraft';
 import { useSuggestions } from './Suggestions';
 import { useT } from '../../i18n';
@@ -59,7 +60,7 @@ export interface ComposerProps {
   isStreaming: boolean;
   isCompacting: boolean;
   draftSeed?: { id: number; text: string; edit?: boolean } | null;
-  onSend: (text: string, attachmentPaths: string[]) => void | Promise<boolean>;
+  onSend: (text: string, attachments: PendingAttachment[]) => void | Promise<boolean>;
   onCancel: () => void;
   onSelectWorkspace: () => void;
   onSwitchProvider: (profile: string) => void;
@@ -141,6 +142,7 @@ function DraftComposer({
   const [submitting, setSubmitting] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [attachPath, setAttachPath] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
@@ -182,10 +184,7 @@ function DraftComposer({
     const trimmed = text.trim();
     if (!trimmed || isStreaming || disabled) return;
     suggestions.close();
-    const sent = onSend(
-      trimmed,
-      attachments.map((file) => file.path),
-    );
+    const sent = onSend(trimmed, attachments);
     if (!sent) {
       clear();
       return;
@@ -209,7 +208,11 @@ function DraftComposer({
   };
 
   const pickFilesFromDisk = async () => {
-    if (!window.neuroDesktop?.selectAttachmentFiles) return;
+    if (!window.neuroDesktop || typeof window.neuroDesktop.getPathForFile === 'function') {
+      fileInput.current?.click();
+      return;
+    }
+    if (!window.neuroDesktop.selectAttachmentFiles) return;
     try {
       const picked = await window.neuroDesktop.selectAttachmentFiles();
       if (!picked.cancelled && picked.paths.length > 0) {
@@ -440,6 +443,20 @@ function DraftComposer({
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
           {/* Left cluster: + attachment, Model + Effort pill */}
           <div className="flex min-w-0 items-center gap-1.5">
+            <input
+              ref={fileInput}
+              type="file"
+              hidden
+              multiple
+              accept={window.neuroDesktop ? undefined : 'image/png,image/jpeg,image/webp,image/gif'}
+              aria-label={t('composer.chooseFromDisk')}
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = '';
+                setAttachOpen(false);
+                void media.attach(files, false);
+              }}
+            />
             <PopoverRoot open={attachOpen} onOpenChange={setAttachOpen}>
               <PopoverTrigger asChild>
                 <Button variant="icon" size="sm" aria-label={t('composer.attachFile')}>
@@ -448,17 +465,15 @@ function DraftComposer({
               </PopoverTrigger>
               <PopoverContent align="start" side="top" className="w-80">
                 <div className="mb-2 text-[13px] font-medium">{t('composer.attachFile')}</div>
-                {window.neuroDesktop?.selectAttachmentFiles ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="mb-2.5 w-full"
-                    onClick={() => void pickFilesFromDisk()}
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    {t('composer.chooseFromDisk')}
-                  </Button>
-                ) : null}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="mb-2.5 w-full"
+                  onClick={() => void pickFilesFromDisk()}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  {t('composer.chooseFromDisk')}
+                </Button>
                 <div className="flex gap-1.5">
                   <input
                     autoFocus

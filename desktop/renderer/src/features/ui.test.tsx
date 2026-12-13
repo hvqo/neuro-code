@@ -261,6 +261,30 @@ describe('Composer', () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it('previews a disk selection without uploading the native file', async () => {
+    const client = { uploadAttachment: vi.fn() } as unknown as DesktopHttpClient;
+    const send = vi.fn();
+    vi.stubGlobal('neuroDesktop', { getPathForFile: () => '/repo/photo.png' });
+    try {
+      render(<Composer {...baseProps} client={client} onSend={send} />);
+      const file = new File(['png'], 'photo.png', { type: 'image/png' });
+      fireEvent.change(screen.getByLabelText('Choose files…'), { target: { files: [file] } });
+      expect(await screen.findByAltText('photo.png')).toHaveAttribute(
+        'src',
+        'data:image/png;base64,cG5n',
+      );
+      const input = screen.getByLabelText('Prompt input');
+      fireEvent.change(input, { target: { value: 'inspect' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(send).toHaveBeenCalledWith('inspect', [
+        { name: file.name, path: '/repo/photo.png', preview: 'data:image/png;base64,cG5n' },
+      ]);
+      expect(client.uploadAttachment).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('uploads clipboard images and accepts native drops, with removable previews', async () => {
     const uploadAttachment = vi.fn(async () => ({ path: '/state/one.png' }));
     const client = { uploadAttachment } as unknown as DesktopHttpClient;
@@ -294,7 +318,7 @@ describe('Composer', () => {
       expect(await screen.findByText('test.txt')).toBeVisible();
       fireEvent.change(input, { target: { value: 'read' } });
       fireEvent.keyDown(input, { key: 'Enter' });
-      expect(onSend).toHaveBeenCalledWith('read', ['/repo/test.txt']);
+      expect(onSend).toHaveBeenCalledWith('read', [{ path: '/repo/test.txt', name: 'test.txt' }]);
     } finally {
       vi.unstubAllGlobals();
     }

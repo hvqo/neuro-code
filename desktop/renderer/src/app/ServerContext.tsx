@@ -16,12 +16,11 @@ import {
   type DesktopFontScale,
 } from '../stores/layoutStore';
 import { queryKeys } from '../stores/queryClient';
-import { useStreamStore } from '../stores/streamStore';
+import { useStreamStore, type PendingAttachment } from '../stores/streamStore';
 import { notifyError, notifyInfo } from '../stores/toastStore';
 import { resolveServerConnection } from '../transport/connection';
 import type {
   ApprovalResponseCommand,
-  PromptAttachmentSchema,
   SessionDetailResponse,
 } from '../transport/generated';
 import { DesktopHttpClient } from '../transport/http';
@@ -39,7 +38,7 @@ export interface ServerContextValue {
   sendPrompt: (
     sessionId: string,
     text: string,
-    attachments?: PromptAttachmentSchema[],
+    attachments?: PendingAttachment[],
   ) => Promise<boolean>;
   cancelTurn: (sessionId: string) => void;
   respondApproval: (
@@ -264,7 +263,7 @@ export function ServerProvider({
     async (
       sessionId: string,
       text: string,
-      attachments: PromptAttachmentSchema[] = [],
+      attachments: PendingAttachment[] = [],
     ): Promise<boolean> => {
       const socket = ensureSessionSocket(sessionId);
       if (!socket) {
@@ -277,27 +276,34 @@ export function ServerProvider({
         return false;
       }
 
+      const cached = queryClient.getQueryData<SessionDetailResponse | null>(
+        queryKeys.sessionDetail(sessionId),
+      );
+      const pending = {
+        text,
+        attachments,
+        baselineMessageCount: cached?.messages.length ?? 0,
+        userOrdinal: cached?.messages.filter((message) => message.role === 'user').length ?? 0,
+      };
       if (socket.getStatus() !== 'connected') {
+        useStreamStore.getState().stagePrompt(sessionId, pending);
         const deadline = Date.now() + 5_000;
         while (socket.getStatus() !== 'connected' && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 40));
         }
       }
 
-      const sent = socket.sendPrompt(text, attachments);
-      if (sent) {
-        const cachedDetail = queryClient.getQueryData<SessionDetailResponse | null>(
-          queryKeys.sessionDetail(sessionId),
-        );
-        const baselineMessageCount = cachedDetail?.messages.length ?? 0;
-        const userOrdinal =
-          cachedDetail?.messages.filter((message) => message.role === 'user').length ?? 0;
-        useStreamStore.getState().beginTurn(sessionId, {
+      let sent = false;
+      try {
+        sent = socket.sendPrompt(
           text,
-          attachments: attachments.map((a) => a.path),
-          baselineMessageCount,
-          userOrdinal,
-        });
+          attachments.map(({ path, name }) => ({ path, filename: name })),
+        );
+      } finally {
+        if (!sent) useStreamStore.getState().clearPendingUserMessage(sessionId);
+      }
+      if (sent) {
+        useStreamStore.getState().beginTurn(sessionId, pending);
       } else {
         notifyError(
           'WebSocket not connected',

@@ -10,6 +10,7 @@ import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
 import {
+  type PendingAttachment,
   EMPTY_SESSION_STREAM,
   buildConversationBlocks,
   splitLiveTurn,
@@ -22,6 +23,7 @@ import type {
   CreateSessionRequest,
   SettingsResponse,
 } from '../../transport/generated';
+import { MessageAttachments } from './MessageAttachments';
 import { MessageActions } from './MessageActions';
 import { ApprovalCard, ApprovalSummary } from './ApprovalCard';
 import { Composer } from './Composer';
@@ -172,7 +174,7 @@ export function ConversationPane() {
   const providers = providersQuery.data?.profiles ?? [];
   const hasReadyProvider = providers.some((p) => p.available && p.credential_configured);
 
-  const handleSend = async (promptText: string, attachmentPaths: string[]) => {
+  const handleSend = async (promptText: string, attachments: PendingAttachment[]) => {
     if (!client) {
       notifyError('Cannot send message', 'Local Neuro Code backend is not connected.');
       return false;
@@ -211,7 +213,6 @@ export function ConversationPane() {
         selectSession(targetSessionId);
         void queryClient.invalidateQueries({ queryKey: ['sessions'] });
       }
-      const attachments = attachmentPaths.map((filePath) => ({ path: filePath }));
       pinnedToBottomRef.current = true;
       return await sendPrompt(targetSessionId, promptText, attachments);
     } catch (error) {
@@ -469,6 +470,11 @@ export function ConversationPane() {
                         boxShadow: '0 0 0 0.5px var(--border-hairline)',
                       }}
                     >
+                      <MessageAttachments
+                        client={client}
+                        sessionId={activeSessionId}
+                        stored={block.message.attachments}
+                      />
                       {block.message.content}
                     </div>
                   </div>
@@ -522,6 +528,11 @@ export function ConversationPane() {
                     boxShadow: '0 0 0 0.5px var(--border-hairline)',
                   }}
                 >
+                  <MessageAttachments
+                    client={client}
+                    sessionId={activeSessionId}
+                    pending={stream.pendingUserMessage.attachments}
+                  />
                   {stream.pendingUserMessage.text}
                 </div>
               </div>

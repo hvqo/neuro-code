@@ -92,7 +92,8 @@ const mock = createServer(async (req, res) => {
       return;
     }
     // The finalizer and background project memory extraction also use this provider.
-    const kind = result ? 'reply' : body.tools?.length ? 'write' : 'memory';
+    const imageTurn = JSON.stringify(body.messages).includes('Describe this screenshot');
+    const kind = result || imageTurn ? 'reply' : body.tools?.length ? 'write' : 'memory';
     if (kind === 'write') lastPromptContext = JSON.stringify(body.messages);
     if (body.tools?.length) chatRequests.push(kind);
     streamCompletion(res, kind, id, round ? round + '\n' : updated);
@@ -649,4 +650,47 @@ it('discovers composer files and commands and stages an image in isolated state'
     await realpath(path.join(root, 'state', 'desktop-uploads')),
   );
   expect(await readFile(image.path)).toEqual(Buffer.from(data, 'base64'));
+
+  const { session } = await http.createSession({});
+  const events: ServerEventEnvelope[] = [];
+  const client = new SessionSocketClient({
+    sessionId: session.id,
+    wsBaseUrl,
+    token,
+    webSocketFactory,
+    onEvent: (event) => events.push(event),
+  });
+  chat = client;
+  client.connect();
+  try {
+    await vi.waitUntil(() => client.getStatus() === 'connected', { timeout: 5000 });
+    expect(
+      client.sendPrompt('Describe this screenshot', [
+        { path: image.path, filename: image.filename },
+      ]),
+    ).toBe(true);
+    await vi.waitUntil(
+      () => {
+        const failure = events.find((event) =>
+          ['turn_failed', 'error', 'approval_requested'].includes(event.type),
+        );
+        if (failure) throw new Error(JSON.stringify(failure));
+        return events.some((event) => event.type === 'turn_completed');
+      },
+      { timeout: 30000 },
+    );
+    const detail = await http.getSessionDetail(session.id);
+    const attachment = detail.messages.find((message) => message.role === 'user')?.attachments?.[0];
+    expect(attachment).toMatchObject({
+      kind: 'image',
+      filename: 'shot.png',
+      mime_type: 'image/png',
+      available: true,
+      size_bytes: Buffer.from(data, 'base64').length,
+    });
+    const blob = await http.getSessionAttachment(session.id, attachment!.attachment_id);
+    expect(Buffer.from(await blob.arrayBuffer())).toEqual(Buffer.from(data, 'base64'));
+  } finally {
+    client.close();
+  }
 });

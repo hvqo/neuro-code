@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -85,6 +85,8 @@ function setup(children: ReactNode, git = true, history = false) {
   const api = {
     cache,
     applyWorktree: vi.fn(async () => ({ applied: true, files: ['hello.txt'] })),
+    uploadAttachment: vi.fn(async () => ({ path: '/state/test.png' })),
+    getSessionAttachment: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
     getSettings: vi.fn(async () => ({ theme: 'light', language: 'en' })),
     getWorkspace: vi.fn(async () => ({ workspace: '/repo' })),
     listWorktrees: vi.fn(async () => ({ git_available: git, worktrees: [] })),
@@ -560,5 +562,80 @@ it('copies an answer, edits a question and retries only after confirmation', asy
     await waitFor(() => expect(send).toHaveBeenCalledWith('First prompt', []));
   } finally {
     confirm.mockRestore();
+  }
+});
+
+it('keeps the pending image in the user bubble and only sends its path and name', async () => {
+  const user = userEvent.setup();
+  useLayoutStore.setState({ activeSessionId: 'b' });
+  const api = setup(<ConversationPane />);
+  const input = screen.getByLabelText('Prompt input');
+  const file = new File(['png'], 'capture.png', { type: 'image/png' });
+  fireEvent.paste(input, { clipboardData: { files: [file] } });
+  await screen.findByAltText('capture.png');
+  await user.type(input, 'Describe it{Enter}');
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledWith('Describe it', [
+      { path: '/state/test.png', filename: 'capture.png' },
+    ]),
+  );
+  expect(api.uploadAttachment).toHaveBeenCalledTimes(1);
+  const bubble = await screen.findByText('Describe it');
+  const thumbnail = within(bubble).getByRole('img', { name: 'capture.png' });
+  expect(thumbnail).toHaveAttribute('src', 'data:image/png;base64,cG5n');
+  await user.click(thumbnail);
+  expect(within(screen.getByRole('dialog')).getByAltText('capture.png')).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('loads authenticated history images, falls back on expiry and releases blob URLs', async () => {
+  const create = vi.fn(() => 'blob:history');
+  const revoke = vi.fn();
+  const original = URL;
+  class BlobURL extends original {
+    static createObjectURL = create;
+    static revokeObjectURL = revoke;
+  }
+  vi.stubGlobal('URL', BlobURL);
+  try {
+    useLayoutStore.setState({ activeSessionId: 'a' });
+    const api = setup(<ConversationPane />, true, true);
+    await screen.findByText('First answer');
+    const image = {
+      attachment_id: 'pic',
+      kind: 'image',
+      filename: 'photo.png',
+      mime_type: 'image/png',
+      available: true,
+      size_bytes: 3,
+    };
+    api.getSessionAttachment.mockRejectedValueOnce(new Error('404'));
+    act(() => {
+      api.cache.setQueryData(queryKeys.sessionDetail('a'), {
+        session,
+        messages: [
+          {
+            role: 'user',
+            content: 'Look',
+            attachments: [
+              { ...image, attachment_id: 'lost' },
+              image,
+              { ...image, attachment_id: 'text', kind: 'file', filename: 'note.txt' },
+            ],
+          },
+        ],
+      });
+    });
+    expect(await screen.findByText('Image expired or unavailable')).toBeVisible();
+    expect(await screen.findByAltText('photo.png')).toHaveAttribute('src', 'blob:history');
+    expect(screen.getByText('note.txt')).toBeVisible();
+    expect(api.getSessionAttachment).toHaveBeenCalledWith('a', 'pic', expect.any(AbortSignal));
+    act(() => {
+      useLayoutStore.getState().selectSession('b');
+    });
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:history'));
+  } finally {
+    vi.unstubAllGlobals();
   }
 });
