@@ -196,7 +196,17 @@ class SessionToolCallSchema(_ResponseModel):
     is_error: bool = False
 
 
+class SessionMessageAttachmentSchema(_ResponseModel):
+    attachment_id: str
+    filename: str
+    mime_type: str
+    kind: Literal["image", "file"]
+    size_bytes: int
+    available: bool
+
+
 class SessionMessageSchema(_ResponseModel):
+    attachments: list[SessionMessageAttachmentSchema] = Field(default_factory=list)
     role: str
     content: str
     name: str | None = None
@@ -948,6 +958,7 @@ class ServerEventEnvelope(_ResponseModel):
 
 
 class PromptAttachmentSchema(_StrictRequestModel):
+    filename: str | None = Field(default=None, max_length=255)
     path: str = Field(min_length=1, max_length=4096)
 
 
@@ -1165,6 +1176,7 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         CreateSessionRequest,
         CreateSessionResponse,
         SessionToolCallSchema,
+        SessionMessageAttachmentSchema,
         SessionMessageSchema,
         PlanStepSchema,
         SessionPlanSchema,
@@ -1367,6 +1379,7 @@ __all__ = [
     "SessionDiffFileSchema",
     "SessionDiffResponse",
     "SessionListResponse",
+    "SessionMessageAttachmentSchema",
     "SessionMessageSchema",
     "SessionPlanSchema",
     "SessionSummarySchema",

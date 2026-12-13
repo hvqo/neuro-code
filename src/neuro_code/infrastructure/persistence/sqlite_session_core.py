@@ -23,6 +23,7 @@ from neuro_code.application.ports.context_rollover import (
 from neuro_code.domain.background_tasks.models import BackgroundWakeState
 from neuro_code.domain.conversation.events import AgentEvent
 from neuro_code.domain.conversation.messages import (
+    AttachmentInfo,
     ContentPart,
     ContentPartKind,
     ContextItemKind,
@@ -1639,12 +1640,12 @@ def _content_part_from_dict(raw: object) -> ContentPart:
         text = raw.get("text")
         if not isinstance(text, str):
             raise TypeError("text content part requires text")
-        return ContentPart.from_text(text)
+        return ContentPart.from_text(text, attachment=AttachmentInfo.parse(raw.get("attachment")))
     if kind is ContentPartKind.IMAGE:
         url = raw.get("url")
         if not isinstance(url, str):
             raise TypeError("image content part requires url")
-        return ContentPart.from_image(url)
+        return ContentPart.from_image(url, attachment=AttachmentInfo.parse(raw.get("attachment")))
     data = raw.get("data")
     mime_type = raw.get("mime_type", raw.get("mimeType"))
     if not isinstance(data, str) or not isinstance(mime_type, str):

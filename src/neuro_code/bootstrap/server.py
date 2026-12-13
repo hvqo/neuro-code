@@ -188,6 +188,12 @@ class BootstrapServerBackend:
     ) -> list[tuple[str, str, str, Literal["workspace", "user"]]]:
         return await asyncio.to_thread(composer.commands, root)
 
+    def upload_key(self, path: Path) -> str | None:
+        return composer.upload_key(self._config.state_dir, path)
+
+    def upload_exists(self, key: str) -> bool:
+        return composer.upload_exists(self._config.state_dir, key)
+
     async def upload_image(self, data: bytes, suffix: str) -> Path:
         async with self._upload_lock:
             return await asyncio.to_thread(

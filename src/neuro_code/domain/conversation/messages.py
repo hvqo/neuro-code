@@ -91,12 +91,31 @@ def _thaw_json(value: Any) -> Any:
 
 
 @dataclass(frozen=True, slots=True)
+class AttachmentInfo:
+    """Display metadata only. The optional upload key is never a local path."""
+
+    filename: str
+    size_bytes: int
+    upload_key: str | None = None
+
+    @classmethod
+    def parse(cls, value: object) -> AttachmentInfo | None:
+        if not isinstance(value, dict):
+            return None
+        name, size, key = value.get("filename"), value.get("size_bytes"), value.get("upload_key")
+        if not isinstance(name, str) or not isinstance(size, int) or size < 0:
+            return None
+        return cls(name, size, key if isinstance(key, str) else None)
+
+
+@dataclass(frozen=True, slots=True)
 class ContentPart:
     kind: ContentPartKind
     text: str | None = None
     url: str | None = None
     data: str | None = None
     mime_type: str | None = None
+    attachment: AttachmentInfo | None = None
 
     def __post_init__(self) -> None:
         if self.kind is ContentPartKind.TEXT:
@@ -142,12 +161,12 @@ class ContentPart:
             raise ValueError("unsupported content part kind")
 
     @classmethod
-    def from_text(cls, text: str) -> ContentPart:
-        return cls(ContentPartKind.TEXT, text=text)
+    def from_text(cls, text: str, *, attachment: AttachmentInfo | None = None) -> ContentPart:
+        return cls(ContentPartKind.TEXT, text=text, attachment=attachment)
 
     @classmethod
-    def from_image(cls, url: str) -> ContentPart:
-        return cls(ContentPartKind.IMAGE, url=url)
+    def from_image(cls, url: str, *, attachment: AttachmentInfo | None = None) -> ContentPart:
+        return cls(ContentPartKind.IMAGE, url=url, attachment=attachment)
 
     @classmethod
     def from_audio(cls, data: str, mime_type: str) -> ContentPart:
@@ -165,13 +184,20 @@ class ContentPart:
             ContentPartKind.BLOB: BLOB_MODEL_PLACEHOLDER,
         }.get(self.kind, "[binary content preserved in session]")
 
-    def to_dict(self) -> dict[str, str]:
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {}
+        if self.attachment:
+            data["attachment"] = {
+                "filename": self.attachment.filename,
+                "size_bytes": self.attachment.size_bytes,
+                "upload_key": self.attachment.upload_key,
+            }
         if self.kind is ContentPartKind.TEXT:
             assert self.text is not None
-            return {"type": self.kind.value, "text": self.text}
+            return {"type": self.kind.value, "text": self.text, **data}
         if self.kind is ContentPartKind.IMAGE:
             assert self.url is not None
-            return {"type": self.kind.value, "url": self.url}
+            return {"type": self.kind.value, "url": self.url, **data}
         assert self.data is not None
         assert self.mime_type is not None
         result = {"type": self.kind.value, "data": self.data, "mime_type": self.mime_type}

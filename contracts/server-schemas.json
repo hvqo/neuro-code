@@ -2196,6 +2196,19 @@
     "PromptAttachmentSchema": {
       "additionalProperties": false,
       "properties": {
+        "filename": {
+          "anyOf": [
+            {
+              "maxLength": 255,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filename"
+        },
         "path": {
           "maxLength": 4096,
           "minLength": 1,
@@ -3015,8 +3028,57 @@
       "title": "SessionListResponse",
       "type": "object"
     },
+    "SessionMessageAttachmentSchema": {
+      "properties": {
+        "attachment_id": {
+          "title": "Attachment Id",
+          "type": "string"
+        },
+        "available": {
+          "title": "Available",
+          "type": "boolean"
+        },
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "image",
+            "file"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "mime_type": {
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "size_bytes": {
+          "title": "Size Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "attachment_id",
+        "filename",
+        "mime_type",
+        "kind",
+        "size_bytes",
+        "available"
+      ],
+      "title": "SessionMessageAttachmentSchema",
+      "type": "object"
+    },
     "SessionMessageSchema": {
       "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/SessionMessageAttachmentSchema"
+          },
+          "title": "Attachments",
+          "type": "array"
+        },
         "content": {
           "title": "Content",
           "type": "string"
@@ -6158,6 +6220,7 @@
     "SessionDiffFileSchema",
     "SessionDiffResponse",
     "SessionListResponse",
+    "SessionMessageAttachmentSchema",
     "SessionMessageSchema",
     "SessionPlanSchema",
     "SessionSummarySchema",
@@ -6430,6 +6493,9 @@
     },
     "SessionListResponse": {
       "$ref": "#/$defs/SessionListResponse"
+    },
+    "SessionMessageAttachmentSchema": {
+      "$ref": "#/$defs/SessionMessageAttachmentSchema"
     },
     "SessionMessageSchema": {
       "$ref": "#/$defs/SessionMessageSchema"

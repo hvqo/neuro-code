@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import zlib
@@ -10,6 +11,8 @@ from pathlib import Path
 from aiohttp import web
 
 from neuro_code.application.sessions.attachments import MAX_IMAGE_ATTACHMENT_BYTES
+from neuro_code.application.sessions.item_queries import LoadSessionItemsRequest
+from neuro_code.interfaces.server.message_attachments import session_image
 from neuro_code.interfaces.server.routes.common import (
     API_PREFIX,
     get_runtime,
@@ -133,6 +136,29 @@ async def upload(request: web.Request) -> web.Response:
     )
 
 
+async def get_image(request: web.Request) -> web.Response:
+    backend = get_runtime(request).backend
+    sid = request.match_info["session_id"]
+    items = await backend.session_service.load_session_items(LoadSessionItemsRequest(sid))
+    result = await asyncio.to_thread(
+        session_image, items, sid, request.match_info["attachment_id"], backend.upload_exists
+    )
+    if not result:
+        raise web.HTTPNotFound()
+    data, mime = result
+    try:
+        detected, _ = _image_type(data)
+    except web.HTTPBadRequest as error:
+        raise web.HTTPNotFound() from error
+    if detected != mime:
+        raise web.HTTPNotFound()
+    return web.Response(
+        body=data,
+        content_type=mime,
+        headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 def register_composer_routes(app: web.Application) -> None:
     async def cleanup(application: web.Application) -> None:
         from neuro_code.interfaces.server.routes.common import APP_RUNTIME_KEY
@@ -140,6 +166,7 @@ def register_composer_routes(app: web.Application) -> None:
         await application[APP_RUNTIME_KEY].backend.prune_uploads()
 
     app.on_startup.append(cleanup)
+    app.router.add_get(API_PREFIX + "/sessions/{session_id}/attachments/{attachment_id}", get_image)
     app.router.add_get(API_PREFIX + "/workspace/files", files)
     app.router.add_get(API_PREFIX + "/commands", commands)
     app.router.add_post(API_PREFIX + "/attachments/upload", upload)

@@ -173,6 +173,22 @@ def _uploads(state: Path) -> Path:
     return folder
 
 
+def upload_key(state: Path, path: Path) -> str | None:
+    if UPLOAD_NAME.fullmatch(path.name) and path.resolve().parent == _uploads(state):
+        return path.name
+    return None
+
+
+def upload_exists(state: Path, key: str) -> bool:
+    if not UPLOAD_NAME.fullmatch(key):
+        return False
+    try:
+        path = _uploads(state) / key
+        return not _linked(path) and path.is_file() and path.stat().st_nlink == 1
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def prune_uploads(state: Path) -> int:
     folder = _uploads(state)
     if not folder.exists():

@@ -7,6 +7,7 @@ import base64
 import os
 from pathlib import Path
 
+import aiohttp
 import pytest
 
 from neuro_code.application.permissions.contracts import (
@@ -96,12 +97,46 @@ async def test_clipboard_image(workspace: Path) -> None:
         sid = (await create(client, execution_mode="local"))["id"]
         async with client.ws_connect(f"{API}/ws/sessions/{sid}") as ws:
             await ws.send_json(
-                {"type": "prompt", "text": "describe", "attachments": [{"path": str(path)}]}
+                {
+                    "type": "prompt",
+                    "text": "describe",
+                    "attachments": [
+                        {"path": "hello.txt"},
+                        {"path": str(path), "filename": "shot.png"},
+                    ],
+                }
             )
             await receive(ws, "turn_completed")
         items = await client.app[APP_RUNTIME_KEY].backend.session_store.load_session_items(sid)
         user = next(m for m in items if isinstance(m, Message) and m.role is Role.USER)
         assert PNG in str(user.content_parts[-1].to_dict())
+        session_url = f"{API}/sessions/{sid}"
+        entry = (await (await client.get(session_url)).json())["messages"][0]
+        assert entry["content"] == "describe"
+        file, image = entry["attachments"]
+        assert file["filename"] == "hello.txt"
+        assert file["kind"] == "file"
+        assert image["filename"] == "shot.png"
+        assert image["available"]
+        assert image["kind"] == "image"
+        assert image["size_bytes"] == len(base64.b64decode(PNG))
+        endpoint = session_url + "/attachments/" + image["attachment_id"]
+        response = await client.get(endpoint)
+        assert response.status == 200
+        assert response.content_type == "image/png"
+        assert response.headers["Cache-Control"] == "private, max-age=300"
+        assert await response.read() == base64.b64decode(PNG)
+        async with aiohttp.ClientSession() as anonymous:
+            assert (await anonymous.get(client.make_url(endpoint))).status == 401
+        other = (await create(client, execution_mode="local"))["id"]
+        assert (await client.get(endpoint.replace(sid, other))).status == 404
+        assert (
+            await client.get(session_url + "/attachments/" + file["attachment_id"])
+        ).status == 404
+        await asyncio.to_thread(path.unlink)
+        assert (await client.get(endpoint)).status == 404
+        entry = (await (await client.get(session_url)).json())["messages"][0]
+        assert not entry["attachments"][1]["available"]
 
 
 async def test_scoped_commands(workspace: Path) -> None:

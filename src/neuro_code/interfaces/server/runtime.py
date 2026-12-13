@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,7 +39,6 @@ from neuro_code.application.ports.worktree import WorktreeError
 from neuro_code.application.sessions.attachments import (
     AttachmentError,
     build_attachments,
-    compose_turn_input,
 )
 from neuro_code.application.sessions.binding import ConversationBinding
 from neuro_code.application.sessions.library import SessionLibraryStore
@@ -55,6 +54,8 @@ from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.workspace_undo import WorkspaceUndoAssociation, WorkspaceUndoState
 from neuro_code.interfaces.server.auth import sanitize_error_message, sanitize_text
 from neuro_code.interfaces.server.memory import DesktopMemory
+from neuro_code.interfaces.server.message_attachments import attachments as message_attachments
+from neuro_code.interfaces.server.message_attachments import desktop_input, visible_text
 from neuro_code.interfaces.server.schemas import (
     ApprovalDecisionKind,
     ApprovalRequestedPayload,
@@ -127,6 +128,10 @@ class ServerBackend(Protocol):
     async def prompt_commands(
         self, root: Path
     ) -> list[tuple[str, str, str, Literal["workspace", "user"]]]: ...
+
+    def upload_key(self, path: Path) -> str | None: ...
+
+    def upload_exists(self, key: str) -> bool: ...
 
     async def upload_image(self, data: bytes, suffix: str) -> Path: ...
 
@@ -612,6 +617,7 @@ class SessionController:
         text: str,
         *,
         attachment_paths: Sequence[str] = (),
+        attachment_names: Sequence[str | None] = (),
         reply_ws: web.WebSocketResponse | None = None,
     ) -> bool:
         if self.has_active_turn or self.maintenance.locked():
@@ -631,7 +637,9 @@ class SessionController:
                     attachment_paths,
                     workspace=await self._runtime.backend.worktrees.session_root(self.session_id),
                 )
-                prompt_text, content_parts = compose_turn_input(text, attachments)
+                prompt_text, content_parts = desktop_input(
+                    text, attachments, attachment_names, self._runtime.backend.upload_key
+                )
             else:
                 prompt_text = text
                 content_parts = ()
@@ -1375,6 +1383,8 @@ def project_visible_messages(
     items: Sequence[Any],
     *,
     redaction_values: Sequence[str] = (),
+    session_id: str = "",
+    upload_exists: Callable[[str], bool] = lambda _: False,
 ) -> list[dict[str, Any]]:
     """Project durable session items to redacted user-visible message dicts."""
 
@@ -1388,13 +1398,13 @@ def project_visible_messages(
             )
 
     projected: list[dict[str, Any]] = []
-    for item in items:
+    for index, item in enumerate(items):
         if not isinstance(item, Message):
             continue
         if item.role is Role.SYSTEM or item.synthetic_reason is not None:
             continue
         content = sanitize_text(
-            item.content,
+            visible_text(item),
             redaction_values=redaction_values,
             max_chars=200_000,
         )
@@ -1430,8 +1440,15 @@ def project_visible_messages(
                         ),
                     }
                 )
+        metadata = []
+        for info, _ in message_attachments(item, session_id, index, upload_exists):
+            info.filename = sanitize_text(
+                info.filename, redaction_values=redaction_values, max_chars=255
+            )
+            metadata.append(info.model_dump())
         projected.append(
             {
+                "attachments": metadata,
                 "role": item.role.value,
                 "content": content,
                 "name": item.name,

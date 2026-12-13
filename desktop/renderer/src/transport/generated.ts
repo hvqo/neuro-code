@@ -126,6 +126,7 @@ export interface NeuroCodeDesktopServerContracts {
   SessionDiffFileSchema?: SessionDiffFileSchema;
   SessionDiffResponse?: SessionDiffResponse;
   SessionListResponse?: SessionListResponse;
+  SessionMessageAttachmentSchema?: SessionMessageAttachmentSchema;
   SessionMessageSchema?: SessionMessageSchema;
   SessionPlanSchema?: SessionPlanSchema;
   SessionSummarySchema?: SessionSummarySchema;
@@ -329,6 +330,7 @@ export interface PromptClientCommand {
  * via the `definition` "PromptAttachmentSchema".
  */
 export interface PromptAttachmentSchema {
+  filename?: string | null;
   path: string;
 }
 /**
@@ -1019,12 +1021,26 @@ export interface SessionDetailResponse {
  * via the `definition` "SessionMessageSchema".
  */
 export interface SessionMessageSchema {
+  attachments?: SessionMessageAttachmentSchema[];
   content: string;
   name?: string | null;
   reasoning?: string | null;
   role: string;
   tool_call_id?: string | null;
   tool_calls?: SessionToolCallSchema[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SessionMessageAttachmentSchema".
+ */
+export interface SessionMessageAttachmentSchema {
+  attachment_id: string;
+  available: boolean;
+  filename: string;
+  kind: 'image' | 'file';
+  mime_type: string;
+  size_bytes: number;
   [k: string]: unknown;
 }
 /**

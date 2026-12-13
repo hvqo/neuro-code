@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from aiohttp import web
 
 from neuro_code.application.ports.worktree import WorktreeError, WorktreeFailureKind
@@ -226,7 +228,13 @@ async def get_session_detail_handler(request: web.Request) -> web.Response:
     items = await backend.session_service.load_session_items(LoadSessionItemsRequest(session_id))
     messages = [
         SessionMessageSchema.model_validate(entry)
-        for entry in project_visible_messages(items, redaction_values=runtime.redaction_values())
+        for entry in await asyncio.to_thread(
+            project_visible_messages,
+            items,
+            redaction_values=runtime.redaction_values(),
+            session_id=session_id,
+            upload_exists=backend.upload_exists,
+        )
     ]
 
     raw_plan = await backend.session_store.load_session_plan(session_id)
