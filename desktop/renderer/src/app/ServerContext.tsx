@@ -47,6 +47,7 @@ export interface ServerContextValue {
     approvalId: string,
     decision: ApprovalResponseCommand['decision'],
     reason?: string,
+    scopeCandidateId?: string,
   ) => void;
   respondUserInput: (
     sessionId: string,
@@ -327,10 +328,11 @@ export function ServerProvider({
       approvalId: string,
       decision: ApprovalResponseCommand['decision'],
       reason?: string,
+      scopeCandidateId?: string,
     ) => {
       const ok = socketsRef.current
         .get(sessionId)
-        ?.sendApprovalResponse(approvalId, decision, reason);
+        ?.sendApprovalResponse(approvalId, decision, reason, scopeCandidateId);
       if (!ok) {
         notifyError('Approval response not sent', 'Session WebSocket is disconnected.');
       }

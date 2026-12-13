@@ -114,6 +114,7 @@ export interface SessionStreamState {
   timeline: StreamTimelineEntry[];
   turnStartedAt: number | null;
   turnDurations: RecordedTurnDuration[];
+  lastApproval?: ApprovalResolvedPayload;
   pendingApprovals: ApprovalRequestedPayload[];
   pendingUserInputs: UserInputRequestedPayload[];
   liveContextUsage: ContextUsageUpdatedPayload | null;
@@ -646,6 +647,7 @@ export function reduceServerEvent(
       const p = payload as unknown as ApprovalResolvedPayload;
       return {
         ...prev,
+        lastApproval: p,
         pendingApprovals: prev.pendingApprovals.filter(
           (entry) => entry.approval_id !== p.approval_id,
         ),
@@ -822,6 +824,7 @@ export const useStreamStore = create<StreamStoreState>((set) => ({
             toolActivities: [],
             timeline: [],
             turnStartedAt: Date.now(),
+            lastApproval: undefined,
             pendingApprovals: [],
             pendingUserInputs: [],
             lastError: null,

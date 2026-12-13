@@ -22,7 +22,8 @@ import type {
   CreateSessionRequest,
   SettingsResponse,
 } from '../../transport/generated';
-import { ApprovalCard } from './ApprovalCard';
+import { MessageActions } from './MessageActions';
+import { ApprovalCard, ApprovalSummary } from './ApprovalCard';
 import { Composer } from './Composer';
 import { MarkdownContent } from './MarkdownContent';
 import { TurnProcessDisclosure } from './TurnProcessDisclosure';
@@ -295,6 +296,7 @@ export function ConversationPane() {
     Boolean(activeSessionId && !detailQuery.data) ||
     unavailable(currentSession) ||
     (canChooseEnvironment && execution.execution_mode === 'worktree' && !gitAvailable);
+  const prompts = messages.filter((m) => m.role === 'user').map((m) => m.content);
   const conversationBlocks = useMemo(() => buildConversationBlocks(messages), [messages]);
   const turnDurationByOrdinal = useMemo(() => {
     const map = new Map<number, number>();
@@ -440,6 +442,12 @@ export function ConversationPane() {
                 const node = byOrdinal.get(block.userOrdinal);
                 return (
                   <div key={block.key} className="group flex items-center justify-end gap-1.5">
+                    <MessageActions
+                      text={block.message.content}
+                      onEdit={() =>
+                        setDraftSeed({ id: Date.now(), text: block.message.content, edit: true })
+                      }
+                    />
                     {node && !stream.isStreaming && (
                       <button
                         type="button"
@@ -470,14 +478,30 @@ export function ConversationPane() {
                 block.userOrdinal !== null
                   ? (turnDurationByOrdinal.get(block.userOrdinal) ?? null)
                   : null;
+              const prompt = block.userOrdinal === null ? undefined : prompts[block.userOrdinal];
               return (
-                <div key={block.key} className="space-y-1.5">
+                <div key={block.key} className="group space-y-1.5">
                   <TurnProcessDisclosure
                     steps={block.turn.process}
                     working={false}
                     durationMs={recordedDuration}
                   />
-                  {block.turn.answer ? <MarkdownContent content={block.turn.answer} /> : null}
+                  {block.turn.answer ? (
+                    <>
+                      <MarkdownContent content={block.turn.answer} />
+                      <MessageActions
+                        text={block.turn.answer}
+                        onRetry={
+                          !stream.isStreaming && !creating && !blocked && prompt
+                            ? () => {
+                                if (window.confirm(t('composer.confirmRetry')))
+                                  void handleSend(prompt, []);
+                              }
+                            : undefined
+                        }
+                      />
+                    </>
+                  ) : null}
                 </div>
               );
             })}
@@ -540,14 +564,15 @@ export function ConversationPane() {
             ) : null}
 
             {/* Inline Approval & ask_user cards directly above Composer */}
+            {stream.lastApproval && <ApprovalSummary result={stream.lastApproval} />}
             {activeSessionId && stream.pendingApprovals.length > 0 ? (
               <div className="space-y-2.5 pt-2">
                 {stream.pendingApprovals.map((approval) => (
                   <ApprovalCard
                     key={approval.approval_id}
                     approval={approval}
-                    onDecision={(approvalId, decision, reason) =>
-                      respondApproval(activeSessionId, approvalId, decision, reason)
+                    onDecision={(approvalId, decision, reason, scopeId) =>
+                      respondApproval(activeSessionId, approvalId, decision, reason, scopeId)
                     }
                   />
                 ))}
