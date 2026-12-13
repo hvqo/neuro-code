@@ -38,6 +38,13 @@
           "title": "Reason",
           "type": "string"
         },
+        "scope_candidates": {
+          "items": {
+            "$ref": "#/$defs/ApprovalScopeCandidateSchema"
+          },
+          "title": "Scope Candidates",
+          "type": "array"
+        },
         "summary": {
           "title": "Summary",
           "type": "string"
@@ -83,6 +90,17 @@
         "reason": {
           "title": "Reason",
           "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApprovalScopeCandidateSchema"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "tool_name": {
           "title": "Tool Name",
@@ -131,6 +149,19 @@
           "default": null,
           "title": "Reason"
         },
+        "scope_candidate_id": {
+          "anyOf": [
+            {
+              "maxLength": 160,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope Candidate Id"
+        },
         "type": {
           "const": "approval_response",
           "default": "approval_response",
@@ -143,6 +174,94 @@
         "decision"
       ],
       "title": "ApprovalResponseCommand",
+      "type": "object"
+    },
+    "ApprovalScopeCandidateSchema": {
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "pattern": {
+          "title": "Pattern",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind",
+        "pattern"
+      ],
+      "title": "ApprovalScopeCandidateSchema",
+      "type": "object"
+    },
+    "AttachmentUploadRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "title": "Data",
+          "type": "string"
+        },
+        "filename": {
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Filename",
+          "type": "string"
+        },
+        "mime_type": {
+          "enum": [
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/gif"
+          ],
+          "title": "Mime Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "filename",
+        "mime_type",
+        "data"
+      ],
+      "title": "AttachmentUploadRequest",
+      "type": "object"
+    },
+    "AttachmentUploadResponse": {
+      "properties": {
+        "filename": {
+          "title": "Filename",
+          "type": "string"
+        },
+        "mime_type": {
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "path": {
+          "title": "Path",
+          "type": "string"
+        },
+        "size_bytes": {
+          "title": "Size Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "path",
+        "filename",
+        "mime_type",
+        "size_bytes"
+      ],
+      "title": "AttachmentUploadResponse",
       "type": "object"
     },
     "BackgroundTaskListResponse": {
@@ -2117,6 +2236,54 @@
         "text"
       ],
       "title": "PromptClientCommand",
+      "type": "object"
+    },
+    "PromptCommandSchema": {
+      "properties": {
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "workspace",
+            "user"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "template": {
+          "title": "Template",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "description",
+        "template"
+      ],
+      "title": "PromptCommandSchema",
+      "type": "object"
+    },
+    "PromptCommandsResponse": {
+      "properties": {
+        "commands": {
+          "items": {
+            "$ref": "#/$defs/PromptCommandSchema"
+          },
+          "title": "Commands",
+          "type": "array"
+        }
+      },
+      "required": [
+        "commands"
+      ],
+      "title": "PromptCommandsResponse",
       "type": "object"
     },
     "ProviderCatalogResponse": {
@@ -5625,6 +5792,22 @@
       "title": "UserInputResponseCommand",
       "type": "object"
     },
+    "WorkspaceFilesResponse": {
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Files",
+          "type": "array"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "title": "WorkspaceFilesResponse",
+      "type": "object"
+    },
     "WorkspaceMetadataResponse": {
       "description": "Effective workspace, sandbox, mode, and provider metadata.",
       "properties": {
@@ -5910,6 +6093,9 @@
     "ApprovalRequestedPayload",
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
+    "ApprovalScopeCandidateSchema",
+    "AttachmentUploadRequest",
+    "AttachmentUploadResponse",
     "BackgroundTaskListResponse",
     "BackgroundTaskSummary",
     "CancelClientCommand",
@@ -5955,6 +6141,8 @@
     "ProjectSummarySchema",
     "PromptAttachmentSchema",
     "PromptClientCommand",
+    "PromptCommandSchema",
+    "PromptCommandsResponse",
     "ProviderCatalogResponse",
     "ProviderCatalogServiceSchema",
     "ProviderEndpointVariantSchema",
@@ -6023,6 +6211,7 @@
     "UserInputRequestedPayload",
     "UserInputResolvedPayload",
     "UserInputResponseCommand",
+    "WorkspaceFilesResponse",
     "WorkspaceMetadataResponse",
     "WorkspaceUndoStatePayload",
     "WorktreeApplyResponse",
@@ -6043,6 +6232,15 @@
     },
     "ApprovalResponseCommand": {
       "$ref": "#/$defs/ApprovalResponseCommand"
+    },
+    "ApprovalScopeCandidateSchema": {
+      "$ref": "#/$defs/ApprovalScopeCandidateSchema"
+    },
+    "AttachmentUploadRequest": {
+      "$ref": "#/$defs/AttachmentUploadRequest"
+    },
+    "AttachmentUploadResponse": {
+      "$ref": "#/$defs/AttachmentUploadResponse"
     },
     "BackgroundTaskListResponse": {
       "$ref": "#/$defs/BackgroundTaskListResponse"
@@ -6181,6 +6379,12 @@
     },
     "PromptClientCommand": {
       "$ref": "#/$defs/PromptClientCommand"
+    },
+    "PromptCommandSchema": {
+      "$ref": "#/$defs/PromptCommandSchema"
+    },
+    "PromptCommandsResponse": {
+      "$ref": "#/$defs/PromptCommandsResponse"
     },
     "ProviderCatalogResponse": {
       "$ref": "#/$defs/ProviderCatalogResponse"
@@ -6391,6 +6595,9 @@
     },
     "UserInputResponseCommand": {
       "$ref": "#/$defs/UserInputResponseCommand"
+    },
+    "WorkspaceFilesResponse": {
+      "$ref": "#/$defs/WorkspaceFilesResponse"
     },
     "WorkspaceMetadataResponse": {
       "$ref": "#/$defs/WorkspaceMetadataResponse"

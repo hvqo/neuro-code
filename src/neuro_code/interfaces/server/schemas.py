@@ -807,7 +807,43 @@ def _default_approval_decisions() -> list[ApprovalDecisionKind]:
     return ["allow_once", "allow_session", "deny"]
 
 
+class WorkspaceFilesResponse(_ResponseModel):
+    files: list[str]
+
+
+class PromptCommandSchema(_ResponseModel):
+    name: str
+    source: Literal["workspace", "user"]
+    description: str
+    template: str
+
+
+class PromptCommandsResponse(_ResponseModel):
+    commands: list[PromptCommandSchema]
+
+
+class AttachmentUploadRequest(_StrictRequestModel):
+    filename: str = Field(min_length=1, max_length=255)
+    mime_type: Literal["image/png", "image/jpeg", "image/webp", "image/gif"]
+    data: str
+
+
+class AttachmentUploadResponse(_ResponseModel):
+    path: str
+    filename: str
+    mime_type: str
+    size_bytes: int
+
+
+class ApprovalScopeCandidateSchema(_ResponseModel):
+    id: str
+    label: str
+    kind: str
+    pattern: str
+
+
 class ApprovalRequestedPayload(_ResponseModel):
+    scope_candidates: list[ApprovalScopeCandidateSchema] = Field(default_factory=list)
     approval_id: str
     call_id: str
     tool_name: str
@@ -818,6 +854,7 @@ class ApprovalRequestedPayload(_ResponseModel):
 
 
 class ApprovalResolvedPayload(_ResponseModel):
+    scope: ApprovalScopeCandidateSchema | None = None
     approval_id: str
     call_id: str
     tool_name: str
@@ -925,6 +962,7 @@ class CancelClientCommand(_StrictRequestModel):
 
 
 class ApprovalResponseCommand(_StrictRequestModel):
+    scope_candidate_id: str | None = Field(default=None, max_length=160)
     type: Literal["approval_response"] = "approval_response"
     approval_id: str = Field(min_length=1, max_length=128)
     decision: ApprovalDecisionKind
@@ -1190,6 +1228,12 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         ToolProgressPayload,
         ToolCompletedPayload,
         ToolFailedPayload,
+        WorkspaceFilesResponse,
+        PromptCommandSchema,
+        PromptCommandsResponse,
+        AttachmentUploadRequest,
+        AttachmentUploadResponse,
+        ApprovalScopeCandidateSchema,
         ApprovalRequestedPayload,
         ApprovalResolvedPayload,
         UserInputOptionSchema,
@@ -1253,6 +1297,9 @@ __all__ = [
     "ApprovalRequestedPayload",
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
+    "ApprovalScopeCandidateSchema",
+    "AttachmentUploadRequest",
+    "AttachmentUploadResponse",
     "BackgroundTaskListResponse",
     "BackgroundTaskSummary",
     "CancelClientCommand",
@@ -1299,6 +1346,8 @@ __all__ = [
     "ProjectSummarySchema",
     "PromptAttachmentSchema",
     "PromptClientCommand",
+    "PromptCommandSchema",
+    "PromptCommandsResponse",
     "ProviderCatalogResponse",
     "ProviderCatalogServiceSchema",
     "ProviderEndpointVariantSchema",
@@ -1375,6 +1424,7 @@ __all__ = [
     "UserInputResponseCommand",
     "WebFetchModeName",
     "WebSearchModeName",
+    "WorkspaceFilesResponse",
     "WorkspaceMetadataResponse",
     "WorkspaceUndoStatePayload",
     "export_contract_models",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
+from neuro_code.interfaces.server.routes.composer import register_composer_routes
 from neuro_code.interfaces.server.routes.extensions import register_extension_routes
 from neuro_code.interfaces.server.routes.health import register_health_routes
 from neuro_code.interfaces.server.routes.providers import register_provider_routes
@@ -18,6 +19,7 @@ from neuro_code.interfaces.server.routes.worktrees import register_worktree_rout
 def register_rest_routes(app: web.Application) -> None:
     """Mount all ``/api/v1`` REST endpoints onto the aiohttp application."""
 
+    register_composer_routes(app)
     register_extension_routes(app)
     register_health_routes(app)
     register_session_routes(app)

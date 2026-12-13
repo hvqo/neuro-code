@@ -14,10 +14,12 @@ from typing import Any, Literal, Protocol, cast
 from aiohttp import web
 
 from neuro_code.application.checkpoints.turn_undo import TurnWorkspaceCheckpointCoordinator
+from neuro_code.application.permissions.broker import SessionApprovalBroker
 from neuro_code.application.permissions.contracts import (
     PermissionApproval,
     PermissionRequest,
 )
+from neuro_code.application.permissions.scopes import PermissionScopeCandidate
 from neuro_code.application.ports.approval import PermissionApprover
 from neuro_code.application.ports.git_inspection import GitInspectionApplication
 from neuro_code.application.ports.provider_services import (
@@ -57,6 +59,7 @@ from neuro_code.interfaces.server.schemas import (
     ApprovalDecisionKind,
     ApprovalRequestedPayload,
     ApprovalResolvedPayload,
+    ApprovalScopeCandidateSchema,
     CompactionCompletedPayload,
     CompactionStartedPayload,
     ContextUsageUpdatedPayload,
@@ -118,6 +121,16 @@ from neuro_code.shared.ui_theme import UiTheme
 
 class ServerBackend(Protocol):
     """Bootstrap-injected backend boundary consumed by ``interfaces.server``."""
+
+    async def search_files(self, root: Path, query: str, limit: int) -> list[str]: ...
+
+    async def prompt_commands(
+        self, root: Path
+    ) -> list[tuple[str, str, str, Literal["workspace", "user"]]]: ...
+
+    async def upload_image(self, data: bytes, suffix: str) -> Path: ...
+
+    async def prune_uploads(self) -> None: ...
 
     @property
     def workspace_root(self) -> Path: ...
@@ -266,18 +279,32 @@ class _PendingUserInput:
     future: asyncio.Future[UserInputResponse]
 
 
-class _SessionApprovalBridge:
-    """Bridge ``PermissionApprover`` requests to connected WebSocket clients.
-
-    Fails closed when no client is connected or when the last client disconnects
-    while an approval is pending.
-    """
-
-    def __init__(self, session: SessionController) -> None:
-        self._session = session
-
-    async def request(self, request: PermissionRequest) -> PermissionApproval:
-        return await self._session.request_approval(request)
+def _scopes(
+    approval_id: str, request: PermissionRequest
+) -> dict[str, tuple[PermissionScopeCandidate, ApprovalScopeCandidateSchema]]:
+    scopes = {}
+    for index, candidate in enumerate(request.scope_candidates):
+        if (
+            not candidate.is_broad
+            or not request.scope_context
+            or candidate.workspace_root != request.scope_context.workspace_root
+        ):
+            continue
+        key = f"{approval_id}-{index}"
+        pattern = candidate.command_family.value if candidate.command_family else "workspace_edits"
+        label = {
+            "test": "Test commands",
+            "git_read": "Read-only Git commands",
+            "static_check": "Static checks",
+            "workspace_edits": "Eligible edits in this workspace",
+        }[pattern]
+        scopes[key] = (
+            candidate,
+            ApprovalScopeCandidateSchema(
+                id=key, label=label, kind=candidate.kind.value, pattern=pattern
+            ),
+        )
+    return scopes
 
 
 class _SessionUserInteractionBridge:
@@ -307,7 +334,8 @@ class SessionController:
         self._pending_inputs: dict[str, _PendingUserInput] = {}
         self.trace = TraceCollector()
         self.last_estimated_tokens: int | None = None
-        self._approver = _SessionApprovalBridge(self)
+        self._approver = SessionApprovalBroker()
+        self._approver.set_handler(self.request_approval)
         self._user_interaction = _SessionUserInteractionBridge(self)
 
     @property
@@ -428,6 +456,7 @@ class SessionController:
         self._pending_approvals[approval_id] = pending
         redactions = self._runtime.redaction_values()
         payload = ApprovalRequestedPayload(
+            scope_candidates=[schema for _, schema in _scopes(approval_id, request).values()],
             approval_id=approval_id,
             call_id=request.call_id,
             tool_name=request.tool_name,
@@ -453,21 +482,36 @@ class SessionController:
         approval_id: str,
         decision: ApprovalDecisionKind,
         *,
+        scope_candidate_id: str | None = None,
         reason: str | None = None,
     ) -> bool:
         pending = self._pending_approvals.pop(approval_id, None)
         if pending is None or pending.future.done():
             return False
+        scope = None
         if decision == "allow_once":
             approval = PermissionApproval.allow_once(reason or "approved once by desktop client")
         elif decision == "allow_session":
-            approval = PermissionApproval.allow_session(
-                reason or "approved for this session by desktop client"
-            )
+            selected = _scopes(approval_id, pending.request).get(scope_candidate_id or "")
+            if selected:
+                candidate, scope = selected
+                approval = PermissionApproval.allow_scope(
+                    candidate, "Approved for this session: " + scope.label
+                )
+            elif scope_candidate_id is None and pending.request.scope_key:
+                approval = PermissionApproval.allow_session(
+                    "Approved identical action for this session"
+                )
+            else:
+                decision = "allow_once"
+                approval = PermissionApproval.allow_once(
+                    "Invalid or unavailable scope; approved once only"
+                )
         else:
             approval = PermissionApproval.deny(reason or "denied by desktop client")
         pending.future.set_result(approval)
         resolved_payload = ApprovalResolvedPayload(
+            scope=scope,
             approval_id=approval_id,
             call_id=pending.request.call_id,
             tool_name=pending.request.tool_name,

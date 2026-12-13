@@ -60,6 +60,9 @@ export interface NeuroCodeDesktopServerContracts {
   ApprovalRequestedPayload?: ApprovalRequestedPayload;
   ApprovalResolvedPayload?: ApprovalResolvedPayload;
   ApprovalResponseCommand?: ApprovalResponseCommand;
+  ApprovalScopeCandidateSchema?: ApprovalScopeCandidateSchema;
+  AttachmentUploadRequest?: AttachmentUploadRequest;
+  AttachmentUploadResponse?: AttachmentUploadResponse;
   BackgroundTaskListResponse?: BackgroundTaskListResponse;
   BackgroundTaskSummary?: BackgroundTaskSummary;
   CancelClientCommand?: CancelClientCommand;
@@ -106,6 +109,8 @@ export interface NeuroCodeDesktopServerContracts {
   ProjectSummarySchema?: ProjectSummarySchema;
   PromptAttachmentSchema?: PromptAttachmentSchema;
   PromptClientCommand?: PromptClientCommand;
+  PromptCommandSchema?: PromptCommandSchema;
+  PromptCommandsResponse?: PromptCommandsResponse;
   ProviderCatalogResponse?: ProviderCatalogResponse;
   ProviderCatalogServiceSchema?: ProviderCatalogServiceSchema;
   ProviderEndpointVariantSchema?: ProviderEndpointVariantSchema;
@@ -176,6 +181,7 @@ export interface NeuroCodeDesktopServerContracts {
   UserInputRequestedPayload?: UserInputRequestedPayload;
   UserInputResolvedPayload?: UserInputResolvedPayload;
   UserInputResponseCommand?: UserInputResponseCommand;
+  WorkspaceFilesResponse?: WorkspaceFilesResponse;
   WorkspaceMetadataResponse?: WorkspaceMetadataResponse;
   WorkspaceUndoStatePayload?: WorkspaceUndoStatePayload;
   WorktreeApplyResponse?: WorktreeApplyResponse;
@@ -192,8 +198,20 @@ export interface ApprovalRequestedPayload {
   decisions?: ('allow_once' | 'allow_session' | 'deny')[];
   intent?: string | null;
   reason: string;
+  scope_candidates?: ApprovalScopeCandidateSchema[];
   summary: string;
   tool_name: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "ApprovalScopeCandidateSchema".
+ */
+export interface ApprovalScopeCandidateSchema {
+  id: string;
+  kind: string;
+  label: string;
+  pattern: string;
   [k: string]: unknown;
 }
 /**
@@ -206,6 +224,7 @@ export interface ApprovalResolvedPayload {
   call_id: string;
   decision: 'allow_once' | 'allow_session' | 'deny';
   reason: string;
+  scope?: ApprovalScopeCandidateSchema | null;
   tool_name: string;
   [k: string]: unknown;
 }
@@ -217,7 +236,28 @@ export interface ApprovalResponseCommand {
   approval_id: string;
   decision: 'allow_once' | 'allow_session' | 'deny';
   reason?: string | null;
+  scope_candidate_id?: string | null;
   type?: 'approval_response';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "AttachmentUploadRequest".
+ */
+export interface AttachmentUploadRequest {
+  data: string;
+  filename: string;
+  mime_type: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "AttachmentUploadResponse".
+ */
+export interface AttachmentUploadResponse {
+  filename: string;
+  mime_type: string;
+  path: string;
+  size_bytes: number;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -776,6 +816,25 @@ export interface ProjectSummarySchema {
   id: string;
   name: string;
   updated_at: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "PromptCommandSchema".
+ */
+export interface PromptCommandSchema {
+  description: string;
+  name: string;
+  source: 'workspace' | 'user';
+  template: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "PromptCommandsResponse".
+ */
+export interface PromptCommandsResponse {
+  commands: PromptCommandSchema[];
   [k: string]: unknown;
 }
 /**
@@ -1588,6 +1647,14 @@ export interface UserInputResolvedPayload {
   cancelled?: boolean;
   request_id: string;
   selected_option?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "WorkspaceFilesResponse".
+ */
+export interface WorkspaceFilesResponse {
+  files: string[];
   [k: string]: unknown;
 }
 /**
