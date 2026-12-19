@@ -29,6 +29,7 @@ from neuro_code.application.ports.workspace import (
 )
 from neuro_code.domain.sandbox.models import SandboxProfile
 from neuro_code.domain.tools import ToolDefinition, ToolResult
+from neuro_code.infrastructure.lsp.post_edit import PostEditDiagnosticsCollector
 from neuro_code.infrastructure.tools.filesystem_security import (
     _display_path,
     _ensure_no_link_components,
@@ -561,6 +562,8 @@ def _add_file_content(lines: tuple[str, ...]) -> str:
 class ApplyPatchTool:
     """Apply a validated multi-file patch as one local filesystem mutation."""
 
+    post_edit: PostEditDiagnosticsCollector | None = None
+
     definition = ToolDefinition(
         name="apply_patch",
         description=(
@@ -668,7 +671,13 @@ class ApplyPatchTool:
         client = context.client_file_system
         if client is not None:
             return await self._execute_client(resolved, client, context)
-        return await run_blocking(self._execute_local, resolved, context)
+        result = await run_blocking(self._execute_local, resolved, context)
+        if self.post_edit is None:
+            return result
+        paths = (
+            destination or source for op, source, destination in resolved if op.kind != "delete"
+        )
+        return await self.post_edit.attach(result, context.cwd, paths)
 
     def _resolve_operations(
         self,
@@ -805,7 +814,7 @@ class ApplyPatchTool:
             await client.write_text_file(path, updated)
         except Exception as error:
             raise ToolError("ACP client could not write the patch target") from error
-        return ToolResult(
+        result = ToolResult(
             f"updated {_display_path(context, path)} (match_mode={match_mode})",
             metadata={
                 "changed_files": [_display_path(context, path)],
@@ -818,6 +827,9 @@ class ApplyPatchTool:
                 "truncated": False,
             },
         )
+        if self.post_edit is None:
+            return result
+        return await self.post_edit.attach(result, context.cwd, (path,), content=updated)
 
     @staticmethod
     def _execute_local(
@@ -970,6 +982,8 @@ class ApplyPatchTool:
 
 
 class SearchReplaceTool:
+    post_edit: PostEditDiagnosticsCollector | None = None
+
     definition = ToolDefinition(
         name="search_replace",
         description=(
@@ -1055,7 +1069,7 @@ class SearchReplaceTool:
                     metadata={"path": str(path), "preflight": "new_instructions"},
                 )
 
-        async def replace_client_text(file_system: ClientFileSystem) -> tuple[int, MatchMode]:
+        async def replace_client_text(file_system: ClientFileSystem) -> tuple[int, MatchMode, str]:
             if not (file_system.supports_read and file_system.supports_write):
                 raise ToolError("ACP client does not support text-file replacement")
             original = await file_system.read_text_file(path)
@@ -1067,7 +1081,7 @@ class SearchReplaceTool:
                 redaction_values=context.redaction_values,
             )
             await file_system.write_text_file(path, updated)
-            return replaced_count, match_mode
+            return replaced_count, match_mode, updated
 
         def replace_text() -> tuple[int, MatchMode]:
             raw_bytes = path.read_bytes()
@@ -1106,11 +1120,12 @@ class SearchReplaceTool:
                         os.unlink(temporary_name)
             return replaced_count, match_mode
 
+        delegated_content = None
         if client_file_system is None:
             replaced, match_mode = await run_blocking(replace_text)
         else:
-            replaced, match_mode = await replace_client_text(client_file_system)
-        return ToolResult(
+            replaced, match_mode, delegated_content = await replace_client_text(client_file_system)
+        result = ToolResult(
             f"replaced {replaced} occurrence(s) in {_display_path(context, path)} "
             f"(match_mode={match_mode})",
             metadata={
@@ -1120,10 +1135,15 @@ class SearchReplaceTool:
                 "client_delegated": client_file_system is not None,
             },
         )
+        if self.post_edit is None:
+            return result
+        return await self.post_edit.attach(result, context.cwd, (path,), content=delegated_content)
 
 
 class WriteFileTool:
     """Create a new workspace file or overwrite an existing file atomically."""
+
+    post_edit: PostEditDiagnosticsCollector | None = None
 
     definition = ToolDefinition(
         name="write_file",
@@ -1246,7 +1266,7 @@ class WriteFileTool:
             if not client_file_system.supports_write:
                 raise ToolError("ACP client does not support text-file writes")
             await client_file_system.write_text_file(path, content)
-            return ToolResult(
+            result = ToolResult(
                 f"wrote {display} ({len(encoded)} bytes)",
                 metadata={
                     "path": str(path),
@@ -1255,6 +1275,9 @@ class WriteFileTool:
                     "client_delegated": True,
                 },
             )
+            if self.post_edit is None:
+                return result
+            return await self.post_edit.attach(result, context.cwd, (path,), content=content)
 
         def write_local() -> bool:
             if path.exists() and path.is_dir():
@@ -1296,7 +1319,7 @@ class WriteFileTool:
 
         created = await run_blocking(write_local)
         action = "created" if created else "wrote"
-        return ToolResult(
+        result = ToolResult(
             f"{action} {display} ({len(encoded)} bytes)",
             metadata={
                 "path": str(path),
@@ -1306,6 +1329,9 @@ class WriteFileTool:
                 "client_delegated": False,
             },
         )
+        if self.post_edit is None:
+            return result
+        return await self.post_edit.attach(result, context.cwd, (path,))
 
 
 __all__ = [
