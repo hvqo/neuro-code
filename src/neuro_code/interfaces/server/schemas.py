@@ -52,6 +52,67 @@ class ServerReadyEvent(_ResponseModel):
 # ---------------------------------------------------------------------------
 
 
+class DiagnosticGit(_ResponseModel):
+    is_repository: bool = False
+    branch: str | None = None
+    head_sha: str | None = None
+
+
+class DiagnosticSandbox(_ResponseModel):
+    profile: str
+    enabled: bool
+    workspace_writable: bool
+    restricts_child_network: bool
+
+
+class DiagnosticProvider(_ResponseModel):
+    name: str
+    protocol: str
+    model: str
+    base_url: str | None
+    has_api_key: bool
+    is_active: bool
+
+
+class DiagnosticExtension(_ResponseModel):
+    name: str
+    enabled: bool
+    transport: str | None = None
+
+
+class DiagnosticExtensions(_ResponseModel):
+    skills_count: int
+    skills: list[str]
+    mcp_count: int
+    mcp_servers: list[DiagnosticExtension]
+    lsp_count: int
+    lsp_servers: list[DiagnosticExtension]
+
+
+class DiagnosticTrace(_ResponseModel):
+    status: str
+    duration_ms: float | None
+    model_steps: int
+    tool_calls: int
+    retries: int
+    dropped_records: int
+
+
+class DiagnosticsResponse(_ResponseModel):
+    generated_at: str
+    app_version: str
+    python_version: str
+    platform: str
+    workspace: str
+    git: DiagnosticGit
+    sandbox: DiagnosticSandbox
+    providers: list[DiagnosticProvider]
+    extensions: DiagnosticExtensions
+    worktrees_count: int
+    running_terminals_count: int
+    session_trace_summary: DiagnosticTrace | None = None
+
+
 class HealthResponse(_ResponseModel):
     """Minimal unauthenticated liveness payload."""
 
@@ -1160,6 +1221,13 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
     models: tuple[type[BaseModel], ...] = (
         ErrorResponse,
         ServerReadyEvent,
+        DiagnosticGit,
+        DiagnosticSandbox,
+        DiagnosticProvider,
+        DiagnosticExtension,
+        DiagnosticExtensions,
+        DiagnosticTrace,
+        DiagnosticsResponse,
         HealthResponse,
         GitBranchSummary,
         WorkspaceMetadataResponse,
@@ -1332,6 +1400,13 @@ __all__ = [
     "CreateSessionResponse",
     "CreateSkillRequest",
     "CreateTerminalRequest",
+    "DiagnosticExtension",
+    "DiagnosticExtensions",
+    "DiagnosticGit",
+    "DiagnosticProvider",
+    "DiagnosticSandbox",
+    "DiagnosticTrace",
+    "DiagnosticsResponse",
     "ErrorEventPayload",
     "ErrorResponse",
     "ExtensionsResponse",

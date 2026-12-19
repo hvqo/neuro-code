@@ -21,6 +21,7 @@ import type {
   CreateMemoryRequest, UpdateMemoryRequest, MemoryListResponse, MemoryDetailResponse,
   ForkSessionResponse,
   GitInspectionResponse,
+  DiagnosticsResponse,
   HealthResponse,
   ProjectListResponse,
   ProjectSummarySchema,
@@ -369,12 +370,23 @@ export class DesktopHttpClient {
   }
 
   // Settings, Permission Rules, Extensions & Trace
+  getDiagnostics(sessionId?: string | null): Promise<DiagnosticsResponse> {
+    const query = sessionId ? '?session_id=' + encodeURIComponent(sessionId) : '';
+    return this.request<DiagnosticsResponse>('GET', '/api/v1/diagnostics' + query);
+  }
+
   getSettings(): Promise<SettingsResponse> {
     return this.request<SettingsResponse>('GET', '/api/v1/settings');
   }
 
+  // Serialize preference changes across the palette, composer and settings page.
+  private settingsQueue = Promise.resolve();
   updateSettings(body: UpdateSettingsRequest): Promise<SettingsResponse> {
-    return this.request<SettingsResponse>('PATCH', '/api/v1/settings', { body });
+    const next = this.settingsQueue.then(() =>
+      this.request<SettingsResponse>('PATCH', '/api/v1/settings', { body }),
+    );
+    this.settingsQueue = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   addPermissionRule(body: CreatePermissionRuleRequest): Promise<SettingsResponse> {

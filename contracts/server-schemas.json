@@ -1302,6 +1302,310 @@
       "title": "CreateWorktreeRequest",
       "type": "object"
     },
+    "DiagnosticExtension": {
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "transport": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Transport"
+        }
+      },
+      "required": [
+        "name",
+        "enabled"
+      ],
+      "title": "DiagnosticExtension",
+      "type": "object"
+    },
+    "DiagnosticExtensions": {
+      "properties": {
+        "lsp_count": {
+          "title": "Lsp Count",
+          "type": "integer"
+        },
+        "lsp_servers": {
+          "items": {
+            "$ref": "#/$defs/DiagnosticExtension"
+          },
+          "title": "Lsp Servers",
+          "type": "array"
+        },
+        "mcp_count": {
+          "title": "Mcp Count",
+          "type": "integer"
+        },
+        "mcp_servers": {
+          "items": {
+            "$ref": "#/$defs/DiagnosticExtension"
+          },
+          "title": "Mcp Servers",
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Skills",
+          "type": "array"
+        },
+        "skills_count": {
+          "title": "Skills Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "skills_count",
+        "skills",
+        "mcp_count",
+        "mcp_servers",
+        "lsp_count",
+        "lsp_servers"
+      ],
+      "title": "DiagnosticExtensions",
+      "type": "object"
+    },
+    "DiagnosticGit": {
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch"
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Head Sha"
+        },
+        "is_repository": {
+          "default": false,
+          "title": "Is Repository",
+          "type": "boolean"
+        }
+      },
+      "title": "DiagnosticGit",
+      "type": "object"
+    },
+    "DiagnosticProvider": {
+      "properties": {
+        "base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Base Url"
+        },
+        "has_api_key": {
+          "title": "Has Api Key",
+          "type": "boolean"
+        },
+        "is_active": {
+          "title": "Is Active",
+          "type": "boolean"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "protocol": {
+          "title": "Protocol",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "protocol",
+        "model",
+        "base_url",
+        "has_api_key",
+        "is_active"
+      ],
+      "title": "DiagnosticProvider",
+      "type": "object"
+    },
+    "DiagnosticSandbox": {
+      "properties": {
+        "enabled": {
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        },
+        "restricts_child_network": {
+          "title": "Restricts Child Network",
+          "type": "boolean"
+        },
+        "workspace_writable": {
+          "title": "Workspace Writable",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "profile",
+        "enabled",
+        "workspace_writable",
+        "restricts_child_network"
+      ],
+      "title": "DiagnosticSandbox",
+      "type": "object"
+    },
+    "DiagnosticTrace": {
+      "properties": {
+        "dropped_records": {
+          "title": "Dropped Records",
+          "type": "integer"
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Duration Ms"
+        },
+        "model_steps": {
+          "title": "Model Steps",
+          "type": "integer"
+        },
+        "retries": {
+          "title": "Retries",
+          "type": "integer"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "tool_calls": {
+          "title": "Tool Calls",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "duration_ms",
+        "model_steps",
+        "tool_calls",
+        "retries",
+        "dropped_records"
+      ],
+      "title": "DiagnosticTrace",
+      "type": "object"
+    },
+    "DiagnosticsResponse": {
+      "properties": {
+        "app_version": {
+          "title": "App Version",
+          "type": "string"
+        },
+        "extensions": {
+          "$ref": "#/$defs/DiagnosticExtensions"
+        },
+        "generated_at": {
+          "title": "Generated At",
+          "type": "string"
+        },
+        "git": {
+          "$ref": "#/$defs/DiagnosticGit"
+        },
+        "platform": {
+          "title": "Platform",
+          "type": "string"
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/DiagnosticProvider"
+          },
+          "title": "Providers",
+          "type": "array"
+        },
+        "python_version": {
+          "title": "Python Version",
+          "type": "string"
+        },
+        "running_terminals_count": {
+          "title": "Running Terminals Count",
+          "type": "integer"
+        },
+        "sandbox": {
+          "$ref": "#/$defs/DiagnosticSandbox"
+        },
+        "session_trace_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiagnosticTrace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "workspace": {
+          "title": "Workspace",
+          "type": "string"
+        },
+        "worktrees_count": {
+          "title": "Worktrees Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "generated_at",
+        "app_version",
+        "python_version",
+        "platform",
+        "workspace",
+        "git",
+        "sandbox",
+        "providers",
+        "extensions",
+        "worktrees_count",
+        "running_terminals_count"
+      ],
+      "title": "DiagnosticsResponse",
+      "type": "object"
+    },
     "ErrorEventPayload": {
       "properties": {
         "code": {
@@ -6178,6 +6482,13 @@
     "CreateSkillRequest",
     "CreateTerminalRequest",
     "CreateWorktreeRequest",
+    "DiagnosticExtension",
+    "DiagnosticExtensions",
+    "DiagnosticGit",
+    "DiagnosticProvider",
+    "DiagnosticSandbox",
+    "DiagnosticTrace",
+    "DiagnosticsResponse",
     "ErrorEventPayload",
     "ErrorResponse",
     "ExtensionsResponse",
@@ -6367,6 +6678,27 @@
     },
     "CreateWorktreeRequest": {
       "$ref": "#/$defs/CreateWorktreeRequest"
+    },
+    "DiagnosticExtension": {
+      "$ref": "#/$defs/DiagnosticExtension"
+    },
+    "DiagnosticExtensions": {
+      "$ref": "#/$defs/DiagnosticExtensions"
+    },
+    "DiagnosticGit": {
+      "$ref": "#/$defs/DiagnosticGit"
+    },
+    "DiagnosticProvider": {
+      "$ref": "#/$defs/DiagnosticProvider"
+    },
+    "DiagnosticSandbox": {
+      "$ref": "#/$defs/DiagnosticSandbox"
+    },
+    "DiagnosticTrace": {
+      "$ref": "#/$defs/DiagnosticTrace"
+    },
+    "DiagnosticsResponse": {
+      "$ref": "#/$defs/DiagnosticsResponse"
     },
     "ErrorEventPayload": {
       "$ref": "#/$defs/ErrorEventPayload"

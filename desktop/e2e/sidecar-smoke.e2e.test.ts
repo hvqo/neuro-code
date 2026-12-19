@@ -279,6 +279,11 @@ it('serves public health and requires the stdin bearer token for workspace metad
   const url = http.baseUrl + '/api/v1/workspace';
   expect((await fetch(url)).status).toBe(401);
   expect((await fetch(url, { headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
+  const diagnostics = await http.getDiagnostics();
+  expect(await realpath(diagnostics.workspace)).toBe(await realpath(workspace));
+  expect(diagnostics.providers.some((p) => p.has_api_key)).toBe(true);
+  expect(JSON.stringify(diagnostics)).not.toContain(mockKey);
+  expect(JSON.stringify(diagnostics)).not.toContain(token);
   const metadata = await http.getWorkspace();
   expect(await realpath(metadata.workspace)).toBe(await realpath(workspace));
   expect(metadata.interaction_mode).toBe('normal');

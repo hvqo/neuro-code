@@ -11,6 +11,7 @@ from neuro_code.interfaces.server.routes.common import (
     get_runtime,
     json_model_response,
 )
+from neuro_code.interfaces.server.routes.diagnostics import diagnostics_handler
 from neuro_code.interfaces.server.schemas import (
     GitBranchSummary,
     HealthResponse,
@@ -77,6 +78,7 @@ async def workspace_metadata_handler(request: web.Request) -> web.Response:
 
 def register_health_routes(app: web.Application) -> None:
     app.router.add_get(f"{API_PREFIX}/health", health_handler)
+    app.router.add_get(f"{API_PREFIX}/diagnostics", diagnostics_handler)
     app.router.add_get(f"{API_PREFIX}/workspace", workspace_metadata_handler)
 
 
