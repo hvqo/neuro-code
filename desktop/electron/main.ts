@@ -10,6 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BrowserWindow, app, net, protocol, shell } from 'electron';
 import { isSafeExternalUrl, registerIpcHandlers } from './ipc';
+import { WorkspaceHistory } from './native';
 import { PythonServerSidecar } from './sidecar';
 
 protocol.registerSchemesAsPrivileged([
@@ -124,8 +125,13 @@ async function bootstrap(): Promise<void> {
     app.dock?.setIcon(devIcon);
   }
   registerAppProtocol();
-  registerIpcHandlers(() => mainWindow, sidecar);
-  await sidecar.start();
+  if (process.platform === 'win32') app.setAppUserModelId('NeuroCode.Desktop');
+  const history = new WorkspaceHistory(
+    path.join(app.getPath('userData'), 'workspace-history.json'),
+  );
+  const connection = await sidecar.start();
+  await history.init(connection.workspace);
+  registerIpcHandlers(() => mainWindow, sidecar, history);
   mainWindow = createMainWindow();
 
   app.on('activate', () => {

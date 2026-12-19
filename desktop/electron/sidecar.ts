@@ -36,6 +36,7 @@ export class PythonServerSidecar {
   private readonly repoRoot: string;
   private readonly startupTimeoutMs: number;
   private stopping = false;
+  private pending: PythonServerSidecar | null = null;
 
   constructor(options: SidecarOptions) {
     this.workspace = path.resolve(options.workspace);
@@ -106,12 +107,39 @@ export class PythonServerSidecar {
   }
 
   async restart(newWorkspace: string): Promise<DesktopServerConnection> {
-    await this.stop();
-    this.workspace = path.resolve(newWorkspace);
-    return this.start();
+    // Keep the current workspace and credentials alive until the new handshake succeeds.
+    const next = new PythonServerSidecar({
+      workspace: newWorkspace,
+      sandbox: this.sandbox,
+      repoRoot: this.repoRoot,
+      startupTimeoutMs: this.startupTimeoutMs,
+    });
+    this.pending = next;
+    try {
+      const connection = await next.start();
+      if (this.pending !== next) throw new Error('Workspace switch cancelled');
+      await this.stopChild();
+      if (this.pending !== next) throw new Error('Workspace switch cancelled');
+      this.stopping = false;
+      this.workspace = next.workspace;
+      this.child = next.child;
+      this.connection = connection;
+      return connection;
+    } catch (error) {
+      await next.stop();
+      throw error;
+    } finally {
+      this.pending = null;
+    }
   }
 
   async stop(): Promise<void> {
+    const pending = this.pending;
+    this.pending = null;
+    await Promise.all([pending?.stop(), this.stopChild()]);
+  }
+
+  private async stopChild(): Promise<void> {
     if (this.stopping) {
       return;
     }

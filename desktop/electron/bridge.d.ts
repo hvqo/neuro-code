@@ -24,7 +24,28 @@ export interface DesktopWindowControls {
   isMaximized: () => Promise<boolean>;
 }
 
+export type Editor = 'vscode' | 'cursor' | 'pycharm' | 'system';
+export interface EditorOptions {
+  path: string;
+  line?: number;
+  editor: Editor;
+}
+export type OpenResult =
+  { ok: true } | { ok: false; code: 'editor_missing' | 'open_failed' | 'invalid_path' };
+export interface NotificationPayload {
+  title: string;
+  body: string;
+  sessionId?: string;
+}
+
 export interface NeuroDesktopBridge {
+  openInEditor: (options: EditorOptions) => Promise<OpenResult>;
+  revealInFileManager: (targetPath: string) => Promise<OpenResult>;
+  workspaceInstructions: (root: string) => Promise<string[]>;
+  switchWorkspace: (root: string) => Promise<DesktopServerConnection>;
+  forgetWorkspace: (root: string) => Promise<void>;
+  notifyUser: (payload: NotificationPayload) => Promise<void>;
+  onNotificationClick: (callback: (sessionId: string) => void) => () => void;
   getPathForFile: (file: File) => string;
   platform: NodeJS.Platform;
   getServerConnection: () => Promise<DesktopServerConnection>;
