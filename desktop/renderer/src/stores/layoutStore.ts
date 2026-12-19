@@ -265,12 +265,41 @@ export function applyFontScaleToDocument(scale: DesktopFontScale): void {
   document.documentElement.dataset.fontScale = scale;
 }
 
-export function mapBackendThemeToMode(backendTheme: string | undefined): DesktopThemeMode {
-  if (!backendTheme) return 'light';
-  if (backendTheme === 'system') return 'system';
-  if (backendTheme === 'dark' || backendTheme === 'graphite') return 'dark';
-  if (backendTheme === 'light' || backendTheme === 'porcelain') return 'light';
-  return 'dark';
+export const backendThemes = { light: 'porcelain', dark: 'graphite', system: 'system' } as const;
+
+export function mapBackendThemeToMode(theme: string): DesktopThemeMode | undefined {
+  switch (theme) {
+    case 'light':
+    case 'porcelain':
+      return 'light';
+    case 'system':
+      return 'system';
+    // Named CLI palettes project to desktop dark without rewriting the backend.
+    case 'dark':
+    case 'graphite':
+    case 'tokyonight':
+    case 'everforest':
+    case 'ayu':
+    case 'catppuccin':
+    case 'catppuccin-macchiato':
+    case 'gruvbox':
+    case 'kanagawa':
+    case 'nord':
+    case 'matrix':
+    case 'one-dark':
+      return 'dark';
+    default:
+      return undefined;
+  }
+}
+
+function panelOpen(key: string, fallback: boolean) {
+  try {
+    const value = localStorage.getItem(key);
+    return value === 'true' || (value !== 'false' && fallback);
+  } catch {
+    return fallback;
+  }
 }
 
 function readNativePrefs() {
@@ -410,9 +439,9 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
   language: initialLanguage,
   activeView: 'workspace',
   settingsSection: 'general',
-  sidebarOpen: true,
+  sidebarOpen: panelOpen('neuro-sidebar-open', true),
   sidebarWidth: initialSidebarWidth,
-  workbenchOpen: false,
+  workbenchOpen: panelOpen('neuro-workbench-open', false),
   workbenchWidth: initialWorkbenchWidth,
   workbenchTab: 'diff',
   showCheckpoints: false,
@@ -678,3 +707,14 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
   openIntegration: (tab) =>
     set({ activeView: 'settings', settingsSection: 'integrations', integrationTab: tab }),
 }));
+
+useLayoutStore.subscribe((next, previous) => {
+  try {
+    if (next.sidebarOpen !== previous.sidebarOpen)
+      localStorage.setItem('neuro-sidebar-open', String(next.sidebarOpen));
+    if (next.workbenchOpen !== previous.workbenchOpen)
+      localStorage.setItem('neuro-workbench-open', String(next.workbenchOpen));
+  } catch {
+    /* Layout remains usable when storage is disabled. */
+  }
+});

@@ -6,7 +6,7 @@ import { useServer } from './ServerContext';
 import type { Editor } from '../../../electron/bridge';
 
 export function useSwitchWorkspace() {
-  const { connection, setConnection } = useServer();
+  const { connection, switchWorkspace } = useServer();
   const t = useT();
   return async (root?: string) => {
     const bridge = window.neuroDesktop;
@@ -20,11 +20,12 @@ export function useSwitchWorkspace() {
       return;
     }
     try {
-      const next = root
-        ? await bridge.switchWorkspace(root)
-        : (await bridge.selectWorkspaceDirectory()).connection;
+      const next = await switchWorkspace(async () =>
+        root
+          ? await bridge.switchWorkspace(root)
+          : (await bridge.selectWorkspaceDirectory()).connection,
+      );
       if (!next) return;
-      setConnection(next);
       notifySuccess(t('native.switched'), next.workspace);
     } catch {
       notifyError(t('native.workspaceFailed'), root);

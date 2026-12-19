@@ -5,7 +5,7 @@ import { useServer } from '../../app/ServerContext';
 import { useSwitchWorkspace } from '../../app/native';
 import { Dialog } from '../../design-system/primitives';
 import { useT, translate, type TranslationKey } from '../../i18n';
-import { useLayoutStore } from '../../stores/layoutStore';
+import { backendThemes, useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
 import { useStreamStore } from '../../stores/streamStore';
 import { notifyError, notifyInfo } from '../../stores/toastStore';
@@ -99,10 +99,10 @@ function Palette() {
   };
   const update = async (patch: UpdateSettingsRequest) => {
     if (!client) return;
+    await cache.cancelQueries({queryKey:queryKeys.settings});
     const settings = await client.updateSettings(patch);
     cache.setQueryData(queryKeys.settings, settings);
     void cache.invalidateQueries({ queryKey: queryKeys.workspace });
-    if (patch.theme) layout.setThemeMode(patch.theme as 'system' | 'dark' | 'light');
   };
   add('nav.newConversation', () => layout.selectSession(null));
   if (client) {
@@ -167,7 +167,7 @@ function Palette() {
   for (const theme of ['light', 'dark', 'system'] as const)
     add(
       ('settings.appearance.' + theme) as TranslationKey,
-      () => update({ theme }),
+      () => update({ theme: backendThemes[theme] }),
       'palette.theme',
     );
   for (const section of ['general', 'appearance', 'providers', 'tools', 'integrations'] as const)

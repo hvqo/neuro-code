@@ -1,4 +1,5 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { flushSync } from 'react-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createContext,
   useCallback,
@@ -10,11 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { DesktopServerConnection } from '../../../electron/bridge';
-import {
-  mapBackendThemeToMode,
-  useLayoutStore,
-  type DesktopFontScale,
-} from '../stores/layoutStore';
+import { mapBackendThemeToMode, useLayoutStore } from '../stores/layoutStore';
 import { translate, type TranslationKey } from '../i18n';
 import { queryKeys } from '../stores/queryClient';
 import { useStreamStore, type PendingAttachment } from '../stores/streamStore';
@@ -61,7 +58,10 @@ export interface ServerContextValue {
   client: DesktopHttpClient | null;
   connectionState: BackendConnectionState;
   bootError: string | null;
-  setConnection: (next: DesktopServerConnection) => void;
+  isSwitchingWorkspace: boolean;
+  switchWorkspace: (
+    select: () => Promise<DesktopServerConnection | null | undefined>,
+  ) => Promise<DesktopServerConnection | undefined>;
   retryConnection: () => Promise<void>;
   sendPrompt: (
     sessionId: string,
@@ -104,7 +104,9 @@ export function ServerProvider({
   );
   const [bootError, setBootError] = useState<string | null>(null);
   const socketsRef = useRef<Map<string, SessionSocketClient>>(new Map());
-  const hydratedSettingsRef = useRef(false);
+  const switching = useRef(false);
+  const [isSwitchingWorkspace, setSwitching] = useState(false);
+  const generation = useRef(0);
 
   useEffect(() => {
     if (connection?.workspace) useLayoutStore.getState().rememberWorkspace(connection.workspace);
@@ -128,6 +130,8 @@ export function ServerProvider({
   }, []);
 
   const connectAndVerify = useCallback(async () => {
+    if (switching.current) return;
+    const attempt = ++generation.current;
     setBackendState('connecting');
     setBootError(null);
     try {
@@ -139,10 +143,12 @@ export function ServerProvider({
           token: conn.token,
         });
       await probeClient.getHealth();
+      if (generation.current !== attempt) return;
       setConnectionState(conn);
       setBackendState('connected');
       void queryClient.invalidateQueries();
     } catch (error: unknown) {
+      if (generation.current !== attempt) return;
       const msg = error instanceof Error ? error.message : 'Failed to connect to local server';
       setBootError(msg);
       setBackendState('error');
@@ -155,10 +161,11 @@ export function ServerProvider({
   }, [initialConnection, connectAndVerify]);
 
   const closeAllSockets = useCallback(() => {
-    for (const sock of socketsRef.current.values()) {
+    const previous = socketsRef.current;
+    socketsRef.current = new Map();
+    for (const sock of previous.values()) {
       sock.close();
     }
-    socketsRef.current.clear();
   }, []);
 
   useEffect(() => closeAllSockets, [closeAllSockets]);
@@ -175,12 +182,12 @@ export function ServerProvider({
         historyIndex: 0,
         restoredPrompt: undefined,
         searchOpen: false,
+        collapsedProjects: {},
+        showCheckpoints: false,
       });
-      hydratedSettingsRef.current = false;
       setConnectionState(next);
       setBackendState('connected');
       setBootError(null);
-      void queryClient.invalidateQueries();
     },
     [closeAllSockets, queryClient],
   );
@@ -194,36 +201,9 @@ export function ServerProvider({
     });
   }, [connection, httpClientOverride]);
 
-  // Hydrate persisted language, theme, and font scale from backend once connected.
-  useEffect(() => {
-    if (!client || connectionState !== 'connected' || hydratedSettingsRef.current) return;
-    hydratedSettingsRef.current = true;
-    client
-      .getSettings()
-      .then((settings) => {
-        const layout = useLayoutStore.getState();
-        if (settings.language === 'en' || settings.language === 'zh-CN') {
-          layout.setLanguage(settings.language);
-        }
-        if (
-          settings.font_scale === 'standard' ||
-          settings.font_scale === 'comfortable' ||
-          settings.font_scale === 'large'
-        ) {
-          layout.setFontScale(settings.font_scale as DesktopFontScale);
-        }
-        layout.setThemeMode(mapBackendThemeToMode(settings.theme));
-        queryClient.setQueryData(queryKeys.settings, settings);
-      })
-      .catch((error: unknown) => {
-        hydratedSettingsRef.current = false;
-        notifyError('Failed to load workspace settings', error);
-      });
-  }, [client, connectionState, queryClient]);
-
   const ensureSessionSocket = useCallback(
     (sessionId: string): SessionSocketClient | null => {
-      if (!connection) return null;
+      if (!connection || switching.current) return null;
       const existing = socketsRef.current.get(sessionId);
       if (existing) return existing;
 
@@ -233,6 +213,7 @@ export function ServerProvider({
         token: connection.token,
         sessionId,
         onStatusChange: (status) => {
+          if (socketsRef.current.get(sessionId) !== socket) return;
           useStreamStore.getState().setConnectionStatus(sessionId, status);
           if (status === 'disconnected' || status === 'reconnecting') {
             useStreamStore.getState().resetOnDisconnect(sessionId);
@@ -313,6 +294,31 @@ export function ServerProvider({
       return socket;
     },
     [connection, queryClient],
+  );
+
+  const switchWorkspace = useCallback<ServerContextValue['switchWorkspace']>(
+    async (select) => {
+      if (switching.current) return;
+      switching.current = true;
+      generation.current++;
+      const previous = [...socketsRef.current.keys()];
+      closeAllSockets();
+      // Commit terminal cleanup before Electron can retire the old process.
+      flushSync(() => setSwitching(true));
+      let changed = false;
+      try {
+        const next = await select();
+        if (!next) return;
+        flushSync(() => setConnection(next));
+        changed = true;
+        return next;
+      } finally {
+        switching.current = false;
+        setSwitching(false);
+        if (!changed) for (const id of previous) ensureSessionSocket(id);
+      }
+    },
+    [closeAllSockets, ensureSessionSocket, setConnection],
   );
 
   const sendPrompt = useCallback(
@@ -422,7 +428,8 @@ export function ServerProvider({
       client,
       connectionState,
       bootError,
-      setConnection,
+      switchWorkspace,
+      isSwitchingWorkspace,
       retryConnection: connectAndVerify,
       sendPrompt,
       cancelTurn,
@@ -435,7 +442,8 @@ export function ServerProvider({
       client,
       connectionState,
       bootError,
-      setConnection,
+      switchWorkspace,
+      isSwitchingWorkspace,
       connectAndVerify,
       sendPrompt,
       cancelTurn,
@@ -447,6 +455,7 @@ export function ServerProvider({
 
   return (
     <ServerContext.Provider key={connection?.baseUrl} value={value}>
+      {client && connectionState === 'connected' && <SyncPreferences client={client} />}
       {children}
     </ServerContext.Provider>
   );
@@ -458,4 +467,22 @@ export function useServer(): ServerContextValue {
     throw new Error('useServer must be used inside ServerProvider');
   }
   return ctx;
+}
+
+// The same query receives startup, refetch and successful PATCH responses.
+function SyncPreferences({ client }: { client: DesktopHttpClient }) {
+  const { data, error } = useQuery({
+    queryKey: queryKeys.settings,
+    queryFn: () => client.getSettings(),
+    retry: false,
+  });
+  useEffect(() => {
+    const layout = useLayoutStore.getState();
+    if (error) notifyError(translate(layout.language, 'native.settingsFailed'));
+    if (!data) return;
+    if (data.language !== layout.language) layout.setLanguage(data.language);
+    const mode = mapBackendThemeToMode(data.theme);
+    if (mode && mode !== layout.themeMode) layout.setThemeMode(mode);
+  }, [data, error]);
+  return null;
 }

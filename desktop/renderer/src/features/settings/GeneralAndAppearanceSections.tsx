@@ -8,6 +8,7 @@ import {
   useLayoutStore,
   type DesktopFontScale,
   type DesktopLanguage,
+  backendThemes,
   type DesktopThemeMode,
 } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
@@ -40,7 +41,6 @@ export function GeneralSection({
   const editor = useLayoutStore((s) => s.defaultEditor);
   const notifications = useLayoutStore((s) => s.notifications);
   const language = useLayoutStore((s) => s.language);
-  const setLanguage = useLayoutStore((s) => s.setLanguage);
   const t = useT();
 
   const rawMode = settings?.interaction_mode ?? workspace?.interaction_mode ?? 'normal';
@@ -168,7 +168,6 @@ export function GeneralSection({
                 { value: 'zh-CN', label: '简体中文' },
               ]}
               onChange={(next) => {
-                setLanguage(next);
                 onUpdateSettings({ language: next });
               }}
             />
@@ -200,7 +199,6 @@ export function AppearanceSection({
   isSaving: boolean;
 }) {
   const themeMode = useLayoutStore((s) => s.themeMode);
-  const setThemeMode = useLayoutStore((s) => s.setThemeMode);
   const fontScale = useLayoutStore((s) => s.fontScale);
   const setFontScale = useLayoutStore((s) => s.setFontScale);
   const t = useT();
@@ -228,8 +226,7 @@ export function AppearanceSection({
                 { value: 'system', label: t('settings.appearance.system') },
               ]}
               onChange={(next) => {
-                setThemeMode(next);
-                onUpdateSettings({ theme: next });
+                onUpdateSettings({ theme: backendThemes[next] });
               }}
             />
           }
@@ -249,7 +246,6 @@ export function AppearanceSection({
               ]}
               onChange={(next) => {
                 setFontScale(next);
-                onUpdateSettings({ font_scale: next });
               }}
             />
           }
@@ -288,6 +284,7 @@ export function useSettingsMutation() {
   return useMutation({
     mutationFn: async (patch: UpdateSettingsRequest) => {
       if (!client) throw new Error('Server unavailable');
+      await queryClient.cancelQueries({ queryKey: queryKeys.settings });
       return client.updateSettings(patch);
     },
     onSuccess: (updated) => {

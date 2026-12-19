@@ -497,6 +497,13 @@ const EN = {
   'settings.integrations.lspEmpty': 'No LSP servers configured in config.toml.',
 
   // Settings — Data & Sessions
+  'native.switching': 'Switching workspace…',
+  'native.settingsFailed': 'Failed to load workspace settings',
+  'diagnostics.title': 'Export Diagnostics',
+  'diagnostics.description': 'Save a redacted JSON report with environment details, workspace path and recent server logs. Review before sharing.',
+  'diagnostics.export': 'Export JSON report',
+  'diagnostics.saved': 'Diagnostics exported',
+  'diagnostics.failed': 'Could not export diagnostics. Check the save location and server connection.',
   'settings.data.title': 'Data & Sessions',
   'settings.data.subtitle': 'Local persistence directory, project memory, and session maintenance.',
   'settings.data.stateDir': 'Local SQLite & State Directory',
@@ -1001,6 +1008,13 @@ const ZH_CN: Record<TranslationKey, string> = {
   'settings.integrations.lspTitle': '语言服务器 (LSP)',
   'settings.integrations.lspEmpty': '当前 config.toml 中尚未配置 LSP 服务器。',
 
+  'native.switching': '正在切换工作区…',
+  'native.settingsFailed': '无法读取工作区设置',
+  'diagnostics.title': '导出诊断包',
+  'diagnostics.description': '保存脱敏的环境信息、工作区路径和近期服务日志。分享前请检查 JSON 内容。',
+  'diagnostics.export': '导出 JSON 诊断包',
+  'diagnostics.saved': '诊断包已导出',
+  'diagnostics.failed': '诊断包导出失败，请检查保存位置和服务连接。',
   'settings.data.title': '数据与会话',
   'settings.data.subtitle': '查看本地 SQLite 状态目录、项目记忆开关与当前会话维护入口。',
   'settings.data.stateDir': '本地状态与 SQLite 目录',
