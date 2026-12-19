@@ -14,6 +14,7 @@ import { Button, Tooltip } from '../design-system/primitives';
 import { useT } from '../i18n';
 import { useLayoutStore } from '../stores/layoutStore';
 import { queryKeys } from '../stores/queryClient';
+import { WorkspaceMenu, SummaryMenu } from './WorkspaceMenus';
 import { useServer } from './ServerContext';
 
 function workspaceBasename(workspace: string): string {
@@ -67,8 +68,7 @@ export function TitleBar() {
   const workspaceName = workspaceQuery.data?.workspace
     ? workspaceBasename(workspaceQuery.data.workspace)
     : null;
-  const sessionTitle =
-    activeSession?.title?.trim() || activeSession?.snippet?.trim() || null;
+  const sessionTitle = activeSession?.title?.trim() || activeSession?.snippet?.trim() || null;
 
   const isMac = connection?.platform === 'darwin';
   const isElectronNonMac = Boolean(window.neuroDesktop) && !isMac;
@@ -77,9 +77,7 @@ export function TitleBar() {
     <header className="drag-region flex h-[42px] shrink-0 items-center select-none">
       {/* Left navigation cluster aligned cleanly with the sidebar column */}
       <div
-        className={`flex shrink-0 items-center justify-between px-3 ${
-          isMac ? 'pl-[76px]' : ''
-        }`}
+        className={`flex shrink-0 items-center justify-between px-3 ${isMac ? 'pl-[76px]' : ''}`}
         style={sidebarOpen ? { width: `${sidebarWidth}px` } : undefined}
       >
         <div className="no-drag flex min-w-0 items-center gap-1">
@@ -130,11 +128,11 @@ export function TitleBar() {
         </div>
 
         <div className="no-drag shrink-0">
-          <Tooltip content={`${t('nav.search')} (${isMac ? '⌘K' : 'Ctrl+K'})`}>
+          <Tooltip content={`${t('palette.title')} (${isMac ? '⌘K' : 'Ctrl+K'})`}>
             <Button
               variant="icon"
               size="sm"
-              aria-label={t('nav.search')}
+              aria-label={t('palette.title')}
               onClick={() => setSearchOpen(true)}
             >
               <Search className="h-4 w-4" />
@@ -146,11 +144,7 @@ export function TitleBar() {
       {/* Center breadcrumb + right controls */}
       <div className="flex min-w-0 flex-1 items-center justify-between px-4">
         <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
-          {workspaceName ? (
-            <span className="truncate font-medium" style={{ color: 'var(--text-secondary)' }}>
-              {workspaceName}
-            </span>
-          ) : null}
+          {workspaceName ? <WorkspaceMenu name={workspaceName} /> : null}
           {workspaceName && sessionTitle ? (
             <span style={{ color: 'var(--text-muted)' }}>/</span>
           ) : null}
@@ -162,6 +156,7 @@ export function TitleBar() {
         </div>
 
         <div className="no-drag flex shrink-0 items-center gap-1">
+          <SummaryMenu workspace={workspaceQuery.data} />
           <Tooltip content={t('nav.toggleWorkbench')}>
             <Button
               variant="icon"

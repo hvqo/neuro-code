@@ -52,6 +52,67 @@ class ServerReadyEvent(_ResponseModel):
 # ---------------------------------------------------------------------------
 
 
+class DiagnosticGit(_ResponseModel):
+    is_repository: bool = False
+    branch: str | None = None
+    head_sha: str | None = None
+
+
+class DiagnosticSandbox(_ResponseModel):
+    profile: str
+    enabled: bool
+    workspace_writable: bool
+    restricts_child_network: bool
+
+
+class DiagnosticProvider(_ResponseModel):
+    name: str
+    protocol: str
+    model: str
+    base_url: str | None
+    has_api_key: bool
+    is_active: bool
+
+
+class DiagnosticExtension(_ResponseModel):
+    name: str
+    enabled: bool
+    transport: str | None = None
+
+
+class DiagnosticExtensions(_ResponseModel):
+    skills_count: int
+    skills: list[str]
+    mcp_count: int
+    mcp_servers: list[DiagnosticExtension]
+    lsp_count: int
+    lsp_servers: list[DiagnosticExtension]
+
+
+class DiagnosticTrace(_ResponseModel):
+    status: str
+    duration_ms: float | None
+    model_steps: int
+    tool_calls: int
+    retries: int
+    dropped_records: int
+
+
+class DiagnosticsResponse(_ResponseModel):
+    generated_at: str
+    app_version: str
+    python_version: str
+    platform: str
+    workspace: str
+    git: DiagnosticGit
+    sandbox: DiagnosticSandbox
+    providers: list[DiagnosticProvider]
+    extensions: DiagnosticExtensions
+    worktrees_count: int
+    running_terminals_count: int
+    session_trace_summary: DiagnosticTrace | None = None
+
+
 class HealthResponse(_ResponseModel):
     """Minimal unauthenticated liveness payload."""
 
@@ -196,7 +257,17 @@ class SessionToolCallSchema(_ResponseModel):
     is_error: bool = False
 
 
+class SessionMessageAttachmentSchema(_ResponseModel):
+    attachment_id: str
+    filename: str
+    mime_type: str
+    kind: Literal["image", "file"]
+    size_bytes: int
+    available: bool
+
+
 class SessionMessageSchema(_ResponseModel):
+    attachments: list[SessionMessageAttachmentSchema] = Field(default_factory=list)
     role: str
     content: str
     name: str | None = None
@@ -807,7 +878,43 @@ def _default_approval_decisions() -> list[ApprovalDecisionKind]:
     return ["allow_once", "allow_session", "deny"]
 
 
+class WorkspaceFilesResponse(_ResponseModel):
+    files: list[str]
+
+
+class PromptCommandSchema(_ResponseModel):
+    name: str
+    source: Literal["workspace", "user"]
+    description: str
+    template: str
+
+
+class PromptCommandsResponse(_ResponseModel):
+    commands: list[PromptCommandSchema]
+
+
+class AttachmentUploadRequest(_StrictRequestModel):
+    filename: str = Field(min_length=1, max_length=255)
+    mime_type: Literal["image/png", "image/jpeg", "image/webp", "image/gif"]
+    data: str
+
+
+class AttachmentUploadResponse(_ResponseModel):
+    path: str
+    filename: str
+    mime_type: str
+    size_bytes: int
+
+
+class ApprovalScopeCandidateSchema(_ResponseModel):
+    id: str
+    label: str
+    kind: str
+    pattern: str
+
+
 class ApprovalRequestedPayload(_ResponseModel):
+    scope_candidates: list[ApprovalScopeCandidateSchema] = Field(default_factory=list)
     approval_id: str
     call_id: str
     tool_name: str
@@ -818,6 +925,7 @@ class ApprovalRequestedPayload(_ResponseModel):
 
 
 class ApprovalResolvedPayload(_ResponseModel):
+    scope: ApprovalScopeCandidateSchema | None = None
     approval_id: str
     call_id: str
     tool_name: str
@@ -911,6 +1019,7 @@ class ServerEventEnvelope(_ResponseModel):
 
 
 class PromptAttachmentSchema(_StrictRequestModel):
+    filename: str | None = Field(default=None, max_length=255)
     path: str = Field(min_length=1, max_length=4096)
 
 
@@ -925,6 +1034,7 @@ class CancelClientCommand(_StrictRequestModel):
 
 
 class ApprovalResponseCommand(_StrictRequestModel):
+    scope_candidate_id: str | None = Field(default=None, max_length=160)
     type: Literal["approval_response"] = "approval_response"
     approval_id: str = Field(min_length=1, max_length=128)
     decision: ApprovalDecisionKind
@@ -1111,6 +1221,13 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
     models: tuple[type[BaseModel], ...] = (
         ErrorResponse,
         ServerReadyEvent,
+        DiagnosticGit,
+        DiagnosticSandbox,
+        DiagnosticProvider,
+        DiagnosticExtension,
+        DiagnosticExtensions,
+        DiagnosticTrace,
+        DiagnosticsResponse,
         HealthResponse,
         GitBranchSummary,
         WorkspaceMetadataResponse,
@@ -1127,6 +1244,7 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         CreateSessionRequest,
         CreateSessionResponse,
         SessionToolCallSchema,
+        SessionMessageAttachmentSchema,
         SessionMessageSchema,
         PlanStepSchema,
         SessionPlanSchema,
@@ -1190,6 +1308,12 @@ def export_contract_models() -> dict[str, type[BaseModel]]:
         ToolProgressPayload,
         ToolCompletedPayload,
         ToolFailedPayload,
+        WorkspaceFilesResponse,
+        PromptCommandSchema,
+        PromptCommandsResponse,
+        AttachmentUploadRequest,
+        AttachmentUploadResponse,
+        ApprovalScopeCandidateSchema,
         ApprovalRequestedPayload,
         ApprovalResolvedPayload,
         UserInputOptionSchema,
@@ -1253,6 +1377,9 @@ __all__ = [
     "ApprovalRequestedPayload",
     "ApprovalResolvedPayload",
     "ApprovalResponseCommand",
+    "ApprovalScopeCandidateSchema",
+    "AttachmentUploadRequest",
+    "AttachmentUploadResponse",
     "BackgroundTaskListResponse",
     "BackgroundTaskSummary",
     "CancelClientCommand",
@@ -1273,6 +1400,13 @@ __all__ = [
     "CreateSessionResponse",
     "CreateSkillRequest",
     "CreateTerminalRequest",
+    "DiagnosticExtension",
+    "DiagnosticExtensions",
+    "DiagnosticGit",
+    "DiagnosticProvider",
+    "DiagnosticSandbox",
+    "DiagnosticTrace",
+    "DiagnosticsResponse",
     "ErrorEventPayload",
     "ErrorResponse",
     "ExtensionsResponse",
@@ -1299,6 +1433,8 @@ __all__ = [
     "ProjectSummarySchema",
     "PromptAttachmentSchema",
     "PromptClientCommand",
+    "PromptCommandSchema",
+    "PromptCommandsResponse",
     "ProviderCatalogResponse",
     "ProviderCatalogServiceSchema",
     "ProviderEndpointVariantSchema",
@@ -1318,6 +1454,7 @@ __all__ = [
     "SessionDiffFileSchema",
     "SessionDiffResponse",
     "SessionListResponse",
+    "SessionMessageAttachmentSchema",
     "SessionMessageSchema",
     "SessionPlanSchema",
     "SessionSummarySchema",
@@ -1375,6 +1512,7 @@ __all__ = [
     "UserInputResponseCommand",
     "WebFetchModeName",
     "WebSearchModeName",
+    "WorkspaceFilesResponse",
     "WorkspaceMetadataResponse",
     "WorkspaceUndoStatePayload",
     "export_contract_models",

@@ -69,6 +69,7 @@ async def session_ws_handler(request: web.Request) -> web.StreamResponse:
                     await controller.start_prompt(
                         command.text,
                         attachment_paths=[item.path for item in command.attachments],
+                        attachment_names=[item.filename for item in command.attachments],
                         reply_ws=ws,
                     )
                 elif isinstance(command, CancelClientCommand):
@@ -78,6 +79,7 @@ async def session_ws_handler(request: web.Request) -> web.StreamResponse:
                         command.approval_id,
                         command.decision,
                         reason=command.reason,
+                        scope_candidate_id=command.scope_candidate_id,
                     )
                     if not resolved:
                         await controller.send_to(

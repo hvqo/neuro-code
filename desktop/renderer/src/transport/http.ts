@@ -1,4 +1,8 @@
 import type {
+  AttachmentUploadRequest,
+  AttachmentUploadResponse,
+  WorkspaceFilesResponse,
+  PromptCommandsResponse,
   CompactSessionResponse,
   CreatePermissionRuleRequest,
   CreateProjectRequest,
@@ -17,6 +21,7 @@ import type {
   CreateMemoryRequest, UpdateMemoryRequest, MemoryListResponse, MemoryDetailResponse,
   ForkSessionResponse,
   GitInspectionResponse,
+  DiagnosticsResponse,
   HealthResponse,
   ProjectListResponse,
   ProjectSummarySchema,
@@ -245,6 +250,39 @@ export class DesktopHttpClient {
     );
   }
 
+  searchFiles(query: string, sessionId?: string) {
+    const params = new URLSearchParams({ q: query, limit: '50' });
+    if (sessionId) params.set('session_id', sessionId);
+    return this.request<WorkspaceFilesResponse>('GET', '/api/v1/workspace/files?' + params);
+  }
+
+  async getSessionAttachment(
+    sessionId: string,
+    attachmentId: string,
+    signal?: AbortSignal,
+  ): Promise<Blob> {
+    const path = `/api/v1/sessions/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachmentId)}`;
+    const response = await this.fetchImpl(this.baseUrl + path, {
+      signal,
+      redirect: 'error',
+      headers: { Authorization: `Bearer ${this.token}` },
+    });
+    const mime = response.headers.get('Content-Type') ?? '';
+    if (!response.ok || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(mime)) {
+      throw new DesktopApiError(response.status, 'attachment_unavailable', 'Image unavailable');
+    }
+    return response.blob();
+  }
+
+  getCommands(sessionId?: string) {
+    const suffix = sessionId ? '?session_id=' + encodeURIComponent(sessionId) : '';
+    return this.request<PromptCommandsResponse>('GET', '/api/v1/commands' + suffix);
+  }
+
+  uploadAttachment(body: AttachmentUploadRequest) {
+    return this.request<AttachmentUploadResponse>('POST', '/api/v1/attachments/upload', { body });
+  }
+
   compactSession(sessionId: string): Promise<CompactSessionResponse> {
     return this.request<CompactSessionResponse>(
       'POST',
@@ -332,12 +370,23 @@ export class DesktopHttpClient {
   }
 
   // Settings, Permission Rules, Extensions & Trace
+  getDiagnostics(sessionId?: string | null): Promise<DiagnosticsResponse> {
+    const query = sessionId ? '?session_id=' + encodeURIComponent(sessionId) : '';
+    return this.request<DiagnosticsResponse>('GET', '/api/v1/diagnostics' + query);
+  }
+
   getSettings(): Promise<SettingsResponse> {
     return this.request<SettingsResponse>('GET', '/api/v1/settings');
   }
 
+  // Serialize preference changes across the palette, composer and settings page.
+  private settingsQueue = Promise.resolve();
   updateSettings(body: UpdateSettingsRequest): Promise<SettingsResponse> {
-    return this.request<SettingsResponse>('PATCH', '/api/v1/settings', { body });
+    const next = this.settingsQueue.then(() =>
+      this.request<SettingsResponse>('PATCH', '/api/v1/settings', { body }),
+    );
+    this.settingsQueue = next.then(() => undefined, () => undefined);
+    return next;
   }
 
   addPermissionRule(body: CreatePermissionRuleRequest): Promise<SettingsResponse> {

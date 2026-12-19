@@ -19,7 +19,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
-from neuro_code.domain.conversation.messages import ContentPart, ContentPartKind
+from neuro_code.domain.conversation.messages import AttachmentInfo, ContentPart, ContentPartKind
 from neuro_code.domain.execution.tasks import TurnSource
 from neuro_code.domain.execution.verification_requirements import (
     VerificationRequirementsSnapshot,
@@ -99,12 +99,12 @@ def _content_part_from_dict(value: object) -> ContentPart:
         text = value.get("text")
         if not isinstance(text, str):
             raise ValueError("turn input text part is invalid")
-        return ContentPart.from_text(text)
+        return ContentPart.from_text(text, attachment=AttachmentInfo.parse(value.get("attachment")))
     if kind is ContentPartKind.IMAGE:
         url = value.get("url")
         if not isinstance(url, str):
             raise ValueError("turn input image part is invalid")
-        return ContentPart.from_image(url)
+        return ContentPart.from_image(url, attachment=AttachmentInfo.parse(value.get("attachment")))
     data = value.get("data")
     mime_type = value.get("mime_type")
     if not isinstance(data, str) or not isinstance(mime_type, str):

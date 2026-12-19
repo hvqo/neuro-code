@@ -11,7 +11,7 @@ export function ToastViewport() {
     <div
       aria-live="polite"
       aria-label="Notifications"
-      className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-[60] flex w-[360px] max-w-[calc(100vw-2rem)] flex-col gap-2"
+      className="pointer-events-none fixed top-14 left-1/2 -translate-x-1/2 z-[60] flex w-[360px] max-w-[clamp(180px,calc(100vw-688px),360px)] flex-col gap-2"
     >
       {items.map((toast) => {
         const Icon =

@@ -25,6 +25,10 @@ import {
   PopoverRoot,
   PopoverTrigger,
 } from '../../design-system/primitives';
+import type { DesktopHttpClient } from '../../transport/http';
+import type { PendingAttachment } from '../../stores/streamStore';
+import { useDraft, localFile, useFileInput } from './useDraft';
+import { useSuggestions } from './Suggestions';
 import { useT } from '../../i18n';
 import { unavailableLabel } from '../worktrees';
 import { notifyError } from '../../stores/toastStore';
@@ -39,6 +43,11 @@ import type {
 import { workspaceBasename } from '../sidebar/relativeTime';
 
 export interface ComposerProps {
+  client?: DesktopHttpClient | null;
+  sessionId?: string | null;
+  workspaceKey?: string;
+  onUndo?: () => void;
+  onStart?: (mode: 'local' | 'worktree' | 'fork') => void;
   workspace: WorkspaceMetadataResponse | null;
   session?: SessionSummarySchema;
   canChooseEnvironment?: boolean;
@@ -51,8 +60,8 @@ export interface ComposerProps {
   contextUsage: ContextUsageSchema | null;
   isStreaming: boolean;
   isCompacting: boolean;
-  draftSeed?: { id: number; text: string } | null;
-  onSend: (text: string, attachmentPaths: string[]) => void;
+  draftSeed?: { id: number; text: string; edit?: boolean } | null;
+  onSend: (text: string, attachments: PendingAttachment[]) => void | Promise<boolean>;
   onCancel: () => void;
   onSelectWorkspace: () => void;
   onSwitchProvider: (profile: string) => void;
@@ -91,7 +100,21 @@ function formatCompactTokens(tokens: number): string {
   return `${tokens}`;
 }
 
-export function Composer({
+export function Composer(props: ComposerProps) {
+  const id = props.sessionId ?? props.session?.id;
+  const key = JSON.stringify([
+    props.workspaceKey ?? props.workspace?.workspace ?? '',
+    id ?? '__new__',
+  ]);
+  return <DraftComposer key={key} {...props} sessionId={id} storageId={key} />;
+}
+
+function DraftComposer({
+  client,
+  sessionId,
+  storageId,
+  onStart,
+  onUndo,
   workspace,
   session,
   canChooseEnvironment = !session,
@@ -112,16 +135,24 @@ export function Composer({
   onUpdateSettings,
   onCompact,
   onOpenProviderSettings,
-}: ComposerProps) {
+}: ComposerProps & { storageId: string }) {
   const t = useT();
-  const [text, setText] = useState('');
-  const [attachments, setAttachments] = useState<string[]>([]);
+  const { text, setText, attachments, setAttachments, clear } = useDraft(storageId);
+  const media = useFileInput(client, (items) =>
+    setAttachments((prev) => [...new Map([...prev, ...items].map((a) => [a.path, a])).values()]),
+  );
+  const [submitting, setSubmitting] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
   const [attachPath, setAttachPath] = useState('');
+  const fileInput = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     if (draftSeed?.text) {
+      if (draftSeed.edit) {
+        if ((text || attachments.length) && !window.confirm(t('composer.replace'))) return;
+        setAttachments([]);
+      }
       setText(draftSeed.text);
       textareaRef.current?.focus();
     }
@@ -138,32 +169,60 @@ export function Composer({
   const choosing = canChooseEnvironment && !bound;
   const draftTree = choosing && execution.execution_mode === 'worktree';
   const unavailable = bound && session.worktree_state !== 'ready';
-  const disabled = unavailable || sending || (draftTree && !gitAvailable);
+  const disabled =
+    unavailable || sending || submitting || media.busy || (draftTree && !gitAvailable);
+  const suggestions = useSuggestions({
+    input: textareaRef,
+    client: unavailable ? null : client,
+    sessionId: sessionId ?? undefined,
+    text,
+    setText,
+    onStart,
+    onUndo,
+    onCompact,
+    busy: isStreaming || disabled || isCompacting,
+  });
 
   const handleSubmit = () => {
     const trimmed = text.trim();
     if (!trimmed || isStreaming || disabled) return;
-    onSend(trimmed, attachments);
-    setText('');
-    setAttachments([]);
+    suggestions.close();
+    const sent = onSend(trimmed, attachments);
+    if (!sent) {
+      clear();
+      return;
+    }
+    setSubmitting(true);
+    void sent
+      .then((ok) => {
+        if (ok) clear();
+      })
+      .finally(() => setSubmitting(false));
   };
 
   const addAttachment = () => {
     const cleaned = attachPath.trim();
     if (!cleaned) return;
-    if (!attachments.includes(cleaned)) {
-      setAttachments((prev) => [...prev, cleaned]);
+    if (!attachments.some((file) => file.path === cleaned)) {
+      setAttachments((prev) => [...prev, localFile(cleaned)]);
     }
     setAttachPath('');
     setAttachOpen(false);
   };
 
   const pickFilesFromDisk = async () => {
-    if (!window.neuroDesktop?.selectAttachmentFiles) return;
+    if (!window.neuroDesktop || typeof window.neuroDesktop.getPathForFile === 'function') {
+      fileInput.current?.click();
+      return;
+    }
+    if (!window.neuroDesktop.selectAttachmentFiles) return;
     try {
       const picked = await window.neuroDesktop.selectAttachmentFiles();
       if (!picked.cancelled && picked.paths.length > 0) {
-        setAttachments((prev) => Array.from(new Set([...prev, ...picked.paths])));
+        setAttachments((prev) => [
+          ...prev,
+          ...picked.paths.filter((path) => !prev.some((file) => file.path === path)).map(localFile),
+        ]);
         setAttachOpen(false);
       }
     } catch (error) {
@@ -280,10 +339,38 @@ export function Composer({
       </div>
 
       {/* Lower main translucent acrylic floating composer card (20px radius) */}
-      <div className="neuro-acrylic-composer rounded-[20px] px-4 pb-3 pt-3.5">
+      <div
+        className="neuro-acrylic-composer relative rounded-[20px] px-4 pb-3 pt-3.5"
+        onDragOver={(event) => {
+          if (Array.from(event.dataTransfer.types).includes('Files')) {
+            event.preventDefault();
+            media.setDrag(true);
+          }
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null))
+            media.setDrag(false);
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          media.setDrag(false);
+          void media.attach(Array.from(event.dataTransfer.files), false);
+        }}
+      >
+        {suggestions.panel}
+        {media.drag && (
+          <div className="pointer-events-none absolute inset-0 z-30 grid place-items-center rounded-[20px] border border-dashed border-current text-xs backdrop-blur-md">
+            {t('composer.drop')}
+          </div>
+        )}
+        {media.busy && (
+          <p role="status" className="text-xs">
+            {t('composer.busy')}
+          </p>
+        )}
         {attachments.length > 0 ? (
           <div className="mb-2.5 flex flex-wrap gap-1.5">
-            {attachments.map((filePath) => (
+            {attachments.map(({ path: filePath, name, preview }) => (
               <span
                 key={filePath}
                 className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-mono text-[12px]"
@@ -292,12 +379,18 @@ export function Composer({
                   color: 'var(--text-secondary)',
                 }}
               >
-                <Paperclip className="h-3 w-3" />
-                {filePath}
+                {preview ? (
+                  <img src={preview} alt={name} className="size-9 rounded-lg object-cover" />
+                ) : (
+                  <Paperclip className="h-3 w-3" />
+                )}
+                <span className="max-w-44 truncate" title={filePath}>
+                  {name}
+                </span>
                 <button
                   type="button"
-                  aria-label={`Remove ${filePath}`}
-                  onClick={() => setAttachments((prev) => prev.filter((p) => p !== filePath))}
+                  aria-label={t('composer.remove') + ' ' + name}
+                  onClick={() => setAttachments((prev) => prev.filter((p) => p.path !== filePath))}
                   className="cursor-pointer hover:text-[var(--text-primary)]"
                 >
                   <X className="h-3 w-3" />
@@ -308,11 +401,37 @@ export function Composer({
         ) : null}
 
         <textarea
+          data-composer-input
           ref={textareaRef}
           rows={1}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            suggestions.track(e.target);
+          }}
+          onClick={(e) => suggestions.track(e.currentTarget)}
+          onBlur={suggestions.close}
+          onKeyUp={(e) => {
+            if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key))
+              suggestions.track(e.currentTarget);
+          }}
+          onPaste={(event) => {
+            const pictures = Array.from(event.clipboardData.items ?? [])
+              .filter((item) => item.type.startsWith('image/'))
+              .map((item) => item.getAsFile())
+              .filter((f): f is File => !!f);
+            const images = pictures.length
+              ? pictures
+              : Array.from(event.clipboardData.files ?? []).filter((f) =>
+                  f.type.startsWith('image/'),
+                );
+            if (images.length) {
+              event.preventDefault();
+              void media.attach(images, true);
+            }
+          }}
           onKeyDown={(e) => {
+            if (suggestions.keyDown(e)) return;
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault();
               handleSubmit();
@@ -328,6 +447,20 @@ export function Composer({
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
           {/* Left cluster: + attachment, Model + Effort pill */}
           <div className="flex min-w-0 items-center gap-1.5">
+            <input
+              ref={fileInput}
+              type="file"
+              hidden
+              multiple
+              accept={window.neuroDesktop ? undefined : 'image/png,image/jpeg,image/webp,image/gif'}
+              aria-label={t('composer.chooseFromDisk')}
+              onChange={(event) => {
+                const files = Array.from(event.target.files ?? []);
+                event.target.value = '';
+                setAttachOpen(false);
+                void media.attach(files, false);
+              }}
+            />
             <PopoverRoot open={attachOpen} onOpenChange={setAttachOpen}>
               <PopoverTrigger asChild>
                 <Button variant="icon" size="sm" aria-label={t('composer.attachFile')}>
@@ -336,17 +469,15 @@ export function Composer({
               </PopoverTrigger>
               <PopoverContent align="start" side="top" className="w-80">
                 <div className="mb-2 text-[13px] font-medium">{t('composer.attachFile')}</div>
-                {window.neuroDesktop?.selectAttachmentFiles ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="mb-2.5 w-full"
-                    onClick={() => void pickFilesFromDisk()}
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    {t('composer.chooseFromDisk')}
-                  </Button>
-                ) : null}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="mb-2.5 w-full"
+                  onClick={() => void pickFilesFromDisk()}
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  {t('composer.chooseFromDisk')}
+                </Button>
                 <div className="flex gap-1.5">
                   <input
                     autoFocus

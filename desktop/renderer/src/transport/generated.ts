@@ -60,6 +60,9 @@ export interface NeuroCodeDesktopServerContracts {
   ApprovalRequestedPayload?: ApprovalRequestedPayload;
   ApprovalResolvedPayload?: ApprovalResolvedPayload;
   ApprovalResponseCommand?: ApprovalResponseCommand;
+  ApprovalScopeCandidateSchema?: ApprovalScopeCandidateSchema;
+  AttachmentUploadRequest?: AttachmentUploadRequest;
+  AttachmentUploadResponse?: AttachmentUploadResponse;
   BackgroundTaskListResponse?: BackgroundTaskListResponse;
   BackgroundTaskSummary?: BackgroundTaskSummary;
   CancelClientCommand?: CancelClientCommand;
@@ -81,6 +84,13 @@ export interface NeuroCodeDesktopServerContracts {
   CreateSkillRequest?: CreateSkillRequest;
   CreateTerminalRequest?: CreateTerminalRequest;
   CreateWorktreeRequest?: CreateWorktreeRequest;
+  DiagnosticExtension?: DiagnosticExtension;
+  DiagnosticExtensions?: DiagnosticExtensions;
+  DiagnosticGit?: DiagnosticGit;
+  DiagnosticProvider?: DiagnosticProvider;
+  DiagnosticSandbox?: DiagnosticSandbox;
+  DiagnosticTrace?: DiagnosticTrace;
+  DiagnosticsResponse?: DiagnosticsResponse;
   ErrorEventPayload?: ErrorEventPayload;
   ErrorResponse?: ErrorResponse;
   ExtensionsResponse?: ExtensionsResponse;
@@ -106,6 +116,8 @@ export interface NeuroCodeDesktopServerContracts {
   ProjectSummarySchema?: ProjectSummarySchema;
   PromptAttachmentSchema?: PromptAttachmentSchema;
   PromptClientCommand?: PromptClientCommand;
+  PromptCommandSchema?: PromptCommandSchema;
+  PromptCommandsResponse?: PromptCommandsResponse;
   ProviderCatalogResponse?: ProviderCatalogResponse;
   ProviderCatalogServiceSchema?: ProviderCatalogServiceSchema;
   ProviderEndpointVariantSchema?: ProviderEndpointVariantSchema;
@@ -121,6 +133,7 @@ export interface NeuroCodeDesktopServerContracts {
   SessionDiffFileSchema?: SessionDiffFileSchema;
   SessionDiffResponse?: SessionDiffResponse;
   SessionListResponse?: SessionListResponse;
+  SessionMessageAttachmentSchema?: SessionMessageAttachmentSchema;
   SessionMessageSchema?: SessionMessageSchema;
   SessionPlanSchema?: SessionPlanSchema;
   SessionSummarySchema?: SessionSummarySchema;
@@ -176,6 +189,7 @@ export interface NeuroCodeDesktopServerContracts {
   UserInputRequestedPayload?: UserInputRequestedPayload;
   UserInputResolvedPayload?: UserInputResolvedPayload;
   UserInputResponseCommand?: UserInputResponseCommand;
+  WorkspaceFilesResponse?: WorkspaceFilesResponse;
   WorkspaceMetadataResponse?: WorkspaceMetadataResponse;
   WorkspaceUndoStatePayload?: WorkspaceUndoStatePayload;
   WorktreeApplyResponse?: WorktreeApplyResponse;
@@ -192,8 +206,20 @@ export interface ApprovalRequestedPayload {
   decisions?: ('allow_once' | 'allow_session' | 'deny')[];
   intent?: string | null;
   reason: string;
+  scope_candidates?: ApprovalScopeCandidateSchema[];
   summary: string;
   tool_name: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "ApprovalScopeCandidateSchema".
+ */
+export interface ApprovalScopeCandidateSchema {
+  id: string;
+  kind: string;
+  label: string;
+  pattern: string;
   [k: string]: unknown;
 }
 /**
@@ -206,6 +232,7 @@ export interface ApprovalResolvedPayload {
   call_id: string;
   decision: 'allow_once' | 'allow_session' | 'deny';
   reason: string;
+  scope?: ApprovalScopeCandidateSchema | null;
   tool_name: string;
   [k: string]: unknown;
 }
@@ -217,7 +244,28 @@ export interface ApprovalResponseCommand {
   approval_id: string;
   decision: 'allow_once' | 'allow_session' | 'deny';
   reason?: string | null;
+  scope_candidate_id?: string | null;
   type?: 'approval_response';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "AttachmentUploadRequest".
+ */
+export interface AttachmentUploadRequest {
+  data: string;
+  filename: string;
+  mime_type: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "AttachmentUploadResponse".
+ */
+export interface AttachmentUploadResponse {
+  filename: string;
+  mime_type: string;
+  path: string;
+  size_bytes: number;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -289,6 +337,7 @@ export interface PromptClientCommand {
  * via the `definition` "PromptAttachmentSchema".
  */
 export interface PromptAttachmentSchema {
+  filename?: string | null;
   path: string;
 }
 /**
@@ -503,6 +552,95 @@ export interface CreateWorktreeRequest {
   base_revision?: string | null;
   branch?: string | null;
   label?: string | null;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "DiagnosticExtension".
+ */
+export interface DiagnosticExtension {
+  enabled: boolean;
+  name: string;
+  transport?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "DiagnosticExtensions".
+ */
+export interface DiagnosticExtensions {
+  lsp_count: number;
+  lsp_servers: DiagnosticExtension[];
+  mcp_count: number;
+  mcp_servers: DiagnosticExtension[];
+  skills: string[];
+  skills_count: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "DiagnosticGit".
+ */
+export interface DiagnosticGit {
+  branch?: string | null;
+  head_sha?: string | null;
+  is_repository?: boolean;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "DiagnosticProvider".
+ */
+export interface DiagnosticProvider {
+  base_url: string | null;
+  has_api_key: boolean;
+  is_active: boolean;
+  model: string;
+  name: string;
+  protocol: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "DiagnosticSandbox".
+ */
+export interface DiagnosticSandbox {
+  enabled: boolean;
+  profile: string;
+  restricts_child_network: boolean;
+  workspace_writable: boolean;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "DiagnosticTrace".
+ */
+export interface DiagnosticTrace {
+  dropped_records: number;
+  duration_ms: number | null;
+  model_steps: number;
+  retries: number;
+  status: string;
+  tool_calls: number;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "DiagnosticsResponse".
+ */
+export interface DiagnosticsResponse {
+  app_version: string;
+  extensions: DiagnosticExtensions;
+  generated_at: string;
+  git: DiagnosticGit;
+  platform: string;
+  providers: DiagnosticProvider[];
+  python_version: string;
+  running_terminals_count: number;
+  sandbox: DiagnosticSandbox;
+  session_trace_summary?: DiagnosticTrace | null;
+  workspace: string;
+  worktrees_count: number;
+  [k: string]: unknown;
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
@@ -780,6 +918,25 @@ export interface ProjectSummarySchema {
 }
 /**
  * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "PromptCommandSchema".
+ */
+export interface PromptCommandSchema {
+  description: string;
+  name: string;
+  source: 'workspace' | 'user';
+  template: string;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "PromptCommandsResponse".
+ */
+export interface PromptCommandsResponse {
+  commands: PromptCommandSchema[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
  * via the `definition` "ProviderCatalogResponse".
  */
 export interface ProviderCatalogResponse {
@@ -960,12 +1117,26 @@ export interface SessionDetailResponse {
  * via the `definition` "SessionMessageSchema".
  */
 export interface SessionMessageSchema {
+  attachments?: SessionMessageAttachmentSchema[];
   content: string;
   name?: string | null;
   reasoning?: string | null;
   role: string;
   tool_call_id?: string | null;
   tool_calls?: SessionToolCallSchema[];
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "SessionMessageAttachmentSchema".
+ */
+export interface SessionMessageAttachmentSchema {
+  attachment_id: string;
+  available: boolean;
+  filename: string;
+  kind: 'image' | 'file';
+  mime_type: string;
+  size_bytes: number;
   [k: string]: unknown;
 }
 /**
@@ -1588,6 +1759,14 @@ export interface UserInputResolvedPayload {
   cancelled?: boolean;
   request_id: string;
   selected_option?: string | null;
+  [k: string]: unknown;
+}
+/**
+ * This interface was referenced by `NeuroCodeDesktopServerContracts`'s JSON-Schema
+ * via the `definition` "WorkspaceFilesResponse".
+ */
+export interface WorkspaceFilesResponse {
+  files: string[];
   [k: string]: unknown;
 }
 /**

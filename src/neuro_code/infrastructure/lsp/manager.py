@@ -55,6 +55,7 @@ from neuro_code.infrastructure.lsp.positions import (
     model_range_from_lsp,
     to_lsp_position,
 )
+from neuro_code.infrastructure.lsp.post_edit import PostEditDiagnosticsCollector
 from neuro_code.infrastructure.lsp.uri import (
     display_path,
     file_uri_from_path,
@@ -163,6 +164,14 @@ class LanguageServerManager(LanguageServerService):
         self._closed = False
         self._lock = asyncio.Lock()
         self._visibility_policy: LspResultVisibilityPolicy | None = None
+        self.post_edit = PostEditDiagnosticsCollector(
+            self._workspace_root,
+            frozenset(
+                ext for p in config.language_servers.values() if p.enabled for ext in p.extensions
+            ),
+            self._refresh_diagnostics,
+            redaction_values,
+        )
 
     @property
     def workspace_root(self) -> Path:
@@ -325,7 +334,36 @@ class LanguageServerManager(LanguageServerService):
             phase=LspFailurePhase.REQUEST,
         )
 
+    async def _refresh_diagnostics(
+        self, path: Path, content: str | None
+    ) -> LspOperationResult | None:
+        policy = self._visibility_policy
+        if policy is None or self._closed:
+            return None
+        target = await self._resolve_document_target(path, must_exist=content is None)
+        if (
+            target.canonical_path != path
+            or not path.is_relative_to(self._workspace_root)
+            or not self._visible_to_policy(target, policy)
+        ):
+            return None
+        request = LspRequest(LspOperation.DIAGNOSTICS, path=path)
+        profile = self._select_profile(request, path=path)
+        route = await self._get_route(profile)
+        text, document = await self._sync_document(route, target, refresh=True, content=content)
+        assert route.client is not None
+        sync = route.client.capabilities.get("textDocumentSync")
+        if isinstance(sync, Mapping):
+            save = sync.get("save")
+            if save is True or isinstance(save, Mapping):
+                params: dict[str, object] = {"textDocument": {"uri": document.uri}}
+                if isinstance(save, Mapping) and save.get("includeText"):
+                    params["text"] = text
+                await route.client.notify("textDocument/didSave", params)
+        return await self._diagnostics(route, profile, path, text, document)
+
     async def close(self) -> None:
+        await self.post_edit.close()
         async with self._lock:
             if self._closed:
                 return
@@ -505,6 +543,12 @@ class LanguageServerManager(LanguageServerService):
             )
             client = LspClient(process, workspace_root=self._workspace_root)
             await asyncio.wait_for(client.initialize(), timeout=20.0)
+        except asyncio.CancelledError:
+            if client is not None:
+                await client.close()
+            elif process is not None:
+                await process.terminate(grace_seconds=0.5)
+            raise
         except TimeoutError as error:
             if client is not None:
                 await client.close()
@@ -548,6 +592,7 @@ class LanguageServerManager(LanguageServerService):
             route.restart_count += 1
             raise failure from error
         else:
+            route.documents.clear()
             route.client = client
             route.last_error = None
             route.last_restart_at = time.monotonic()
@@ -556,10 +601,13 @@ class LanguageServerManager(LanguageServerService):
         self,
         route: _Route,
         target: FilesystemAccessTarget,
+        *,
+        refresh: bool = False,
+        content: str | None = None,
     ) -> tuple[str, _DocumentState]:
         if (
             target.operation is not FilesystemAccessOperation.READ
-            or not target.exists
+            or (not target.exists and content is None)
             or target.contains_link_like_component
         ):
             raise LspError(
@@ -576,7 +624,11 @@ class LanguageServerManager(LanguageServerService):
                 phase=LspFailurePhase.DOCUMENT_SYNC,
             )
         try:
-            encoded = await run_blocking(canonical_path.read_bytes)
+            encoded = (
+                content.encode("utf-8")
+                if content is not None
+                else await run_blocking(canonical_path.read_bytes)
+            )
         except OSError as error:
             raise LspError(
                 f"LSP document read failed: {type(error).__name__}",
@@ -603,7 +655,7 @@ class LanguageServerManager(LanguageServerService):
         if current is None:
             current = _DocumentState(uri, 1, fingerprint, text)
             route.documents[canonical_path] = current
-            route.client.reset_diagnostics(uri)
+            route.client.reset_diagnostics(uri, current.version)
             await route.client.notify(
                 "textDocument/didOpen",
                 {
@@ -615,11 +667,11 @@ class LanguageServerManager(LanguageServerService):
                     }
                 },
             )
-        elif current.fingerprint != fingerprint:
+        elif refresh or current.fingerprint != fingerprint:
             current.version += 1
             current.fingerprint = fingerprint
             current.text = text
-            route.client.reset_diagnostics(uri)
+            route.client.reset_diagnostics(uri, current.version)
             await route.client.notify(
                 "textDocument/didChange",
                 {
@@ -656,7 +708,14 @@ class LanguageServerManager(LanguageServerService):
         diagnostics: list[dict[str, object]] = []
         omitted = 0
         if isinstance(raw, list):
-            for item in raw:
+            for index, item in enumerate(raw):
+                if len(diagnostics) == MAX_LSP_DIAGNOSTICS:
+                    omitted += len(raw) - index
+                    break
+                # Range conversion scans the text. Yield between large projections
+                # so a burst of diagnostics cannot monopolize the edit deadline.
+                if len(text) > 65536 or index % 32 == 31:
+                    await asyncio.sleep(0)
                 projected = self._project_diagnostic(
                     item,
                     text,
@@ -664,10 +723,8 @@ class LanguageServerManager(LanguageServerService):
                 )
                 if projected is None:
                     omitted += 1
-                elif len(diagnostics) < MAX_LSP_DIAGNOSTICS:
-                    diagnostics.append(projected)
                 else:
-                    omitted += 1
+                    diagnostics.append(projected)
         return LspOperationResult(
             LspOperation.DIAGNOSTICS,
             {
@@ -806,7 +863,9 @@ class LanguageServerManager(LanguageServerService):
             getattr(decision, "effect", None), "value", getattr(decision, "effect", None)
         ) not in {"ask", "deny"}
 
-    async def _resolve_document_target(self, path: Path) -> FilesystemAccessTarget:
+    async def _resolve_document_target(
+        self, path: Path, *, must_exist: bool = True
+    ) -> FilesystemAccessTarget:
         """Resolve a local LSP document through the shared filesystem authority."""
 
         try:
@@ -818,7 +877,7 @@ class LanguageServerManager(LanguageServerService):
                     FilesystemTargetRequest(
                         str(path),
                         FilesystemAccessOperation.READ,
-                        must_exist=True,
+                        must_exist=must_exist,
                         reject_link_like=True,
                     ),
                 ),

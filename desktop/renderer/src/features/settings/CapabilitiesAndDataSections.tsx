@@ -1,13 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  Check,
-  Copy,
-  Download,
-  Minimize2,
-  Plus,
-  Trash2,
-} from 'lucide-react';
+import { Check, Copy, Download, Minimize2, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { diagnosticsJson } from '../../../../electron/redaction';
 import { useServer } from '../../app/ServerContext';
 import { Button } from '../../design-system/primitives';
 import { useT } from '../../i18n';
@@ -162,13 +156,9 @@ export function ToolsSafetySection({
                       className="rounded-full px-2 py-0.5 font-mono text-[11px] font-semibold uppercase"
                       style={{
                         backgroundColor:
-                          rule.effect === 'deny'
-                            ? 'var(--accent-solid)'
-                            : 'var(--bg-surface-soft)',
+                          rule.effect === 'deny' ? 'var(--accent-solid)' : 'var(--bg-surface-soft)',
                         color:
-                          rule.effect === 'deny'
-                            ? 'var(--accent-solid-fg)'
-                            : 'var(--text-primary)',
+                          rule.effect === 'deny' ? 'var(--accent-solid-fg)' : 'var(--text-primary)',
                       }}
                     >
                       {rule.effect}
@@ -257,7 +247,7 @@ export function DataSessionsSection({
   onUpdateSettings: (patch: UpdateSettingsRequest) => void;
   isSaving: boolean;
 }) {
-  const { client } = useServer();
+  const { client, connection, connectionState } = useServer();
   const queryClient = useQueryClient();
   const activeSessionId = useLayoutStore((s) => s.activeSessionId);
   const t = useT();
@@ -272,9 +262,79 @@ export function DataSessionsSection({
       if (activeSessionId) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.sessionDetail(activeSessionId) });
       }
-      notifySuccess(res.compacted ? 'Session compacted' : 'Compaction skipped', res.reason ?? undefined);
+      notifySuccess(
+        res.compacted ? 'Session compacted' : 'Compaction skipped',
+        res.reason ?? undefined,
+      );
     },
     onError: (error) => notifyError('Failed to compact session', error),
+  });
+
+  const diagnostics = useMutation({
+    mutationFn: async () => {
+      if (!client || !connection) throw new Error('Server unavailable');
+      const bridge = window.neuroDesktop;
+      const [server, sidecar] = await Promise.all([
+        client.getDiagnostics(activeSessionId),
+        bridge ? bridge.getSidecarDiagnostics() : { status: 'browser-dev' },
+      ]);
+      const {
+        sidebarOpen,
+        sidebarWidth,
+        workbenchOpen,
+        workbenchWidth,
+        fontScale,
+        themeMode,
+        language,
+        activeView,
+        workbenchTab,
+      } = useLayoutStore.getState();
+      const content = diagnosticsJson(
+        {
+          server,
+          sidecar,
+          desktop: {
+            connectionState,
+            sidebarOpen,
+            sidebarWidth,
+            workbenchOpen,
+            workbenchWidth,
+            fontScale,
+            themeMode,
+            language,
+            activeView,
+            workbenchTab,
+          },
+        },
+        connection.token,
+      );
+      const timestamp = new Date()
+        .toISOString()
+        .slice(0, 19)
+        .replace(/[-:]/g, '')
+        .replace('T', '-');
+      const defaultFilename = 'neuro-code-diagnostics-' + timestamp + '.json';
+      if (bridge) {
+        const saved = await bridge.saveDiagnosticsFile({ defaultFilename, content });
+        if (saved.canceled) return;
+        if (!saved.saved) throw new Error('Save failed');
+      } else {
+        const link = document.createElement('a');
+        const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+        try {
+          link.href = url;
+          link.download = defaultFilename;
+          link.click();
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 0);
+        }
+      }
+      return defaultFilename;
+    },
+    onSuccess: (filename) => {
+      if (filename) notifySuccess(t('diagnostics.saved'), filename);
+    },
+    onError: () => notifyError(t('diagnostics.failed')),
   });
 
   const handleExportSession = async () => {
@@ -299,12 +359,24 @@ export function DataSessionsSection({
 
   return (
     <div>
-      <SettingsPageHeader
-        title={t('settings.data.title')}
-        subtitle={t('settings.data.subtitle')}
-      />
+      <SettingsPageHeader title={t('settings.data.title')} subtitle={t('settings.data.subtitle')} />
 
       <SettingsGroup>
+        <SettingsRow
+          label={t('diagnostics.title')}
+          description={t('diagnostics.description')}
+          control={
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!client || diagnostics.isPending}
+              onClick={() => diagnostics.mutate()}
+            >
+              <Download size={14} />
+              {t('diagnostics.export')}
+            </Button>
+          }
+        />
         <SettingsRow
           label={t('settings.data.stateDir')}
           description={stateDir}

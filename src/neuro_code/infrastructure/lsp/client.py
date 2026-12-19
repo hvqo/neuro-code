@@ -77,6 +77,7 @@ class LspClient:
         self._capabilities: dict[str, Any] = {}
         self._position_encoding = PositionEncoding.UTF16
         self._published_diagnostics: dict[str, list[dict[str, Any]]] = {}
+        self._diagnostic_versions: dict[str, int] = {}
         self._diagnostic_events: dict[str, asyncio.Event] = {}
 
     @property
@@ -133,7 +134,7 @@ class LspClient:
                     "documentSymbol": {
                         "hierarchicalDocumentSymbolSupport": True,
                     },
-                    "publishDiagnostics": {},
+                    "publishDiagnostics": {"versionSupport": True},
                     "diagnostic": {"dynamicRegistration": False},
                 },
             },
@@ -238,12 +239,14 @@ class LspClient:
             }
         )
 
-    def reset_diagnostics(self, uri: str) -> None:
+    def reset_diagnostics(self, uri: str, version: int) -> None:
         """Clear diagnostic readiness for one document before publishing edits.
 
         在向语言服务器发送文档打开或变更通知前重置该 URI 的诊断等待事件,避免复用旧结果.
         """
 
+        self._published_diagnostics.pop(uri, None)
+        self._diagnostic_versions[uri] = version
         event = self._diagnostic_events.get(uri)
         if event is not None:
             event.clear()
@@ -398,6 +401,9 @@ class LspClient:
             uri = params.get("uri")
             diagnostics = params.get("diagnostics")
             if isinstance(uri, str) and isinstance(diagnostics, list):
+                version = params.get("version")
+                if version is not None and version != self._diagnostic_versions.get(uri):
+                    return
                 bounded = [
                     item for item in diagnostics[:MAX_LSP_DIAGNOSTICS] if isinstance(item, dict)
                 ]

@@ -177,6 +177,10 @@ def _read_gitignore_rules(directory: Path) -> tuple[_GitIgnoreRule, ...]:
         lines = ignore_file.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError):
         return ()
+    return _parse_gitignore(directory, lines)
+
+
+def _parse_gitignore(directory: Path, lines: list[str]) -> tuple[_GitIgnoreRule, ...]:
     rules: list[_GitIgnoreRule] = []
     for raw_line in lines:
         pattern = raw_line.strip()

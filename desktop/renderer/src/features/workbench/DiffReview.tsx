@@ -1,4 +1,5 @@
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { localPath, openLocal } from '../../app/native';
+import { ChevronDown, ChevronRight, ExternalLink, FolderSearch } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../design-system/primitives';
 import { useT } from '../../i18n';
@@ -142,10 +143,12 @@ function HunkLines({ file, split }: { file: FileDiff; split: boolean }) {
 }
 
 export function DiffReview({
+  root,
   text,
   files,
   empty,
 }: {
+  root: string;
   text: string;
   files: FileSummary[];
   empty: string;
@@ -216,6 +219,14 @@ export function DiffReview({
       </nav>
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
         {parsed.map((file) => {
+          const target = localPath(root, filePath(file));
+          const first = file.hunks[0]?.lines.find(
+            (l) => l.kind === 'addition' || l.kind === 'deletion',
+          );
+          const line = Math.max(
+            1,
+            first?.newLineNumber ?? Number(file.hunks[0]?.header.match(/\+(\d+)/)?.[1] ?? 1),
+          );
           const path = filePath(file),
             hidden = closed.has(path);
           return (
@@ -227,21 +238,45 @@ export function DiffReview({
               }}
               className="overflow-hidden rounded-2xl border border-[var(--border-hairline)]"
             >
-              <button
-                type="button"
-                className="flex w-full items-center gap-2 px-2.5 py-2.5 hover:bg-[var(--bg-hover)]"
-                aria-expanded={!hidden}
-                onClick={() => toggle(path, !hidden)}
-              >
-                {hidden ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                <span className="min-w-0 flex-1 truncate text-left font-mono" title={path}>
-                  {file.status === 'renamed' ? file.oldPath + ' → ' : ''}
-                  {path}
-                </span>
-                <span className="text-[var(--text-muted)]">{t(`diff.${file.status}`)}</span>
-                <span className="text-[var(--diff-add-fg)]">+{file.additions}</span>
-                <span className="text-[var(--diff-del-fg)]">-{file.deletions}</span>
-              </button>
+              <div className="flex items-center pr-2">
+                <button
+                  type="button"
+                  className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2.5 hover:bg-[var(--bg-hover)]"
+                  aria-expanded={!hidden}
+                  onClick={() => toggle(path, !hidden)}
+                >
+                  {hidden ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                  <span className="min-w-0 flex-1 truncate text-left font-mono" title={path}>
+                    {file.status === 'renamed' ? file.oldPath + ' → ' : ''}
+                    {path}
+                  </span>
+                  <span className="text-[var(--text-muted)]">{t(`diff.${file.status}`)}</span>
+                  <span className="text-[var(--diff-add-fg)]">+{file.additions}</span>
+                  <span className="text-[var(--diff-del-fg)]">-{file.deletions}</span>
+                </button>
+                {window.neuroDesktop && file.status !== 'deleted' && target && (
+                  <>
+                    <Button
+                      variant="icon"
+                      size="sm"
+                      title={t('native.open')}
+                      aria-label={t('native.open') + ' ' + path}
+                      onClick={() => void openLocal(target, line)}
+                    >
+                      <ExternalLink size={14} />
+                    </Button>
+                    <Button
+                      variant="icon"
+                      size="sm"
+                      title={t('native.reveal')}
+                      aria-label={t('native.reveal') + ' ' + path}
+                      onClick={() => void openLocal(target, undefined, 'reveal')}
+                    >
+                      <FolderSearch size={14} />
+                    </Button>
+                  </>
+                )}
+              </div>
               {!hidden && <HunkLines file={file} split={split} />}
             </section>
           );

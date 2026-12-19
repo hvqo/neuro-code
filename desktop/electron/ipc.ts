@@ -2,21 +2,33 @@
  * Strict allowlisted IPC handlers between renderer and Electron main process.
  */
 
-import { realpath, stat } from 'node:fs/promises';
+import { diagnosticsJson } from './redaction';
+import { realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import type {
+  DiagnosticsFile,
   DesktopServerConnection,
   SelectAttachmentsResult,
   SelectWorkspaceResult,
 } from './bridge';
-import type { WorktreeListResponse } from '../renderer/src/transport/generated';
+import type { EditorOptions, OpenResult, NotificationPayload } from './bridge';
+import { trustedPath, launch, showNotification, type WorkspaceHistory } from './native';
 import type { PythonServerSidecar } from './sidecar';
 
 export const IPC_CHANNELS = {
+  DIAGNOSTICS: 'neuro:diagnostics',
+  SAVE_DIAGNOSTICS: 'neuro:save-diagnostics',
   GET_SERVER_CONNECTION: 'neuro:get-server-connection',
   SELECT_WORKSPACE_DIRECTORY: 'neuro:select-workspace-directory',
   SELECT_ATTACHMENT_FILES: 'neuro:select-attachment-files',
+  EDIT: 'neuro:edit',
+  REVEAL: 'neuro:reveal',
+  INSTRUCTIONS: 'neuro:instructions',
+  SWITCH: 'neuro:switch-workspace',
+  FORGET: 'neuro:forget-workspace',
+  NOTIFY: 'neuro:notify',
+  CLICK: 'neuro:notification-click',
   OPEN_PATH: 'neuro:open-path',
   OPEN_EXTERNAL: 'neuro:open-external',
   WINDOW_MINIMIZE: 'neuro:window-minimize',
@@ -37,15 +49,115 @@ export function isSafeExternalUrl(rawUrl: string): boolean {
 export function registerIpcHandlers(
   getWindow: () => BrowserWindow | null,
   sidecar: PythonServerSidecar,
+  history?: WorkspaceHistory,
 ): void {
+  function sender(event: Electron.IpcMainInvokeEvent) {
+    const win = getWindow();
+    if (!win || event.senderFrame !== win.webContents.mainFrame) throw new Error('Invalid sender');
+    return win;
+  }
+  async function verify(raw: unknown, rootOnly = false) {
+    const conn = sidecar.getConnection();
+    const target = await trustedPath(conn, raw, rootOnly);
+    if (sidecar.getConnection() !== conn) throw new Error('Workspace changed');
+    return target;
+  }
+  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS, (event) => {
+    sender(event);
+    return sidecar.getSidecarDiagnostics();
+  });
+  ipcMain.handle(IPC_CHANNELS.SAVE_DIAGNOSTICS, async (event, payload: DiagnosticsFile) => {
+    const win = sender(event);
+    if (
+      typeof payload?.defaultFilename !== 'string' ||
+      !/^neuro-code-diagnostics-\d{8}-\d{6}\.json$/.test(payload.defaultFilename) ||
+      typeof payload.content !== 'string' ||
+      Buffer.byteLength(payload.content) > 8 * 1024 * 1024
+    )
+      throw new Error('Invalid diagnostics payload');
+    const data: unknown = JSON.parse(payload.content);
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw new Error('Invalid diagnostics JSON');
+    const content = diagnosticsJson(data, sidecar.getConnection().token);
+    const result = await dialog.showSaveDialog(win, {
+      defaultPath: payload.defaultFilename,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) return { saved: false, canceled: true };
+    if (path.extname(result.filePath).toLowerCase() !== '.json')
+      throw new Error('Expected JSON file');
+    await writeFile(result.filePath, content, { encoding: 'utf8', mode: 0o600 });
+    return { saved: true, path: result.filePath };
+  });
+  let switching = false;
+  async function change(root: string) {
+    if (switching) throw new Error('Workspace switch in progress');
+    switching = true;
+    try {
+      const connection = await sidecar.restart(root);
+      await history?.remember(connection.workspace);
+      return connection;
+    } finally {
+      switching = false;
+    }
+  }
+  ipcMain.handle(IPC_CHANNELS.SWITCH, async (event, raw: unknown) => {
+    sender(event);
+    if (!history) throw new Error('Unknown workspace');
+    return change(await history.check(raw));
+  });
+  ipcMain.handle(IPC_CHANNELS.FORGET, (event, root: string) => {
+    sender(event);
+    return history?.forget(root);
+  });
+  ipcMain.handle(IPC_CHANNELS.EDIT, async (event, options: EditorOptions): Promise<OpenResult> => {
+    sender(event);
+    try {
+      const target = await verify(options?.path);
+      return await launch(
+        { editor: options.editor, path: target.resolved, line: options.line },
+        target.directory,
+      );
+    } catch {
+      return { ok: false, code: 'invalid_path' };
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.REVEAL, async (event, raw: unknown): Promise<OpenResult> => {
+    sender(event);
+    try {
+      shell.showItemInFolder((await verify(raw)).resolved);
+      return { ok: true };
+    } catch {
+      return { ok: false, code: 'invalid_path' };
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.INSTRUCTIONS, async (event, root: unknown) => {
+    sender(event);
+    try {
+      const { resolved } = await verify(root, true);
+      const file = path.join(resolved, 'AGENTS.md');
+      const info = await trustedPath({ ...sidecar.getConnection(), workspace: resolved }, file);
+      return info.directory ? [] : ['AGENTS.md'];
+    } catch {
+      return [];
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.NOTIFY, (event, payload: NotificationPayload) => {
+    const win = sender(event);
+    const current = sidecar.getConnection();
+    showNotification(win, payload, (id) => {
+      if (current === sidecar.getConnection()) win.webContents.send(IPC_CHANNELS.CLICK, id);
+    });
+  });
+
   ipcMain.handle(IPC_CHANNELS.GET_SERVER_CONNECTION, (): DesktopServerConnection => {
     return sidecar.getConnection();
   });
 
   ipcMain.handle(
     IPC_CHANNELS.SELECT_WORKSPACE_DIRECTORY,
-    async (): Promise<SelectWorkspaceResult> => {
-      const win = getWindow();
+    async (event): Promise<SelectWorkspaceResult> => {
+      const win = sender(event);
       const options: Electron.OpenDialogOptions = {
         properties: ['openDirectory'],
         title: 'Select Workspace Directory',
@@ -60,7 +172,7 @@ export function registerIpcHandlers(
       if (!selected) {
         return { cancelled: true };
       }
-      const connection = await sidecar.restart(selected);
+      const connection = await change(await realpath(selected));
       return {
         cancelled: false,
         workspace: selected,
@@ -98,36 +210,8 @@ export function registerIpcHandlers(
   );
 
   ipcMain.handle(IPC_CHANNELS.OPEN_PATH, async (event, targetPath: unknown): Promise<void> => {
-    const connection = sidecar.getConnection();
-    const win = getWindow();
-    if (
-      !win ||
-      event.senderFrame !== win.webContents.mainFrame ||
-      typeof targetPath !== 'string' ||
-      !path.isAbsolute(targetPath)
-    ) {
-      throw new Error('Invalid workspace request');
-    }
-    // Match an exact server-owned root before resolving anything supplied by the renderer.
-    if (targetPath !== connection.workspace) {
-      const response = await fetch(connection.baseUrl + '/api/v1/worktrees', {
-        headers: { Authorization: 'Bearer ' + connection.token },
-        redirect: 'error',
-      });
-      if (!response.ok) throw new Error('Could not verify worktree');
-      const { worktrees } = (await response.json()) as WorktreeListResponse;
-      if (!worktrees.some((tree) => tree.state === 'ready' && tree.path === targetPath)) {
-        throw new Error('Directory is outside the current workspace');
-      }
-    }
-    const resolved = await realpath(targetPath);
-    if (
-      path.relative(resolved, targetPath) !== '' ||
-      !(await stat(resolved)).isDirectory() ||
-      sidecar.getConnection() !== connection
-    ) {
-      throw new Error('Workspace changed');
-    }
+    sender(event);
+    const { resolved } = await verify(targetPath, true);
     const error = await shell.openPath(resolved);
     if (error) throw new Error(error);
   });

@@ -1,3 +1,4 @@
+import type { Editor } from '../../../electron/bridge';
 import { create } from 'zustand';
 
 export type DesktopTheme = 'light' | 'dark';
@@ -9,19 +10,66 @@ export type ActiveAppView = 'workspace' | 'settings';
 export type IntegrationTab = 'mcp' | 'skills' | 'memory' | 'lsp';
 
 export type SettingsSectionId =
-  | 'general'
-  | 'appearance'
-  | 'shortcuts'
-  | 'providers'
-  | 'tools'
-  | 'integrations'
-  | 'data';
+  'general' | 'appearance' | 'shortcuts' | 'providers' | 'tools' | 'integrations' | 'data';
 
 const THEME_STORAGE_KEY = 'neuro-desktop-theme';
 const FONT_SCALE_STORAGE_KEY = 'neuro-desktop-font-scale';
 const LANGUAGE_STORAGE_KEY = 'neuro-desktop-language';
 const SIDEBAR_WIDTH_STORAGE_KEY = 'neuro-desktop-sidebar-width';
 const WORKBENCH_WIDTH_STORAGE_KEY = 'neuro-desktop-workbench-width';
+
+type ComposerDraft = { text: string; attachments: { path: string; name: string }[] };
+const DRAFT_STORAGE_KEY = 'neuro-composer-drafts-v1';
+function drafts(): Map<string, ComposerDraft> {
+  const data = new Map<string, ComposerDraft>();
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw || raw.length > 500000) return data;
+    const rows: [string, ComposerDraft][] = JSON.parse(raw);
+    for (const [key, draft] of rows) {
+      if (
+        typeof key === 'string' &&
+        typeof draft?.text === 'string' &&
+        Array.isArray(draft.attachments) &&
+        draft.attachments.every((a) => typeof a?.path === 'string' && typeof a.name === 'string')
+      ) {
+        data.set(key, {
+          text: draft.text,
+          attachments: draft.attachments.map(({ name, path }) => ({ name, path })),
+        });
+      }
+    }
+  } catch {
+    /* Storage may be disabled or contain an incomplete value. */
+  }
+  return data;
+}
+
+export function readComposerDraft(key: string) {
+  return drafts().get(key);
+}
+
+export function saveComposerDraft(key: string, draft: ComposerDraft) {
+  const data = drafts();
+  data.delete(key);
+  if (draft.text || draft.attachments.length) {
+    const entry = {
+      text: draft.text,
+      attachments: draft.attachments.map(({ path, name }) => ({ path, name })),
+    };
+    if (JSON.stringify(entry).length > 100000) return false;
+    data.set(key, entry);
+  }
+  const rows = [...data].slice(-24);
+  while (rows.length && JSON.stringify(rows).length > 500000) rows.shift();
+  try {
+    if (rows.length) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(rows));
+    else localStorage.removeItem(DRAFT_STORAGE_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const DEFAULT_SIDEBAR_WIDTH = 268;
 export const MIN_SIDEBAR_WIDTH = 210;
@@ -38,7 +86,11 @@ const SHELL_OUTER_PADDING = 0; // Seamless edge-to-edge chrome (no outer card fr
 const RESIZE_HANDLE_WIDTH = 0; // Zero-width hairline seam handles
 
 function getViewportWidth(): number {
-  if (typeof window === 'undefined' || !Number.isFinite(window.innerWidth) || window.innerWidth <= 0) {
+  if (
+    typeof window === 'undefined' ||
+    !Number.isFinite(window.innerWidth) ||
+    window.innerWidth <= 0
+  ) {
     return 1440;
   }
   return window.innerWidth;
@@ -51,7 +103,8 @@ export function getMaxSidebarWidth(
 ): number {
   const handles = workbenchOpen ? RESIZE_HANDLE_WIDTH * 2 : RESIZE_HANDLE_WIDTH;
   const reservedWorkbench = workbenchOpen ? workbenchWidth : 0;
-  const available = viewportWidth - SHELL_OUTER_PADDING - handles - reservedWorkbench - MIN_CENTER_WIDTH;
+  const available =
+    viewportWidth - SHELL_OUTER_PADDING - handles - reservedWorkbench - MIN_CENTER_WIDTH;
   const ratioCap = Math.floor(viewportWidth * MAX_SIDEBAR_RATIO);
   return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, ratioCap, available));
 }
@@ -63,7 +116,8 @@ export function getMaxWorkbenchWidth(
 ): number {
   const handles = sidebarOpen ? RESIZE_HANDLE_WIDTH * 2 : RESIZE_HANDLE_WIDTH;
   const reservedSidebar = sidebarOpen ? sidebarWidth : 0;
-  const available = viewportWidth - SHELL_OUTER_PADDING - handles - reservedSidebar - MIN_CENTER_WIDTH;
+  const available =
+    viewportWidth - SHELL_OUTER_PADDING - handles - reservedSidebar - MIN_CENTER_WIDTH;
   const ratioCap = Math.floor(viewportWidth * MAX_WORKBENCH_RATIO);
   return Math.max(MIN_WORKBENCH_WIDTH, Math.min(MAX_WORKBENCH_WIDTH, ratioCap, available));
 }
@@ -96,7 +150,11 @@ export function reconcilePanelWidths(
   viewportWidth: number,
 ): { sidebarWidth: number; workbenchWidth: number } {
   let nextSidebar = Math.round(
-    Math.min(MAX_SIDEBAR_WIDTH, Math.floor(viewportWidth * MAX_SIDEBAR_RATIO), Math.max(MIN_SIDEBAR_WIDTH, sidebarWidth)),
+    Math.min(
+      MAX_SIDEBAR_WIDTH,
+      Math.floor(viewportWidth * MAX_SIDEBAR_RATIO),
+      Math.max(MIN_SIDEBAR_WIDTH, sidebarWidth),
+    ),
   );
   nextSidebar = Math.max(MIN_SIDEBAR_WIDTH, nextSidebar);
 
@@ -207,15 +265,91 @@ export function applyFontScaleToDocument(scale: DesktopFontScale): void {
   document.documentElement.dataset.fontScale = scale;
 }
 
-export function mapBackendThemeToMode(backendTheme: string | undefined): DesktopThemeMode {
-  if (!backendTheme) return 'light';
-  if (backendTheme === 'system') return 'system';
-  if (backendTheme === 'dark' || backendTheme === 'graphite') return 'dark';
-  if (backendTheme === 'light' || backendTheme === 'porcelain') return 'light';
-  return 'dark';
+export const backendThemes = { light: 'porcelain', dark: 'graphite', system: 'system' } as const;
+
+export function mapBackendThemeToMode(theme: string): DesktopThemeMode | undefined {
+  switch (theme) {
+    case 'light':
+    case 'porcelain':
+      return 'light';
+    case 'system':
+      return 'system';
+    // Named CLI palettes project to desktop dark without rewriting the backend.
+    case 'dark':
+    case 'graphite':
+    case 'tokyonight':
+    case 'everforest':
+    case 'ayu':
+    case 'catppuccin':
+    case 'catppuccin-macchiato':
+    case 'gruvbox':
+    case 'kanagawa':
+    case 'nord':
+    case 'matrix':
+    case 'one-dark':
+      return 'dark';
+    default:
+      return undefined;
+  }
+}
+
+function panelOpen(key: string, fallback: boolean) {
+  try {
+    const value = localStorage.getItem(key);
+    return value === 'true' || (value !== 'false' && fallback);
+  } catch {
+    return fallback;
+  }
+}
+
+function readNativePrefs() {
+  try {
+    const data = JSON.parse(localStorage.getItem('neuro-native-v1') ?? '{}');
+    return {
+      defaultEditor: (['vscode', 'cursor', 'pycharm', 'system'].includes(data.defaultEditor)
+        ? data.defaultEditor
+        : 'system') as Editor,
+      notifications: data.notifications !== false,
+      recentWorkspaces: Array.isArray(data.recentWorkspaces)
+        ? (data.recentWorkspaces
+            .filter((p: unknown): p is string => typeof p === 'string')
+            .slice(0, 10) as string[])
+        : [],
+    };
+  } catch {
+    return {
+      defaultEditor: 'system' as Editor,
+      notifications: true,
+      recentWorkspaces: [] as string[],
+    };
+  }
+}
+function saveNative(state: LayoutStoreState, patch: Partial<ReturnType<typeof readNativePrefs>>) {
+  const { defaultEditor, notifications, recentWorkspaces } = state;
+  try {
+    localStorage.setItem(
+      'neuro-native-v1',
+      JSON.stringify({ defaultEditor, notifications, recentWorkspaces, ...patch }),
+    );
+  } catch {
+    /* Preferences still apply in memory. */
+  }
+  return patch;
+}
+function workspaceKey(root: string) {
+  return /^[a-z]:/i.test(root)
+    ? root.replaceAll('\\', '/').toLowerCase().replace(/\/+$/, '')
+    : root;
 }
 
 interface LayoutStoreState {
+  defaultEditor: Editor;
+  notifications: boolean;
+  recentWorkspaces: string[];
+  setDefaultEditor: (editor: Editor) => void;
+  setNotifications: (enabled: boolean) => void;
+  rememberWorkspace: (root: string) => void;
+  forgetWorkspace: (root: string) => void;
   themeMode: DesktopThemeMode;
   theme: DesktopTheme;
   fontScale: DesktopFontScale;
@@ -227,6 +361,7 @@ interface LayoutStoreState {
   workbenchOpen: boolean;
   workbenchWidth: number;
   workbenchTab: WorkbenchTab;
+  showCheckpoints: boolean;
   restoredPrompt?: { sessionId: string; text: string };
   activeSessionId: string | null;
   history: (string | null)[];
@@ -253,7 +388,7 @@ interface LayoutStoreState {
   setWorkbenchWidth: (width: number, viewportWidth?: number) => void;
   resetWorkbenchWidth: () => void;
   reconcilePanelWidthsForViewport: (viewportWidth?: number) => void;
-  setWorkbenchTab: (tab: WorkbenchTab) => void;
+  setWorkbenchTab: (tab: WorkbenchTab, showCheckpoints?: boolean) => void;
   selectSession: (sessionId: string | null) => void;
   goBack: () => void;
   goForward: () => void;
@@ -282,17 +417,34 @@ applyThemeToDocument(initialResolvedTheme);
 applyFontScaleToDocument(initialFontScale);
 
 export const useLayoutStore = create<LayoutStoreState>((set) => ({
+  ...readNativePrefs(),
+  setDefaultEditor: (defaultEditor) => set((s) => saveNative(s, { defaultEditor })),
+  setNotifications: (notifications) => set((s) => saveNative(s, { notifications })),
+  rememberWorkspace: (root) =>
+    set((s) =>
+      saveNative(s, {
+        recentWorkspaces: [
+          root,
+          ...s.recentWorkspaces.filter((item) => workspaceKey(item) !== workspaceKey(root)),
+        ].slice(0, 10),
+      }),
+    ),
+  forgetWorkspace: (root) =>
+    set((s) =>
+      saveNative(s, { recentWorkspaces: s.recentWorkspaces.filter((item) => item !== root) }),
+    ),
   themeMode: initialThemeMode,
   theme: initialResolvedTheme,
   fontScale: initialFontScale,
   language: initialLanguage,
   activeView: 'workspace',
   settingsSection: 'general',
-  sidebarOpen: true,
+  sidebarOpen: panelOpen('neuro-sidebar-open', true),
   sidebarWidth: initialSidebarWidth,
-  workbenchOpen: false,
+  workbenchOpen: panelOpen('neuro-workbench-open', false),
   workbenchWidth: initialWorkbenchWidth,
   workbenchTab: 'diff',
+  showCheckpoints: false,
   activeSessionId: null,
   history: [null],
   historyIndex: 0,
@@ -493,7 +645,7 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
       }
       return reconciled;
     }),
-  setWorkbenchTab: (tab) =>
+  setWorkbenchTab: (tab, showCheckpoints = false) =>
     set((state) => {
       const reconciled = reconcilePanelWidths(
         state.sidebarWidth,
@@ -502,7 +654,7 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
         true,
         getViewportWidth(),
       );
-      return { workbenchTab: tab, workbenchOpen: true, ...reconciled };
+      return { workbenchTab: tab, workbenchOpen: true, showCheckpoints, ...reconciled };
     }),
 
   selectSession: (sessionId) =>
@@ -555,3 +707,14 @@ export const useLayoutStore = create<LayoutStoreState>((set) => ({
   openIntegration: (tab) =>
     set({ activeView: 'settings', settingsSection: 'integrations', integrationTab: tab }),
 }));
+
+useLayoutStore.subscribe((next, previous) => {
+  try {
+    if (next.sidebarOpen !== previous.sidebarOpen)
+      localStorage.setItem('neuro-sidebar-open', String(next.sidebarOpen));
+    if (next.workbenchOpen !== previous.workbenchOpen)
+      localStorage.setItem('neuro-workbench-open', String(next.workbenchOpen));
+  } catch {
+    /* Layout remains usable when storage is disabled. */
+  }
+});

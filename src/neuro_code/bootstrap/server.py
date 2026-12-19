@@ -67,6 +67,7 @@ from neuro_code.infrastructure.git.inspection import project_git_diff
 from neuro_code.infrastructure.persistence.ui_preferences import JsonUiPreferencesStore
 from neuro_code.infrastructure.providers.provider_catalog import HttpProviderCatalog
 from neuro_code.infrastructure.providers.provider_settings import JsonProviderSettingsStore
+from neuro_code.infrastructure.workspace import composer
 from neuro_code.infrastructure.workspace.paths import FilesystemWorkspacePathResolver
 from neuro_code.infrastructure.workspace.skill_editor import FilesystemSkillEditor
 from neuro_code.interfaces.server.app import serve_desktop_server
@@ -156,6 +157,7 @@ class BootstrapServerBackend:
         )
         self._terminals: dict[Path, LocalInteractiveTerminalManager] = {}
         self._terminal_lock = asyncio.Lock()
+        self._upload_lock = asyncio.Lock()
 
         # Load persisted desktop-specific overrides (font scale, terminal toggle, memory toggle)
         # while respecting any explicit CLI --sandbox flag set at startup.
@@ -177,6 +179,30 @@ class BootstrapServerBackend:
             and saved_sandbox in {p.value for p in SandboxProfile}
         ):
             self._config = override_sandbox(self._config, SandboxProfile(saved_sandbox))
+
+    async def search_files(self, root: Path, query: str, limit: int) -> list[str]:
+        return await asyncio.to_thread(composer.search_files, root, query, limit)
+
+    async def prompt_commands(
+        self, root: Path
+    ) -> list[tuple[str, str, str, Literal["workspace", "user"]]]:
+        return await asyncio.to_thread(composer.commands, root)
+
+    def upload_key(self, path: Path) -> str | None:
+        return composer.upload_key(self._config.state_dir, path)
+
+    def upload_exists(self, key: str) -> bool:
+        return composer.upload_exists(self._config.state_dir, key)
+
+    async def upload_image(self, data: bytes, suffix: str) -> Path:
+        async with self._upload_lock:
+            return await asyncio.to_thread(
+                composer.save_upload, self._config.state_dir, data, suffix
+            )
+
+    async def prune_uploads(self) -> None:
+        with contextlib.suppress(OSError, ValueError):
+            await asyncio.to_thread(composer.prune_uploads, self._config.state_dir)
 
     @property
     def workspace_root(self) -> Path:

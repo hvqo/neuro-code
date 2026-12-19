@@ -1,5 +1,17 @@
+import { useServer } from '../app/ServerContext';
+import { useSwitchWorkspace } from '../app/native';
+import {
+  GeneralSection,
+  AppearanceSection,
+  useSettingsMutation,
+} from './settings/GeneralAndAppearanceSections';
+import { DataSessionsSection } from './settings/CapabilitiesAndDataSections';
+import { SearchDialog } from './sidebar/SearchDialog';
+import { TitleBar } from '../app/TitleBar';
+import { notifyTurn } from '../app/ServerContext';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -18,7 +30,8 @@ import { WorkbenchDrawer } from './workbench/WorkbenchDrawer';
 import { RunsTab } from './workbench/RunsTab';
 import { TerminalTab } from './workbench/TerminalTab';
 
-const { connect, dispose, focus, close, send } = vi.hoisted(() => ({
+const { connect, dispose, focus, close, send, sessionClose } = vi.hoisted(() => ({
+  sessionClose: vi.fn(),
   connect: vi.fn(),
   dispose: vi.fn(),
   focus: vi.fn(),
@@ -32,7 +45,7 @@ vi.mock('../transport/ws', () => ({
   },
   SessionSocketClient: class {
     connect() {}
-    close() {}
+    close = sessionClose;
     getStatus() {
       return 'connected';
     }
@@ -84,8 +97,25 @@ function setup(children: ReactNode, git = true, history = false) {
   let count = 0;
   const api = {
     cache,
+    switchActiveProvider: vi.fn(async () => ({ selected_profile: 'test', model: 'test' })),
     applyWorktree: vi.fn(async () => ({ applied: true, files: ['hello.txt'] })),
-    getSettings: vi.fn(async () => ({ theme: 'light', language: 'en' })),
+    uploadAttachment: vi.fn(async () => ({ path: '/state/test.png' })),
+    getSessionAttachment: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
+    getSettings: vi.fn(async () => ({
+      theme: 'porcelain',
+      language: 'en',
+      font_scale: 'standard',
+    })),
+    updateSettings: vi.fn(async (patch: Record<string, string>) => ({
+      theme: 'porcelain',
+      language: 'en',
+      ...patch,
+    })),
+    getDiagnostics: vi.fn(async () => ({
+      workspace: '/repo',
+      text: 'Bearer secret-value sk-demo-value',
+      api_key: 'dummycredential',
+    })),
     getWorkspace: vi.fn(async () => ({ workspace: '/repo' })),
     listWorktrees: vi.fn(async () => ({ git_available: git, worktrees: [] })),
     listProjects: vi.fn(async () => ({ projects: [] })),
@@ -98,6 +128,7 @@ function setup(children: ReactNode, git = true, history = false) {
       messages: history
         ? [
             { role: 'user', content: 'First prompt' },
+            { role: 'assistant', content: 'First answer' },
             { role: 'user', content: 'Second prompt' },
           ]
         : [],
@@ -219,6 +250,7 @@ function setup(children: ReactNode, git = true, history = false) {
 }
 
 beforeEach(() => {
+  localStorage.clear();
   vi.clearAllMocks();
   useToastStore.getState().clear();
   useStreamStore.setState({ sessions: {} });
@@ -536,5 +568,392 @@ it.each(['code_only', 'code_and_conversation'])(
     );
     expect(api.getSessionDetail.mock.calls.length).toBeGreaterThan(1);
     expect(api.getCheckpoints.mock.calls.length).toBeGreaterThan(1);
+  },
+);
+
+it('copies an answer, edits a question and retries only after confirmation', async () => {
+  useLayoutStore.setState({ activeSessionId: 'a' });
+  const user = userEvent.setup();
+  setup(<ConversationPane />, true, true);
+  await screen.findByText('First answer');
+  await user.click(screen.getAllByRole('button', { name: 'Copy' })[1]!);
+  expect(await navigator.clipboard.readText()).toBe('First answer');
+  expect(screen.getByRole('button', { name: 'Copied' })).toBeVisible();
+  await user.click(screen.getAllByRole('button', { name: 'Edit and resend' })[0]!);
+  expect(screen.getByLabelText('Prompt input')).toHaveValue('First prompt');
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try {
+    const retry = screen.getByRole('button', { name: 'Regenerate' });
+    await user.click(retry);
+    expect(send).not.toHaveBeenCalled();
+    await user.click(retry);
+    await waitFor(() => expect(send).toHaveBeenCalledWith('First prompt', []));
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+it('keeps the pending image in the user bubble and only sends its path and name', async () => {
+  const user = userEvent.setup();
+  useLayoutStore.setState({ activeSessionId: 'b' });
+  const api = setup(<ConversationPane />);
+  const input = screen.getByLabelText('Prompt input');
+  const file = new File(['png'], 'capture.png', { type: 'image/png' });
+  fireEvent.paste(input, { clipboardData: { files: [file] } });
+  await screen.findByAltText('capture.png');
+  await user.type(input, 'Describe it{Enter}');
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledWith('Describe it', [
+      { path: '/state/test.png', filename: 'capture.png' },
+    ]),
+  );
+  expect(api.uploadAttachment).toHaveBeenCalledTimes(1);
+  const bubble = await screen.findByText('Describe it');
+  const thumbnail = within(bubble).getByRole('img', { name: 'capture.png' });
+  expect(thumbnail).toHaveAttribute('src', 'data:image/png;base64,cG5n');
+  await user.click(thumbnail);
+  expect(within(screen.getByRole('dialog')).getByAltText('capture.png')).toBeVisible();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('loads authenticated history images, falls back on expiry and releases blob URLs', async () => {
+  const create = vi.fn(() => 'blob:history');
+  const revoke = vi.fn();
+  const original = URL;
+  class BlobURL extends original {
+    static createObjectURL = create;
+    static revokeObjectURL = revoke;
+  }
+  vi.stubGlobal('URL', BlobURL);
+  try {
+    useLayoutStore.setState({ activeSessionId: 'a' });
+    const api = setup(<ConversationPane />, true, true);
+    await screen.findByText('First answer');
+    const image = {
+      attachment_id: 'pic',
+      kind: 'image',
+      filename: 'photo.png',
+      mime_type: 'image/png',
+      available: true,
+      size_bytes: 3,
+    };
+    api.getSessionAttachment.mockRejectedValueOnce(new Error('404'));
+    act(() => {
+      api.cache.setQueryData(queryKeys.sessionDetail('a'), {
+        session,
+        messages: [
+          {
+            role: 'user',
+            content: 'Look',
+            attachments: [
+              { ...image, attachment_id: 'lost' },
+              image,
+              { ...image, attachment_id: 'text', kind: 'file', filename: 'note.txt' },
+            ],
+          },
+        ],
+      });
+    });
+    expect(await screen.findByText('Image expired or unavailable')).toBeVisible();
+    expect(await screen.findByAltText('photo.png')).toHaveAttribute('src', 'blob:history');
+    expect(screen.getByText('note.txt')).toBeVisible();
+    expect(api.getSessionAttachment).toHaveBeenCalledWith('a', 'pic', expect.any(AbortSignal));
+    act(() => {
+      useLayoutStore.getState().selectSession('b');
+    });
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:history'));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+it('navigates actions, providers and history from the global palette', async () => {
+  const api = setup(<SearchDialog />);
+  const open = async (meta = false) => {
+    fireEvent.keyDown(window, { ctrlKey: !meta, metaKey: meta, key: 'k' });
+    return screen.findByRole('combobox');
+  };
+  const input = await open();
+  await screen.findByText('test · test');
+  expect(screen.getByText('Actions')).toBeVisible();
+  fireEvent.change(input, { target: { value: '终端' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(useLayoutStore.getState().workbenchTab).toBe('terminal');
+  const model = await open(true);
+  fireEvent.change(model, { target: { value: 'test · test' } });
+  await screen.findByText('test · test');
+  expect(screen.getByRole('option', { selected: true })).toHaveTextContent('test · test');
+  fireEvent.keyDown(model, { key: 'Enter' });
+  await waitFor(() => expect(api.switchActiveProvider).toHaveBeenCalledWith({ profile: 'test' }));
+  const history = await open();
+  await screen.findByText('Feature A');
+  fireEvent.keyDown(history, { key: 'ArrowUp' });
+  fireEvent.keyDown(history, { key: 'Enter' });
+  expect(useLayoutStore.getState().activeSessionId).toBe('a');
+});
+
+it('shows worktree totals and sources and routes to composer and diff', async () => {
+  vi.stubGlobal('neuroDesktop', {
+    workspaceInstructions: async () => ['AGENTS.md'],
+    openInEditor: vi.fn(async () => ({ ok: true })),
+  });
+  try {
+    useLayoutStore.setState({ activeSessionId: 'a', workbenchOpen: false });
+    const api = setup(
+      <>
+        <TitleBar />
+        <textarea data-composer-input aria-label="focus" />
+      </>,
+      true,
+      true,
+    );
+    const open = () => fireEvent.click(screen.getByLabelText('Changes and sources'));
+    await screen.findByTestId('changes-dot');
+    act(() => {
+      api.cache.setQueryData(queryKeys.sessionDetail('a'), {
+        session,
+        messages: [
+          {
+            role: 'user',
+            content: '@one.ts @two @three @four @five',
+            attachments: [{ filename: 'shot.png' }],
+          },
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ tool_name: 'skill', arguments: { name: 'lint' } }],
+          },
+        ],
+      });
+    });
+    open();
+    expect(await screen.findByText('repo · neuro/feature-a')).toBeVisible();
+    expect(screen.getByText('+12')).toBeVisible();
+    expect(screen.getByText('-3')).toBeVisible();
+    fireEvent.click(await screen.findByText('View all'));
+    expect(await screen.findByText('AGENTS.md')).toBeVisible();
+    expect(screen.getByText('lint')).toBeVisible();
+    fireEvent.click(screen.getByLabelText('Add context'));
+    await waitFor(() => expect(screen.getByLabelText('focus')).toHaveFocus());
+    open();
+    fireEvent.click(await screen.findByText('+12'));
+    expect(useLayoutStore.getState()).toMatchObject({ workbenchOpen: true, workbenchTab: 'diff' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('honors notification preferences and routes native clicks to sessions', () => {
+  let click!: (id: string) => void;
+  const notifyUser = vi.fn(async () => {});
+  vi.stubGlobal('neuroDesktop', {
+    notifyUser,
+    onNotificationClick: (cb: typeof click) => {
+      click = cb;
+      return () => {};
+    },
+  });
+  try {
+    setup(<div />);
+    const event = {
+      type: 'approval_requested' as const,
+      seq: 1,
+      timestamp: '',
+      session_id: 'a',
+      payload: { tool_name: 'bash' },
+    };
+    useLayoutStore.setState({ notifications: false });
+    notifyTurn(event, 'Feature A');
+    expect(notifyUser).not.toHaveBeenCalled();
+    useLayoutStore.setState({ notifications: true });
+    notifyTurn(event, 'Feature A');
+    expect(notifyUser).toHaveBeenCalledTimes(1);
+    act(() => click('a'));
+    expect(useLayoutStore.getState().activeSessionId).toBe('a');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('bounds and deduplicates recent workspaces and saves native settings', () => {
+  const state = useLayoutStore.getState();
+  try {
+    for (let i = 0; i < 12; i++) state.rememberWorkspace('C:/Work/' + i);
+    state.rememberWorkspace('c:\\work\\6');
+    state.setDefaultEditor('cursor');
+    state.setNotifications(false);
+    const saved = JSON.parse(localStorage.getItem('neuro-native-v1')!);
+    expect(saved).toMatchObject({ defaultEditor: 'cursor', notifications: false });
+    expect(saved.recentWorkspaces).toHaveLength(10);
+    expect(saved.recentWorkspaces[0]).toBe('c:\\work\\6');
+    expect(saved.recentWorkspaces).not.toContain('C:/Work/6');
+    state.forgetWorkspace('c:\\work\\6');
+    expect(useLayoutStore.getState().recentWorkspaces).toHaveLength(9);
+  } finally {
+    useLayoutStore.setState(state);
+    localStorage.removeItem('neuro-native-v1');
+  }
+});
+
+function Preferences() {
+  const save = useSettingsMutation();
+  const props = { settings: null, isSaving: save.isPending, onUpdateSettings: save.mutate };
+  return (
+    <>
+      <GeneralSection {...props} workspace={null} />
+      <AppearanceSection {...props} />
+    </>
+  );
+}
+
+it('syncs authoritative theme and language while keeping font scale local', async () => {
+  const layout = useLayoutStore.getState();
+  layout.setThemeMode('dark');
+  layout.setLanguage('zh-CN');
+  layout.setFontScale('large');
+  const api = setup(<Preferences />);
+  await waitFor(() => expect(localStorage.getItem('neuro-desktop-language')).toBe('en'));
+  expect(localStorage.getItem('neuro-desktop-theme')).toBe('light');
+  expect(useLayoutStore.getState().fontScale).toBe('large');
+  fireEvent.click(screen.getByText('Dark'));
+  await waitFor(() => expect(localStorage.getItem('neuro-desktop-theme')).toBe('dark'));
+  expect(api.updateSettings).toHaveBeenCalledWith({ theme: 'graphite' });
+  fireEvent.click(screen.getByText('简体中文'));
+  await waitFor(() => expect(localStorage.getItem('neuro-desktop-language')).toBe('zh-CN'));
+  expect(api.updateSettings).toHaveBeenCalledWith({ language: 'zh-CN' });
+});
+
+function SwitchTest() {
+  const change = useSwitchWorkspace();
+  const { ensureSessionSocket, connection, isSwitchingWorkspace } = useServer();
+  return (
+    <>
+      <button onClick={() => ensureSessionSocket('a')}>connect</button>
+      <button onClick={() => void change('/next')}>switch</button>
+      <span>{isSwitchingWorkspace ? 'waiting' : connection?.workspace}</span>
+    </>
+  );
+}
+
+it('drains sockets before one switch and drops old cache, selection and streams', async () => {
+  let finish!: () => void;
+  const switchWorkspace = vi.fn(
+    () =>
+      new Promise((resolve) => {
+        finish = () =>
+          resolve({
+            workspace: '/next',
+            baseUrl: 'http://next',
+            wsBaseUrl: 'ws://next',
+            token: 'other',
+            platform: 'linux',
+          });
+      }),
+  );
+  vi.stubGlobal('neuroDesktop', { switchWorkspace });
+  try {
+    useLayoutStore.setState({ activeSessionId: 'a' });
+    const api = setup(
+      <>
+        <SwitchTest />
+        <TerminalTab />
+      </>,
+    );
+    await waitFor(() => expect(connect).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByText('connect'));
+    expect(useStreamStore.getState().sessions.a).toBeDefined();
+    api.cache.setQueryData(['old-private'], ['private']);
+    fireEvent.click(screen.getByText('switch'));
+    fireEvent.click(screen.getByText('switch'));
+    expect(switchWorkspace).toHaveBeenCalledOnce();
+    expect(sessionClose).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(screen.getByText('waiting')).toBeVisible();
+    await act(async () => finish());
+    expect(api.cache.getQueryData(['old-private'])).toBeUndefined();
+    expect(useStreamStore.getState().sessions).toEqual({});
+    expect(useLayoutStore.getState().activeSessionId).toBeNull();
+    expect(useLayoutStore.getState().recentWorkspaces[0]).toBe('/next');
+    expect(useToastStore.getState().items.some((i) => i.kind === 'error')).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps the original workspace on failure and releases the switch lock', async () => {
+  const switchWorkspace = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('missing'))
+    .mockResolvedValueOnce({ workspace: '/next', baseUrl: 'http://next' });
+  vi.stubGlobal('neuroDesktop', { switchWorkspace });
+  try {
+    const api = setup(<SwitchTest />);
+    api.cache.setQueryData(['old'], 1);
+    fireEvent.click(screen.getByText('switch'));
+    expect(await screen.findByText('/repo')).toBeVisible();
+    expect(api.cache.getQueryData(['old'])).toBe(1);
+    expect(useToastStore.getState().items.some((i) => i.kind === 'error')).toBe(true);
+    fireEvent.click(screen.getByText('switch'));
+    expect(await screen.findByText('/next')).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([true, false])(
+  'exports only redacted diagnostics with native bridge %s',
+  async (native) => {
+    const saveDiagnosticsFile = vi.fn(
+      async (_file: { content: string; defaultFilename: string }) => ({ saved: true }),
+    );
+    let blob: Blob | undefined;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.stubGlobal(
+      'neuroDesktop',
+      native
+        ? {
+            saveDiagnosticsFile,
+            getSidecarDiagnostics: async () => ({
+              logs: ['Bearer secret-value', 'sk-demo-value', 'test'],
+            }),
+          }
+        : undefined,
+    );
+    const create = vi.fn((file: Blob) => {
+      blob = file;
+      return 'blob:diagnostics';
+    });
+    const previous = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    URL.createObjectURL = create;
+    URL.revokeObjectURL = vi.fn();
+    try {
+      useLayoutStore.setState({ activeSessionId: 'a' });
+      const api = setup(
+        <DataSessionsSection settings={null} isSaving={false} onUpdateSettings={vi.fn()} />,
+      );
+      fireEvent.click(screen.getByText('Export JSON report'));
+      await waitFor(() => expect(native ? saveDiagnosticsFile : click).toHaveBeenCalledOnce());
+      expect(api.getDiagnostics).toHaveBeenCalledWith('a');
+      const file = saveDiagnosticsFile.mock.calls[0]!;
+      const content = native
+        ? file[0].content
+        : await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.readAsText(blob!);
+          });
+      if (native)
+        expect(file[0].defaultFilename).toMatch(/^neuro-code-diagnostics-\d{8}-\d{6}\.json$/);
+      else expect(JSON.parse(content).sidecar.status).toBe('browser-dev');
+      expect(content).not.toMatch(/secret-value|sk-demo-value|dummycredential|"test"/);
+      expect(JSON.parse(content).desktop.connectionState).toBe('connected');
+    } finally {
+      URL.createObjectURL = previous;
+      URL.revokeObjectURL = revoke;
+      click.mockRestore();
+      vi.unstubAllGlobals();
+    }
   },
 );

@@ -70,6 +70,8 @@ def main() -> int:
     parser.add_argument("--apply-edit-log-dir")
     args = parser.parse_args()
     mode = args.mode
+    items: list[dict[str, object]] = []
+    version = 0
     current_uri = ""
     current_text = ""
     workspace_root: Path | None = None
@@ -157,6 +159,9 @@ def main() -> int:
                 "workspaceSymbolProvider": True,
                 "diagnosticProvider": False if mode in {"no-publish", "push-diagnostics"} else {},
             }
+            if mode == "post-edit":
+                capabilities["diagnosticProvider"] = False
+                capabilities["textDocumentSync"] = {"change": 1, "save": {"includeText": True}}
             if mode == "minimal":
                 capabilities = {"positionEncoding": "utf-16"}
             if mode == "initialize-error":
@@ -180,6 +185,30 @@ def main() -> int:
             continue
         if method == "initialized":
             continue
+        if mode == "post-edit" and method == "textDocument/didSave":
+            assert message["params"]["text"] == current_text
+            items = []
+            for line, source in enumerate(current_text.splitlines()):
+                for severity, token in enumerate(("BAD", "WARN", "INFO", "HINT"), start=1):
+                    if token in source:
+                        point = {"line": line, "character": source.index(token)}
+                        items.append(
+                            {
+                                "range": {"start": point, "end": point},
+                                "severity": severity,
+                                "message": source.strip(),
+                            }
+                        )
+            if current_text.startswith("SILENT"):
+                continue
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "method": "textDocument/publishDiagnostics",
+                    "params": {"uri": current_uri, "version": version, "diagnostics": items},
+                }
+            )
+            continue
         if method == "textDocument/didOpen" or method == "textDocument/didChange":
             params = message.get("params")
             if isinstance(params, dict):
@@ -194,6 +223,21 @@ def main() -> int:
                     last_change = changes[-1]
                     if isinstance(last_change, dict) and isinstance(last_change.get("text"), str):
                         current_text = last_change["text"]
+            if mode == "post-edit":
+                version = message["params"]["textDocument"]["version"]
+                if current_text.startswith("STALE"):
+                    send(
+                        {
+                            "jsonrpc": "2.0",
+                            "method": "textDocument/publishDiagnostics",
+                            "params": {
+                                "uri": current_uri,
+                                "version": version - 1,
+                                "diagnostics": items,
+                            },
+                        }
+                    )
+                continue
             if mode == "push-diagnostics":
                 version = 0
                 if isinstance(params, dict) and isinstance(params.get("textDocument"), dict):

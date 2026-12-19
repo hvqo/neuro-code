@@ -69,9 +69,11 @@ export type ToolActivityGroup =
       item: ToolActivityItem;
     };
 
+export type PendingAttachment = { path: string; name: string; preview?: string };
+
 export interface PendingUserMessage {
   text: string;
-  attachments: string[];
+  attachments: PendingAttachment[];
   baselineMessageCount: number;
   /** Zero-based index of this prompt among the session's user messages. */
   userOrdinal?: number;
@@ -114,6 +116,7 @@ export interface SessionStreamState {
   timeline: StreamTimelineEntry[];
   turnStartedAt: number | null;
   turnDurations: RecordedTurnDuration[];
+  lastApproval?: ApprovalResolvedPayload;
   pendingApprovals: ApprovalRequestedPayload[];
   pendingUserInputs: UserInputRequestedPayload[];
   liveContextUsage: ContextUsageUpdatedPayload | null;
@@ -646,6 +649,7 @@ export function reduceServerEvent(
       const p = payload as unknown as ApprovalResolvedPayload;
       return {
         ...prev,
+        lastApproval: p,
         pendingApprovals: prev.pendingApprovals.filter(
           (entry) => entry.approval_id !== p.approval_id,
         ),
@@ -794,6 +798,7 @@ export function reduceServerEvent(
 
 interface StreamStoreState {
   sessions: Record<string, SessionStreamState>;
+  stagePrompt: (sessionId: string, message: PendingUserMessage) => void;
   beginTurn: (sessionId: string, pendingUserMessage?: PendingUserMessage | null) => void;
   clearPendingUserMessage: (sessionId: string) => void;
   applyServerEvent: (envelope: ServerEventEnvelope) => void;
@@ -805,6 +810,17 @@ interface StreamStoreState {
 
 export const useStreamStore = create<StreamStoreState>((set) => ({
   sessions: {},
+
+  stagePrompt: (sessionId, pendingUserMessage) =>
+    set((state) => ({
+      sessions: {
+        ...state.sessions,
+        [sessionId]: {
+          ...(state.sessions[sessionId] ?? createEmptySessionStream()),
+          pendingUserMessage,
+        },
+      },
+    })),
 
   beginTurn: (sessionId, pendingUserMessage = null) =>
     set((state) => {
@@ -822,6 +838,7 @@ export const useStreamStore = create<StreamStoreState>((set) => ({
             toolActivities: [],
             timeline: [],
             turnStartedAt: Date.now(),
+            lastApproval: undefined,
             pendingApprovals: [],
             pendingUserInputs: [],
             lastError: null,

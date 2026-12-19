@@ -4,12 +4,14 @@ import { RotateCcw } from 'lucide-react';
 import { RestoreDialog, useCheckpoints } from '../workbench/Checkpoints';
 import type { CheckpointSchema } from '../../transport/generated';
 import { ConnectionBanner } from '../../app/ConnectionBanner';
+import {useSwitchWorkspace} from '../../app/native';
 import { useServer } from '../../app/ServerContext';
 import { NeuroLogo } from '../../design-system/NeuroLogo';
 import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
 import {
+  type PendingAttachment,
   EMPTY_SESSION_STREAM,
   buildConversationBlocks,
   splitLiveTurn,
@@ -22,7 +24,9 @@ import type {
   CreateSessionRequest,
   SettingsResponse,
 } from '../../transport/generated';
-import { ApprovalCard } from './ApprovalCard';
+import { MessageAttachments } from './MessageAttachments';
+import { MessageActions } from './MessageActions';
+import { ApprovalCard, ApprovalSummary } from './ApprovalCard';
 import { Composer } from './Composer';
 import { MarkdownContent } from './MarkdownContent';
 import { TurnProcessDisclosure } from './TurnProcessDisclosure';
@@ -32,7 +36,6 @@ export function ConversationPane() {
   const {
     client,
     connection,
-    setConnection,
     sendPrompt,
     cancelTurn,
     respondApproval,
@@ -51,7 +54,10 @@ export function ConversationPane() {
   const [execution, setExecution] = useState<CreateSessionRequest>({});
   const [creating, setCreating] = useState(false);
   const trees = useWorktrees();
-  const [draftSeed, setDraftSeed] = useState<{ id: number; text: string } | null>(null);
+  type Seed = { id: number; text: string; edit?: boolean };
+  const [draftSeed, storeSeed] = useState<(Seed & { owner: string | null }) | null>(null);
+  const setDraftSeed = (seed: Seed | null) =>
+    storeSeed(seed && { ...seed, owner: activeSessionId });
 
   useEffect(() => {
     setExecution({});
@@ -168,10 +174,10 @@ export function ConversationPane() {
   const providers = providersQuery.data?.profiles ?? [];
   const hasReadyProvider = providers.some((p) => p.available && p.credential_configured);
 
-  const handleSend = async (promptText: string, attachmentPaths: string[]) => {
+  const handleSend = async (promptText: string, attachments: PendingAttachment[]) => {
     if (!client) {
       notifyError('Cannot send message', 'Local Neuro Code backend is not connected.');
-      return;
+      return false;
     }
     if (providersQuery.isSuccess && !hasReadyProvider) {
       notifyError(
@@ -184,10 +190,10 @@ export function ConversationPane() {
           onClick: () => openSettings('providers'),
         },
       );
-      return;
+      return false;
     }
 
-    if (blocked) return;
+    if (blocked) return false;
     try {
       let targetSessionId = activeSessionId;
       const newTree = canChooseEnvironment && execution.execution_mode === 'worktree';
@@ -207,17 +213,16 @@ export function ConversationPane() {
         selectSession(targetSessionId);
         void queryClient.invalidateQueries({ queryKey: ['sessions'] });
       }
-      const attachments = attachmentPaths.map((filePath) => ({ path: filePath }));
       pinnedToBottomRef.current = true;
-      await sendPrompt(targetSessionId, promptText, attachments);
+      return await sendPrompt(targetSessionId, promptText, attachments);
     } catch (error) {
-      setDraftSeed({ id: Date.now(), text: promptText });
       notifyError(
         execution.execution_mode === 'worktree'
           ? t('worktree.createFailed')
           : 'Failed to start conversation turn',
         creationError(t, error),
       );
+      return false;
     } finally {
       setCreating(false);
     }
@@ -238,28 +243,7 @@ export function ConversationPane() {
     void handleSend(promptText, []);
   };
 
-  const handleSelectWorkspace = async () => {
-    if (!window.neuroDesktop) {
-      notifyInfo(
-        language === 'zh-CN' ? '请在桌面端窗口中切换工作区' : 'Available in Electron window',
-        workspaceQuery.data?.workspace || connection?.workspace || '.',
-      );
-      return;
-    }
-    try {
-      const picked = await window.neuroDesktop.selectWorkspaceDirectory();
-      if (!picked.cancelled && picked.connection) {
-        selectSession(null);
-        setConnection(picked.connection);
-        notifySuccess(
-          language === 'zh-CN' ? '已切换工作区' : 'Workspace switched',
-          picked.workspace,
-        );
-      }
-    } catch (error) {
-      notifyError('Failed to switch workspace', error);
-    }
-  };
+  const handleSelectWorkspace = useSwitchWorkspace();
 
   const messages = detailQuery.data?.messages ?? [];
   const canChooseEnvironment =
@@ -292,6 +276,7 @@ export function ConversationPane() {
     Boolean(activeSessionId && !detailQuery.data) ||
     unavailable(currentSession) ||
     (canChooseEnvironment && execution.execution_mode === 'worktree' && !gitAvailable);
+  const prompts = messages.filter((m) => m.role === 'user').map((m) => m.content);
   const conversationBlocks = useMemo(() => buildConversationBlocks(messages), [messages]);
   const turnDurationByOrdinal = useMemo(() => {
     const map = new Map<number, number>();
@@ -437,6 +422,12 @@ export function ConversationPane() {
                 const node = byOrdinal.get(block.userOrdinal);
                 return (
                   <div key={block.key} className="group flex items-center justify-end gap-1.5">
+                    <MessageActions
+                      text={block.message.content}
+                      onEdit={() =>
+                        setDraftSeed({ id: Date.now(), text: block.message.content, edit: true })
+                      }
+                    />
                     {node && !stream.isStreaming && (
                       <button
                         type="button"
@@ -458,6 +449,11 @@ export function ConversationPane() {
                         boxShadow: '0 0 0 0.5px var(--border-hairline)',
                       }}
                     >
+                      <MessageAttachments
+                        client={client}
+                        sessionId={activeSessionId}
+                        stored={block.message.attachments}
+                      />
                       {block.message.content}
                     </div>
                   </div>
@@ -467,14 +463,30 @@ export function ConversationPane() {
                 block.userOrdinal !== null
                   ? (turnDurationByOrdinal.get(block.userOrdinal) ?? null)
                   : null;
+              const prompt = block.userOrdinal === null ? undefined : prompts[block.userOrdinal];
               return (
-                <div key={block.key} className="space-y-1.5">
+                <div key={block.key} className="group space-y-1.5">
                   <TurnProcessDisclosure
                     steps={block.turn.process}
                     working={false}
                     durationMs={recordedDuration}
                   />
-                  {block.turn.answer ? <MarkdownContent content={block.turn.answer} /> : null}
+                  {block.turn.answer ? (
+                    <>
+                      <MarkdownContent content={block.turn.answer} />
+                      <MessageActions
+                        text={block.turn.answer}
+                        onRetry={
+                          !stream.isStreaming && !creating && !blocked && prompt
+                            ? () => {
+                                if (window.confirm(t('composer.confirmRetry')))
+                                  void handleSend(prompt, []);
+                              }
+                            : undefined
+                        }
+                      />
+                    </>
+                  ) : null}
                 </div>
               );
             })}
@@ -495,6 +507,11 @@ export function ConversationPane() {
                     boxShadow: '0 0 0 0.5px var(--border-hairline)',
                   }}
                 >
+                  <MessageAttachments
+                    client={client}
+                    sessionId={activeSessionId}
+                    pending={stream.pendingUserMessage.attachments}
+                  />
                   {stream.pendingUserMessage.text}
                 </div>
               </div>
@@ -537,14 +554,15 @@ export function ConversationPane() {
             ) : null}
 
             {/* Inline Approval & ask_user cards directly above Composer */}
+            {stream.lastApproval && <ApprovalSummary result={stream.lastApproval} />}
             {activeSessionId && stream.pendingApprovals.length > 0 ? (
               <div className="space-y-2.5 pt-2">
                 {stream.pendingApprovals.map((approval) => (
                   <ApprovalCard
                     key={approval.approval_id}
                     approval={approval}
-                    onDecision={(approvalId, decision, reason) =>
-                      respondApproval(activeSessionId, approvalId, decision, reason)
+                    onDecision={(approvalId, decision, reason, scopeId) =>
+                      respondApproval(activeSessionId, approvalId, decision, reason, scopeId)
                     }
                   />
                 ))}
@@ -578,6 +596,59 @@ export function ConversationPane() {
       >
         <Composer
           key={activeSessionId ?? 'draft'}
+          client={client}
+          sessionId={activeSessionId}
+          workspaceKey={connection?.workspace}
+          onStart={async (mode) => {
+            if (!client || creating || stream.isStreaming) return;
+            setCreating(true);
+            try {
+              const result =
+                mode === 'fork' && activeSessionId
+                  ? await client.forkSession(activeSessionId)
+                  : await client.createSession({
+                      execution_mode: mode === 'worktree' ? 'worktree' : 'local',
+                      project_id: currentSession?.project_id,
+                    });
+              selectSession(result.session.id);
+              void queryClient.invalidateQueries({ queryKey: ['sessions'] });
+              void queryClient.invalidateQueries({ queryKey: queryKeys.worktrees });
+            } catch (error) {
+              notifyError(t('slash.failed'), creationError(t, error));
+            } finally {
+              setCreating(false);
+            }
+          }}
+          onUndo={() => {
+            if (
+              !activeSessionId ||
+              !client ||
+              blocked ||
+              stream.isStreaming ||
+              !window.confirm(t('composer.confirmUndo'))
+            )
+              return;
+            void client
+              .executeSessionUndo(activeSessionId)
+              .then((result) => {
+                if (!result.rolled_back) {
+                  notifyError(t('composer.undoError'), result.reason ?? undefined);
+                  return;
+                }
+                for (const queryKey of [
+                  queryKeys.diff(activeSessionId),
+                  queryKeys.undo(activeSessionId),
+                  queryKeys.checkpoints(activeSessionId),
+                  queryKeys.worktrees,
+                  queryKeys.workspace,
+                  queryKeys.git,
+                ]) {
+                  void queryClient.invalidateQueries({ queryKey });
+                }
+                notifyInfo(t('checkpoint.restored'));
+              })
+              .catch((error) => notifyError(t('composer.undoError'), error));
+          }}
           session={currentSession}
           gitAvailable={gitAvailable}
           canChooseEnvironment={canChooseEnvironment}
@@ -590,8 +661,8 @@ export function ConversationPane() {
           contextUsage={contextUsage}
           isStreaming={stream.isStreaming}
           isCompacting={stream.isCompacting || compactMutation.isPending}
-          draftSeed={draftSeed}
-          onSend={(promptText, paths) => void handleSend(promptText, paths)}
+          draftSeed={draftSeed?.owner === activeSessionId ? draftSeed : null}
+          onSend={handleSend}
           onCancel={() => {
             if (activeSessionId) cancelTurn(activeSessionId);
           }}

@@ -4,13 +4,14 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useT } from '../../i18n';
 import { useLayoutStore } from '../../stores/layoutStore';
+import { useCopyText } from './MessageActions';
 import { highlightCodeBlock } from './highlighter';
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
   const theme = useLayoutStore((s) => s.theme);
   const t = useT();
   const [highlighted, setHighlighted] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy: handleCopy } = useCopyText(code);
 
   useEffect(() => {
     let cancelled = false;
@@ -27,12 +28,6 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
     };
   }, [code, language, theme]);
 
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
   return (
     <div
       className="my-3 overflow-hidden rounded-[12px]"
@@ -45,7 +40,10 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
         className="border-hairline-b flex items-center justify-between px-3 py-1.5"
         style={{ backgroundColor: 'var(--bg-surface-subtle)' }}
       >
-        <span className="font-mono text-[11.5px] font-medium" style={{ color: 'var(--text-muted)' }}>
+        <span
+          className="font-mono text-[11.5px] font-medium"
+          style={{ color: 'var(--text-muted)' }}
+        >
           {language || 'text'}
         </span>
         <button

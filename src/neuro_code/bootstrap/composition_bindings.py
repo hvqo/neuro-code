@@ -93,6 +93,11 @@ from neuro_code.infrastructure.mcp.stdio import (
     McpStdioToolCollection,
 )
 from neuro_code.infrastructure.persistence.output_artifacts import FileToolOutputArtifactStore
+from neuro_code.infrastructure.tools.filesystem_mutation import (
+    ApplyPatchTool,
+    SearchReplaceTool,
+    WriteFileTool,
+)
 from neuro_code.infrastructure.tools.lsp import LspTool
 from neuro_code.infrastructure.tools.registry import ToolRegistry, default_tool_registry
 from neuro_code.infrastructure.tools.workspace_diff import WorkspaceMutationJournal
@@ -755,6 +760,11 @@ class CompositionBindingMixin(CompositionRootMixin):
                 return skill_tracker.current_result()
 
             lsp_service.set_visibility_policy(permissions)
+            if isinstance(tools.get("lsp"), LspTool):
+                for name in ("write_file", "search_replace", "apply_patch"):
+                    mutation = tools.get(name)
+                    if isinstance(mutation, WriteFileTool | SearchReplaceTool | ApplyPatchTool):
+                        mutation.post_edit = lsp_service.post_edit
             workspace_change_observer = self._workspace_change_observer_factory()
             if constraints.additional_workspace_roots:
                 workspace_change_observer = MultiRootWorkspaceChangeObserver(

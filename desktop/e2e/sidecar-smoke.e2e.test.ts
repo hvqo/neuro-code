@@ -12,7 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import type { ReadyHandshake } from '../electron/sidecar';
-import type { ServerEventEnvelope } from '../renderer/src/transport/generated';
+import type {
+  ApprovalRequestedPayload,
+  ServerEventEnvelope,
+} from '../renderer/src/transport/generated';
 import { DesktopHttpClient } from '../renderer/src/transport/http';
 import { SessionSocketClient, TerminalSocketClient } from '../renderer/src/transport/ws';
 
@@ -89,7 +92,8 @@ const mock = createServer(async (req, res) => {
       return;
     }
     // The finalizer and background project memory extraction also use this provider.
-    const kind = result ? 'reply' : body.tools?.length ? 'write' : 'memory';
+    const imageTurn = JSON.stringify(body.messages).includes('Describe this screenshot');
+    const kind = result || imageTurn ? 'reply' : body.tools?.length ? 'write' : 'memory';
     if (kind === 'write') lastPromptContext = JSON.stringify(body.messages);
     if (body.tools?.length) chatRequests.push(kind);
     streamCompletion(res, kind, id, round ? round + '\n' : updated);
@@ -275,6 +279,11 @@ it('serves public health and requires the stdin bearer token for workspace metad
   const url = http.baseUrl + '/api/v1/workspace';
   expect((await fetch(url)).status).toBe(401);
   expect((await fetch(url, { headers: { Authorization: 'Bearer wrong' } })).status).toBe(401);
+  const diagnostics = await http.getDiagnostics();
+  expect(await realpath(diagnostics.workspace)).toBe(await realpath(workspace));
+  expect(diagnostics.providers.some((p) => p.has_api_key)).toBe(true);
+  expect(JSON.stringify(diagnostics)).not.toContain(mockKey);
+  expect(JSON.stringify(diagnostics)).not.toContain(token);
   const metadata = await http.getWorkspace();
   expect(await realpath(metadata.workspace)).toBe(await realpath(workspace));
   expect(metadata.interaction_mode).toBe('normal');
@@ -513,11 +522,23 @@ it('restores code and conversation to before the second turn, then resends on th
   async function send(round: number) {
     events.length = 0;
     expect(client.sendPrompt('Checkpoint round ' + round)).toBe(true);
-    const approval = await waitFor('approval_requested');
-    const id = approval.payload?.approval_id;
-    if (typeof id !== 'string') throw new Error('Missing approval');
-    expect(client.sendApprovalResponse(id, 'allow_once')).toBe(true);
+    if (round === 1) {
+      const request = (await waitFor('approval_requested')).payload as ApprovalRequestedPayload;
+      const scope = request.scope_candidates?.find(
+        (candidate) => candidate.pattern === 'workspace_edits',
+      );
+      if (!scope) throw new Error('Missing workspace edit scope');
+      expect(
+        client.sendApprovalResponse(request.approval_id, 'allow_session', undefined, scope.id),
+      ).toBe(true);
+      expect((await waitFor('approval_resolved')).payload).toMatchObject({
+        decision: 'allow_session',
+        scope,
+      });
+    }
     await waitFor('turn_completed');
+    if (round !== 1)
+      expect(events.some((event) => event.type === 'approval_requested')).toBe(false);
     expect(await readFile(file, 'utf8')).toBe('Checkpoint round ' + round + '\n');
   }
   for (const round of [1, 2, 3]) await send(round);
@@ -616,5 +637,65 @@ it('keeps two PTYs independent and deletes only the selected shell', async () =>
         await http.deleteTerminal(entry.id);
       await waitForExit(entry.pid);
     }
+  }
+});
+
+it('discovers composer files and commands and stages an image in isolated state', async () => {
+  const dir = path.join(workspace, '.neuro-code', 'commands');
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, 'review.md'), 'Review $ARGUMENTS');
+  expect((await http.searchFiles('hlo')).files).toContain('hello.txt');
+  expect((await http.getCommands()).commands).toContainEqual(
+    expect.objectContaining({ name: 'review', source: 'workspace', template: 'Review $ARGUMENTS' }),
+  );
+  const data =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const image = await http.uploadAttachment({ filename: 'shot.png', mime_type: 'image/png', data });
+  expect(await realpath(path.dirname(image.path))).toBe(
+    await realpath(path.join(root, 'state', 'desktop-uploads')),
+  );
+  expect(await readFile(image.path)).toEqual(Buffer.from(data, 'base64'));
+
+  const { session } = await http.createSession({});
+  const events: ServerEventEnvelope[] = [];
+  const client = new SessionSocketClient({
+    sessionId: session.id,
+    wsBaseUrl,
+    token,
+    webSocketFactory,
+    onEvent: (event) => events.push(event),
+  });
+  chat = client;
+  client.connect();
+  try {
+    await vi.waitUntil(() => client.getStatus() === 'connected', { timeout: 5000 });
+    expect(
+      client.sendPrompt('Describe this screenshot', [
+        { path: image.path, filename: image.filename },
+      ]),
+    ).toBe(true);
+    await vi.waitUntil(
+      () => {
+        const failure = events.find((event) =>
+          ['turn_failed', 'error', 'approval_requested'].includes(event.type),
+        );
+        if (failure) throw new Error(JSON.stringify(failure));
+        return events.some((event) => event.type === 'turn_completed');
+      },
+      { timeout: 30000 },
+    );
+    const detail = await http.getSessionDetail(session.id);
+    const attachment = detail.messages.find((message) => message.role === 'user')?.attachments?.[0];
+    expect(attachment).toMatchObject({
+      kind: 'image',
+      filename: 'shot.png',
+      mime_type: 'image/png',
+      available: true,
+      size_bytes: Buffer.from(data, 'base64').length,
+    });
+    const blob = await http.getSessionAttachment(session.id, attachment!.attachment_id);
+    expect(Buffer.from(await blob.arrayBuffer())).toEqual(Buffer.from(data, 'base64'));
+  } finally {
+    client.close();
   }
 });

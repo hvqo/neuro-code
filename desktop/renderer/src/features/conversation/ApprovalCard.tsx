@@ -2,7 +2,12 @@ import { ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '../../design-system/primitives';
 import { useT } from '../../i18n';
-import type { ApprovalRequestedPayload, ApprovalResponseCommand } from '../../transport/generated';
+import type {
+  ApprovalRequestedPayload,
+  ApprovalResponseCommand,
+  ApprovalResolvedPayload,
+  ApprovalScopeCandidateSchema,
+} from '../../transport/generated';
 
 export interface ApprovalCardProps {
   approval: ApprovalRequestedPayload;
@@ -10,6 +15,7 @@ export interface ApprovalCardProps {
     approvalId: string,
     decision: ApprovalResponseCommand['decision'],
     reason?: string,
+    scopeCandidateId?: string,
   ) => void;
 }
 
@@ -112,7 +118,20 @@ export function ApprovalCard({ approval, onDecision }: ApprovalCardProps) {
               onClick={() => onDecision(approval.approval_id, 'allow_session')}
             >
               {t('approval.allowSession')}
+              {approval.scope_candidates?.length ? ' · ' + t('approval.exact') : null}
             </Button>
+            {approval.scope_candidates?.map((scope) => (
+              <Button
+                key={scope.id}
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  onDecision(approval.approval_id, 'allow_session', undefined, scope.id)
+                }
+              >
+                {t('approval.scope')} · {scopeLabel(t, scope)}
+              </Button>
+            ))}
             <Button
               variant="ghost"
               size="sm"
@@ -130,5 +149,37 @@ export function ApprovalCard({ approval, onDecision }: ApprovalCardProps) {
         </div>
       </div>
     </div>
+  );
+}
+
+function scopeLabel(t: ReturnType<typeof useT>, scope: ApprovalScopeCandidateSchema) {
+  const pattern = scope.pattern;
+  switch (pattern) {
+    case 'test':
+    case 'git_read':
+    case 'static_check':
+    case 'workspace_edits':
+      return t(`approval.${pattern}`);
+    default:
+      return scope.label;
+  }
+}
+export function ApprovalSummary({ result }: { result: ApprovalResolvedPayload }) {
+  const t = useT();
+  const label =
+    result.decision === 'allow_session'
+      ? t('approval.granted') +
+        ' · ' +
+        (result.scope ? scopeLabel(t, result.scope) : t('approval.exact'))
+      : result.decision === 'deny'
+        ? t('approval.denied')
+        : result.reason.startsWith('Invalid or unavailable scope')
+          ? t('approval.fallback')
+          : t('approval.once');
+  return (
+    <p role="status" className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+      <ShieldCheck size={14} />
+      {result.tool_name} · {label}
+    </p>
   );
 }

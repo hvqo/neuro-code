@@ -127,10 +127,12 @@ export class SessionSocketClient {
     approvalId: string,
     decision: ApprovalResponseCommand['decision'],
     reason?: string,
+    scopeCandidateId?: string,
   ): boolean {
     return this.sendCommand({
       type: 'approval_response',
       approval_id: approvalId,
+      ...(scopeCandidateId ? { scope_candidate_id: scopeCandidateId } : {}),
       decision,
       ...(reason ? { reason } : {}),
     });

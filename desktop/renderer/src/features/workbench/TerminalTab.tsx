@@ -88,6 +88,7 @@ function TerminalPane({ item, active }: { item: TerminalSummary; active: boolean
         if (!disposed) refresh();
       },
       onError: (event) =>
+        !disposed &&
         notifyError(translate(useLayoutStore.getState().language, 'terminal.error'), event.message),
       onClose: () => {
         if (!disposed) {
@@ -154,12 +155,12 @@ function TerminalPane({ item, active }: { item: TerminalSummary; active: boolean
 }
 
 export function TerminalTab({ visible = true }: { visible?: boolean }) {
-  const { connection } = useServer();
+  const { connection, isSwitchingWorkspace } = useServer();
   const [visited, setVisited] = useState(false);
   useEffect(() => {
     if (visible) setVisited(true);
   }, [visible]);
-  if (!connection || (!visited && !visible)) return null;
+  if (isSwitchingWorkspace || !connection || (!visited && !visible)) return null;
   return <TerminalTabs key={connection.wsBaseUrl} visible={visible} />;
 }
 
