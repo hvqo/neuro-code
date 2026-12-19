@@ -17,6 +17,7 @@ import { EMPTY_SESSION_STREAM, useStreamStore } from '../../stores/streamStore';
 import { DesktopApiError } from '../../transport/http';
 import { notifyError, notifySuccess } from '../../stores/toastStore';
 
+import { useWorkspaceDiff } from './useWorkspaceDiff';
 import { DiffReview } from './DiffReview';
 import { Timeline, useCheckpoints } from './Checkpoints';
 
@@ -85,7 +86,7 @@ function ApplyDialog({ target, close }: { target: CleanupTarget; close: () => vo
 }
 
 export function DiffTab() {
-  const { client } = useServer();
+  const { client, connection } = useServer();
   const queryClient = useQueryClient();
   const t = useT();
   const session = useActiveSession();
@@ -98,37 +99,7 @@ export function DiffTab() {
     activeSessionId ? (s.sessions[activeSessionId] ?? EMPTY_SESSION_STREAM) : EMPTY_SESSION_STREAM,
   );
 
-  const diffQuery = useQuery({
-    queryKey: activeSessionId
-      ? [...queryKeys.diff(activeSessionId), baseline ? 'baseline' : 'working']
-      : queryKeys.git,
-    queryFn: async () => {
-      if (!client) return null;
-      if (activeSessionId) {
-        return baseline
-          ? client.getSessionDiff(activeSessionId, 'baseline')
-          : client.getSessionDiff(activeSessionId);
-      }
-      const git = await client.getWorkspaceGit('all');
-      const combined = [git.staged_diff?.text, git.unstaged_diff?.text].filter(Boolean).join('\n');
-      return {
-        session_id: '',
-        files: (git.status?.entries ?? []).map((entry) => ({
-          path: entry.path,
-          status:
-            entry.kind === 'untracked' || entry.xy.includes('A')
-              ? ('created' as const)
-              : entry.xy.includes('D')
-                ? ('deleted' as const)
-                : ('modified' as const),
-          additions: 0,
-          deletions: 0,
-        })),
-        unified_diff: combined,
-      };
-    },
-    enabled: Boolean(client && (!activeSessionId || session) && !unavailable(session)),
-  });
+  const diffQuery = useWorkspaceDiff(session, baseline);
 
   const history = useLayoutStore((s) => s.showCheckpoints);
   const setHistory = (showCheckpoints: boolean) => useLayoutStore.setState({ showCheckpoints });
@@ -326,6 +297,7 @@ export function DiffTab() {
             </p>
           ) : (
             <DiffReview
+              root={session?.worktree_path ?? session?.cwd ?? connection?.workspace ?? ''}
               key={(activeSessionId ?? 'workspace') + scope}
               files={files}
               text={unifiedDiff}

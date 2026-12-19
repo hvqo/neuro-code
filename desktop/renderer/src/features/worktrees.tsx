@@ -59,6 +59,10 @@ export function creationError(t: ReturnType<typeof useT>, error: unknown) {
 }
 
 export function useActiveSession() {
+  return useSessionContext().session;
+}
+
+export function useSessionContext() {
   const { client } = useServer();
   const id = useLayoutStore((s) => s.activeSessionId);
   const trees = useWorktrees();
@@ -66,8 +70,8 @@ export function useActiveSession() {
     queryKey: queryKeys.sessionDetail(id ?? '__none__'),
     queryFn: () => client!.getSessionDetail(id!),
     enabled: Boolean(client && id),
-  }).data?.session;
-  return session && withWorktree(session, trees.data?.worktrees);
+  }).data;
+  return {session:session && withWorktree(session.session, trees.data?.worktrees), messages:session?.messages};
 }
 
 export function unavailable(session?: SessionSummarySchema) {

@@ -20,7 +20,6 @@ import { TitleBar } from './TitleBar';
 
 function DesktopShell() {
   const activeView = useLayoutStore((s) => s.activeView);
-  const setSearchOpen = useLayoutStore((s) => s.setSearchOpen);
   const openSettings = useLayoutStore((s) => s.openSettings);
   const closeSettings = useLayoutStore((s) => s.closeSettings);
   const toggleSidebar = useLayoutStore((s) => s.toggleSidebar);
@@ -57,10 +56,8 @@ function DesktopShell() {
       const mod = event.metaKey || event.ctrlKey;
       const key = event.key.toLowerCase();
 
-      if (mod && key === 'k') {
-        event.preventDefault();
-        setSearchOpen(true);
-      } else if (mod && key === ',') {
+      if (useLayoutStore.getState().searchOpen) return;
+      if (mod && key === ',') {
         event.preventDefault();
         if (useLayoutStore.getState().activeView === 'settings') {
           closeSettings();
@@ -82,7 +79,7 @@ function DesktopShell() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [closeSettings, openSettings, selectSession, setSearchOpen, toggleSidebar, toggleWorkbench]);
+  }, [closeSettings, openSettings, selectSession, toggleSidebar, toggleWorkbench]);
 
   return (
     <>

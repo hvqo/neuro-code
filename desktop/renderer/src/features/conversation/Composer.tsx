@@ -401,6 +401,7 @@ function DraftComposer({
         ) : null}
 
         <textarea
+          data-composer-input
           ref={textareaRef}
           rows={1}
           value={text}

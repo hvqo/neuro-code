@@ -1,3 +1,7 @@
+import { SearchDialog } from './sidebar/SearchDialog';
+import { TitleBar } from '../app/TitleBar';
+import { notifyTurn } from '../app/ServerContext';
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -84,6 +88,7 @@ function setup(children: ReactNode, git = true, history = false) {
   let count = 0;
   const api = {
     cache,
+    switchActiveProvider: vi.fn(async () => ({ selected_profile: 'test', model: 'test' })),
     applyWorktree: vi.fn(async () => ({ applied: true, files: ['hello.txt'] })),
     uploadAttachment: vi.fn(async () => ({ path: '/state/test.png' })),
     getSessionAttachment: vi.fn(async () => new Blob(['png'], { type: 'image/png' })),
@@ -637,5 +642,132 @@ it('loads authenticated history images, falls back on expiry and releases blob U
     await waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:history'));
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+it('navigates actions, providers and history from the global palette', async () => {
+  const api = setup(<SearchDialog />);
+  const open = async (meta = false) => {
+    fireEvent.keyDown(window, { ctrlKey: !meta, metaKey: meta, key: 'k' });
+    return screen.findByRole('combobox');
+  };
+  const input = await open();
+  await screen.findByText('test · test');
+  expect(screen.getByText('Actions')).toBeVisible();
+  fireEvent.change(input, { target: { value: '终端' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(useLayoutStore.getState().workbenchTab).toBe('terminal');
+  const model = await open(true);
+  fireEvent.change(model, { target: { value: 'test · test' } });
+  await screen.findByText('test · test');
+  expect(screen.getByRole('option', { selected: true })).toHaveTextContent('test · test');
+  fireEvent.keyDown(model, { key: 'Enter' });
+  await waitFor(() => expect(api.switchActiveProvider).toHaveBeenCalledWith({ profile: 'test' }));
+  const history = await open();
+  await screen.findByText('Feature A');
+  fireEvent.keyDown(history, { key: 'ArrowUp' });
+  fireEvent.keyDown(history, { key: 'Enter' });
+  expect(useLayoutStore.getState().activeSessionId).toBe('a');
+});
+
+it('shows worktree totals and sources and routes to composer and diff', async () => {
+  vi.stubGlobal('neuroDesktop', {
+    workspaceInstructions: async () => ['AGENTS.md'],
+    openInEditor: vi.fn(async () => ({ ok: true })),
+  });
+  try {
+    useLayoutStore.setState({ activeSessionId: 'a', workbenchOpen: false });
+    const api = setup(
+      <>
+        <TitleBar />
+        <textarea data-composer-input aria-label="focus" />
+      </>,
+      true,
+      true,
+    );
+    const open = () => fireEvent.click(screen.getByLabelText('Changes and sources'));
+    await screen.findByTestId('changes-dot');
+    act(() => {
+      api.cache.setQueryData(queryKeys.sessionDetail('a'), {
+        session,
+        messages: [
+          {
+            role: 'user',
+            content: '@one.ts @two @three @four @five',
+            attachments: [{ filename: 'shot.png' }],
+          },
+          {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ tool_name: 'skill', arguments: { name: 'lint' } }],
+          },
+        ],
+      });
+    });
+    open();
+    expect(await screen.findByText('repo · neuro/feature-a')).toBeVisible();
+    expect(screen.getByText('+12')).toBeVisible();
+    expect(screen.getByText('-3')).toBeVisible();
+    fireEvent.click(await screen.findByText('View all'));
+    expect(await screen.findByText('AGENTS.md')).toBeVisible();
+    expect(screen.getByText('lint')).toBeVisible();
+    fireEvent.click(screen.getByLabelText('Add context'));
+    await waitFor(() => expect(screen.getByLabelText('focus')).toHaveFocus());
+    open();
+    fireEvent.click(await screen.findByText('+12'));
+    expect(useLayoutStore.getState()).toMatchObject({ workbenchOpen: true, workbenchTab: 'diff' });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('honors notification preferences and routes native clicks to sessions', () => {
+  let click!: (id: string) => void;
+  const notifyUser = vi.fn(async () => {});
+  vi.stubGlobal('neuroDesktop', {
+    notifyUser,
+    onNotificationClick: (cb: typeof click) => {
+      click = cb;
+      return () => {};
+    },
+  });
+  try {
+    setup(<div />);
+    const event = {
+      type: 'approval_requested' as const,
+      seq: 1,
+      timestamp: '',
+      session_id: 'a',
+      payload: { tool_name: 'bash' },
+    };
+    useLayoutStore.setState({ notifications: false });
+    notifyTurn(event, 'Feature A');
+    expect(notifyUser).not.toHaveBeenCalled();
+    useLayoutStore.setState({ notifications: true });
+    notifyTurn(event, 'Feature A');
+    expect(notifyUser).toHaveBeenCalledTimes(1);
+    act(() => click('a'));
+    expect(useLayoutStore.getState().activeSessionId).toBe('a');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('bounds and deduplicates recent workspaces and saves native settings', () => {
+  const state = useLayoutStore.getState();
+  try {
+    for (let i = 0; i < 12; i++) state.rememberWorkspace('C:/Work/' + i);
+    state.rememberWorkspace('c:\\work\\6');
+    state.setDefaultEditor('cursor');
+    state.setNotifications(false);
+    const saved = JSON.parse(localStorage.getItem('neuro-native-v1')!);
+    expect(saved).toMatchObject({ defaultEditor: 'cursor', notifications: false });
+    expect(saved.recentWorkspaces).toHaveLength(10);
+    expect(saved.recentWorkspaces[0]).toBe('c:\\work\\6');
+    expect(saved.recentWorkspaces).not.toContain('C:/Work/6');
+    state.forgetWorkspace('c:\\work\\6');
+    expect(useLayoutStore.getState().recentWorkspaces).toHaveLength(9);
+  } finally {
+    useLayoutStore.setState(state);
+    localStorage.removeItem('neuro-native-v1');
   }
 });

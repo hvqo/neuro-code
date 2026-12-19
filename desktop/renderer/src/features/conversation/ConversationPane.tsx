@@ -4,6 +4,7 @@ import { RotateCcw } from 'lucide-react';
 import { RestoreDialog, useCheckpoints } from '../workbench/Checkpoints';
 import type { CheckpointSchema } from '../../transport/generated';
 import { ConnectionBanner } from '../../app/ConnectionBanner';
+import {useSwitchWorkspace} from '../../app/native';
 import { useServer } from '../../app/ServerContext';
 import { NeuroLogo } from '../../design-system/NeuroLogo';
 import { useT } from '../../i18n';
@@ -35,7 +36,6 @@ export function ConversationPane() {
   const {
     client,
     connection,
-    setConnection,
     sendPrompt,
     cancelTurn,
     respondApproval,
@@ -243,28 +243,7 @@ export function ConversationPane() {
     void handleSend(promptText, []);
   };
 
-  const handleSelectWorkspace = async () => {
-    if (!window.neuroDesktop) {
-      notifyInfo(
-        language === 'zh-CN' ? '请在桌面端窗口中切换工作区' : 'Available in Electron window',
-        workspaceQuery.data?.workspace || connection?.workspace || '.',
-      );
-      return;
-    }
-    try {
-      const picked = await window.neuroDesktop.selectWorkspaceDirectory();
-      if (!picked.cancelled && picked.connection) {
-        selectSession(null);
-        setConnection(picked.connection);
-        notifySuccess(
-          language === 'zh-CN' ? '已切换工作区' : 'Workspace switched',
-          picked.workspace,
-        );
-      }
-    } catch (error) {
-      notifyError('Failed to switch workspace', error);
-    }
-  };
+  const handleSelectWorkspace = useSwitchWorkspace();
 
   const messages = detailQuery.data?.messages ?? [];
   const canChooseEnvironment =

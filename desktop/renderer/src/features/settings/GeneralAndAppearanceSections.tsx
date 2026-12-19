@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { FolderOpen } from 'lucide-react';
+import { useSwitchWorkspace } from '../../app/native';
 import { useServer } from '../../app/ServerContext';
 import { Button } from '../../design-system/primitives';
 import { useT } from '../../i18n';
@@ -10,7 +11,7 @@ import {
   type DesktopThemeMode,
 } from '../../stores/layoutStore';
 import { queryKeys } from '../../stores/queryClient';
-import { notifyError, notifyInfo, notifySuccess } from '../../stores/toastStore';
+import { notifyError } from '../../stores/toastStore';
 import type {
   SettingsResponse,
   UpdateSettingsRequest,
@@ -36,8 +37,8 @@ export function GeneralSection({
   onUpdateSettings: (patch: UpdateSettingsRequest) => void;
   isSaving: boolean;
 }) {
-  const { setConnection } = useServer();
-  const selectSession = useLayoutStore((s) => s.selectSession);
+  const editor = useLayoutStore((s) => s.defaultEditor);
+  const notifications = useLayoutStore((s) => s.notifications);
   const language = useLayoutStore((s) => s.language);
   const setLanguage = useLayoutStore((s) => s.setLanguage);
   const t = useT();
@@ -50,30 +51,7 @@ export function GeneralSection({
   const shellPath = settings?.shell || 'default';
   const workspacePath = workspace?.workspace || '.';
 
-  const handleChangeWorkspace = async () => {
-    if (!window.neuroDesktop) {
-      notifyInfo(
-        language === 'zh-CN' ? '请在桌面端窗口中切换目录' : 'Available in Electron window',
-        language === 'zh-CN'
-          ? '浏览器开发模式绑定到启动 `npm run dev` 时的工作区目录。'
-          : 'Browser dev mode uses the workspace started by `npm run dev`.',
-      );
-      return;
-    }
-    try {
-      const picked = await window.neuroDesktop.selectWorkspaceDirectory();
-      if (!picked.cancelled && picked.connection) {
-        selectSession(null);
-        setConnection(picked.connection);
-        notifySuccess(
-          language === 'zh-CN' ? '工作区已切换' : 'Workspace switched',
-          picked.workspace,
-        );
-      }
-    } catch (error) {
-      notifyError('Failed to switch workspace', error);
-    }
-  };
+  const handleChangeWorkspace = useSwitchWorkspace();
 
   return (
     <div>
@@ -83,6 +61,33 @@ export function GeneralSection({
       />
 
       <SettingsGroup>
+        <SettingsRow
+          label={t('native.editor')}
+          control={
+            <MonochromeSelect
+              ariaLabel={t('native.editor')}
+              value={editor}
+              options={[
+                { value: 'vscode', label: 'VS Code' },
+                { value: 'cursor', label: 'Cursor' },
+                { value: 'pycharm', label: 'PyCharm' },
+                { value: 'system', label: t('native.system') },
+              ]}
+              onChange={useLayoutStore.getState().setDefaultEditor}
+            />
+          }
+        />
+        <SettingsRow
+          label={t('native.notifications')}
+          description={t('native.notificationHint')}
+          control={
+            <MonochromeSwitch
+              ariaLabel={t('native.notifications')}
+              checked={notifications}
+              onChange={useLayoutStore.getState().setNotifications}
+            />
+          }
+        />
         <SettingsRow
           label={t('settings.general.permissionMode')}
           description={t(`mode.${currentMode}Desc`)}

@@ -15,6 +15,7 @@ import {
   useLayoutStore,
   type DesktopFontScale,
 } from '../stores/layoutStore';
+import { translate, type TranslationKey } from '../i18n';
 import { queryKeys } from '../stores/queryClient';
 import { useStreamStore, type PendingAttachment } from '../stores/streamStore';
 import { notifyError, notifyInfo } from '../stores/toastStore';
@@ -22,9 +23,36 @@ import { resolveServerConnection } from '../transport/connection';
 import type {
   ApprovalResponseCommand,
   SessionDetailResponse,
+  SessionListResponse,
+  ServerEventEnvelope,
 } from '../transport/generated';
 import { DesktopHttpClient } from '../transport/http';
 import { SessionSocketClient } from '../transport/ws';
+
+export function notifyTurn(event: ServerEventEnvelope, title?: string | null) {
+  const bridge = window.neuroDesktop;
+  const { language, notifications } = useLayoutStore.getState();
+  if (!bridge?.notifyUser || !notifications) return;
+  const headings: Partial<Record<ServerEventEnvelope['type'], TranslationKey>> = {
+    approval_requested: 'notify.approval',
+    user_input_requested: 'notify.question',
+    turn_completed: 'notify.done',
+    turn_failed: 'notify.failed',
+    turn_cancelled: 'notify.stopped',
+  };
+  const heading = headings[event.type];
+  if (!heading) return;
+  const tool = event.type === 'approval_requested' ? event.payload?.tool_name : null;
+  const body = [
+    typeof tool === 'string' ? tool : null,
+    title || translate(language, 'nav.untitledConversation'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  void bridge
+    .notifyUser({ sessionId: event.session_id, title: translate(language, heading), body })
+    .catch(() => undefined);
+}
 
 export type BackendConnectionState = 'connecting' | 'connected' | 'error';
 
@@ -78,6 +106,18 @@ export function ServerProvider({
   const socketsRef = useRef<Map<string, SessionSocketClient>>(new Map());
   const hydratedSettingsRef = useRef(false);
 
+  useEffect(() => {
+    if (connection?.workspace) useLayoutStore.getState().rememberWorkspace(connection.workspace);
+  }, [connection?.workspace]);
+  useEffect(
+    () =>
+      window.neuroDesktop?.onNotificationClick?.((id) => {
+        useLayoutStore.setState({ searchOpen: false });
+        useLayoutStore.getState().selectSession(id);
+      }),
+    [],
+  );
+
   // Keep `system` theme mode synchronized with OS appearance changes.
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -126,6 +166,16 @@ export function ServerProvider({
   const setConnection = useCallback(
     (next: DesktopServerConnection) => {
       closeAllSockets();
+      queryClient.clear();
+      useStreamStore.setState({ sessions: {} });
+      useLayoutStore.setState({
+        activeView: 'workspace',
+        activeSessionId: null,
+        history: [null],
+        historyIndex: 0,
+        restoredPrompt: undefined,
+        searchOpen: false,
+      });
       hydratedSettingsRef.current = false;
       setConnectionState(next);
       setBackendState('connected');
@@ -189,7 +239,15 @@ export function ServerProvider({
           }
         },
         onEvent: (envelope) => {
+          if (socketsRef.current.get(sessionId) !== socket) return;
           useStreamStore.getState().applyServerEvent(envelope);
+          const title =
+            queryClient.getQueryData<SessionDetailResponse>(queryKeys.sessionDetail(sessionId))
+              ?.session.title ??
+            queryClient
+              .getQueryData<SessionListResponse>(queryKeys.sessions())
+              ?.sessions.find((session) => session.id === sessionId)?.title;
+          notifyTurn(envelope, title);
           if (
             envelope.type === 'tool_started' ||
             envelope.type === 'tool_completed' ||
@@ -201,9 +259,7 @@ export function ServerProvider({
           }
           if (envelope.type === 'turn_failed') {
             const errMsg =
-              typeof envelope.payload?.error === 'string'
-                ? envelope.payload.error
-                : 'Turn failed';
+              typeof envelope.payload?.error === 'string' ? envelope.payload.error : 'Turn failed';
             const needsProvider =
               /provider|credential|api key|not configured|unknown provider/i.test(errMsg);
             notifyError(
@@ -389,7 +445,11 @@ export function ServerProvider({
     ],
   );
 
-  return <ServerContext.Provider value={value}>{children}</ServerContext.Provider>;
+  return (
+    <ServerContext.Provider key={connection?.baseUrl} value={value}>
+      {children}
+    </ServerContext.Provider>
+  );
 }
 
 export function useServer(): ServerContextValue {
