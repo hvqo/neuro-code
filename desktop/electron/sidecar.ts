@@ -11,7 +11,51 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import type { DesktopServerConnection } from './bridge';
+import { release } from 'node:os';
+import type { DesktopServerConnection, SidecarDiagnostics } from './bridge';
+import { redactText } from './redaction';
+
+export class SidecarLog {
+  private readonly entries: SidecarDiagnostics['logs'] = [];
+  private readonly secrets = Object.entries(process.env)
+    .filter(([key]) => /key|token|password|secret|proxy|passwd|authorization/i.test(key))
+    .map(([, value]) => value)
+    .filter((v): v is string => !!v);
+
+  record(line: string, token?: string) {
+    const message = redactText(line, token ? [token, ...this.secrets] : this.secrets).slice(
+      0,
+      1500,
+    );
+    this.entries.push({ timestamp: new Date().toISOString(), message });
+    if (this.entries.length > 500) this.entries.shift();
+  }
+  snapshot() {
+    return this.entries.slice();
+  }
+
+  // Buffer complete lines to avoid splitting a credential at a pipe boundary.
+  capture(stderr: NodeJS.ReadableStream, token: string) {
+    let partial = '';
+    let oversized = false;
+    stderr.setEncoding('utf8');
+    const finish = () => {
+      if (oversized) this.record('[oversized stderr line omitted]');
+      else if (partial.trim()) this.record(partial.trimEnd(), token);
+      partial = '';
+      oversized = false;
+    };
+    stderr.on('data', (text: string) => {
+      const lines = text.split('\n');
+      lines.forEach((part, index) => {
+        if (index) finish();
+        if (partial.length + part.length > 8192) oversized = true;
+        if (!oversized) partial += part;
+      });
+    });
+    stderr.once('end', finish);
+  }
+}
 
 export interface ReadyHandshake {
   event: 'ready';
@@ -38,7 +82,28 @@ export class PythonServerSidecar {
   private stopping = false;
   private pending: PythonServerSidecar | null = null;
 
-  constructor(options: SidecarOptions) {
+  getSidecarDiagnostics(): SidecarDiagnostics {
+    const alive = this.child && this.child.exitCode === null && this.child.signalCode === null;
+    return {
+      status: this.pending
+        ? 'switching'
+        : !alive
+          ? 'stopped'
+          : this.connection
+            ? 'running'
+            : 'starting',
+      electron: process.versions.electron ?? 'unknown',
+      node: process.versions.node,
+      platform: process.platform,
+      osRelease: release(),
+      logs: this.log.snapshot(),
+    };
+  }
+
+  constructor(
+    options: SidecarOptions,
+    private readonly log = new SidecarLog(),
+  ) {
     this.workspace = path.resolve(options.workspace);
     this.sandbox = options.sandbox;
     this.repoRoot = options.repoRoot
@@ -62,6 +127,7 @@ export class PythonServerSidecar {
     const token = crypto.randomBytes(32).toString('hex');
     const { command, args, cwd } = this.buildLaunchCommand();
 
+    this.log.record('Starting sidecar');
     const child = spawn(command, args, {
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -73,9 +139,13 @@ export class PythonServerSidecar {
     });
     this.child = child;
 
+    child.once('exit', (code, signal) =>
+      this.log.record('Sidecar exit code=' + String(code) + ' signal=' + String(signal)),
+    );
+    child.once('error', () => this.log.record('Sidecar process error'));
     if (child.stderr) {
-      child.stderr.on('data', (chunk: Buffer) => {
-        const text = chunk.toString('utf-8');
+      this.log.capture(child.stderr, token);
+      child.stderr.on('data', (text: string) => {
         for (const line of text.split(/\r?\n/)) {
           if (line.trim()) {
             process.stderr.write(`[neuro-server] ${line}\n`);
@@ -92,7 +162,11 @@ export class PythonServerSidecar {
     child.stdin.write(`${token}\n`, 'utf-8');
     child.stdin.end();
 
-    const ready = await this.waitForHandshake(child);
+    const ready = await this.waitForHandshake(child).catch(async (error: unknown) => {
+      await this.stop();
+      throw error;
+    });
+    this.log.record('Sidecar ready');
     const formattedHost =
       ready.host.includes(':') && !ready.host.startsWith('[') ? `[${ready.host}]` : ready.host;
 
@@ -107,13 +181,24 @@ export class PythonServerSidecar {
   }
 
   async restart(newWorkspace: string): Promise<DesktopServerConnection> {
+    if (this.pending) throw new Error('Workspace switch in progress');
+    if (!path.isAbsolute(newWorkspace)) throw new Error('Invalid workspace');
+    const root = await fs.promises.realpath(newWorkspace);
+    if (path.relative(root, newWorkspace) || !(await fs.promises.stat(root)).isDirectory())
+      throw new Error('Invalid workspace');
+    await fs.promises.access(root, fs.constants.R_OK | fs.constants.X_OK);
+    if (this.pending || this.stopping) throw new Error('Workspace switch in progress');
+    this.log.record('Restarting sidecar');
     // Keep the current workspace and credentials alive until the new handshake succeeds.
-    const next = new PythonServerSidecar({
-      workspace: newWorkspace,
-      sandbox: this.sandbox,
-      repoRoot: this.repoRoot,
-      startupTimeoutMs: this.startupTimeoutMs,
-    });
+    const next = new PythonServerSidecar(
+      {
+        workspace: newWorkspace,
+        sandbox: this.sandbox,
+        repoRoot: this.repoRoot,
+        startupTimeoutMs: this.startupTimeoutMs,
+      },
+      this.log,
+    );
     this.pending = next;
     try {
       const connection = await next.start();
@@ -126,6 +211,7 @@ export class PythonServerSidecar {
       this.connection = connection;
       return connection;
     } catch (error) {
+      this.log.record('Sidecar switch failed');
       await next.stop();
       throw error;
     } finally {
@@ -148,7 +234,7 @@ export class PythonServerSidecar {
     this.child = null;
     this.connection = null;
 
-    if (!child || child.exitCode !== null) {
+    if (!child || child.exitCode !== null || child.signalCode !== null) {
       return;
     }
 
@@ -171,6 +257,7 @@ export class PythonServerSidecar {
               stdio: 'ignore',
             });
             killer.once('exit', done);
+            killer.once('error', done);
           } else {
             try {
               child.kill('SIGKILL');
@@ -257,7 +344,7 @@ export class PythonServerSidecar {
 
       const timer = setTimeout(() => {
         finish(() => {
-          void this.stop();
+          this.log.record('Sidecar handshake timed out');
           reject(
             new Error(
               `Timed out after ${this.startupTimeoutMs}ms waiting for neuro-code server ready handshake`,

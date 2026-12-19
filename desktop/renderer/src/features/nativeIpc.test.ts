@@ -1,15 +1,17 @@
 // @vitest-environment node
+import { PassThrough } from 'node:stream';
+import { PythonServerSidecar, SidecarLog } from '../../../electron/sidecar';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, realpath, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
+import { readFile, mkdtemp, realpath, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { it, expect, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
 import { IPC_CHANNELS, registerIpcHandlers } from '../../../electron/ipc';
 import { editorCommand, WorkspaceHistory } from '../../../electron/native';
-import type { PythonServerSidecar } from '../../../electron/sidecar';
 
 const mocks = vi.hoisted(() => ({
+  save: vi.fn(),
   handle: vi.fn(),
   spawn: vi.fn(),
   open: vi.fn(async () => ''),
@@ -18,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   once: vi.fn(),
 }));
 vi.mock('electron', () => ({
+  dialog: { showSaveDialog: mocks.save },
   ipcMain: { handle: mocks.handle },
   shell: { openPath: mocks.open, showItemInFolder: mocks.reveal },
   Notification: class {
@@ -188,4 +191,98 @@ it('only notifies in background and restores, focuses and routes the clicked ses
   expect(win.show).toHaveBeenCalled();
   expect(win.focus).toHaveBeenCalled();
   expect(win.webContents.send).toHaveBeenCalledWith(IPC_CHANNELS.CLICK, 'task');
+});
+
+it('bounds sidecar history and masks split credential lines before storage', async () => {
+  const logs = new SidecarLog();
+  for (let i = 0; i < 510; i++) logs.record('event ' + i);
+  const stream = new PassThrough();
+  logs.capture(stream, 'one-use-value');
+  stream.write('Authorization: Bear');
+  stream.end(
+    'er abcdefgh\napi_key="private phrase" sk-demo-value one-use-value http://user:pass@example.test\n',
+  );
+  await new Promise((resolve) => stream.once('end', resolve));
+  const snapshot = logs.snapshot();
+  expect(snapshot).toHaveLength(500);
+  expect(snapshot[0]?.message).toBe('event 12');
+  expect(JSON.stringify(snapshot)).not.toMatch(
+    /abcdefgh|private phrase|sk-demo-value|one-use-value|user:pass/,
+  );
+  expect(snapshot.at(-1)?.timestamp).toMatch(/Z$/);
+});
+
+it('saves sanitized JSON only to a confirmed system dialog destination', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'neuro-export-'));
+  try {
+    const { invoke } = setup(root);
+    const filePath = path.join(root, 'confirmed.json');
+    const payload = {
+      defaultFilename: 'neuro-code-diagnostics-20261201-104530.json',
+      content: JSON.stringify({ message: 'Bearer arbitrary sk-private', token: 'test' }),
+    };
+    await expect(invoke('SAVE_DIAGNOSTICS', payload, {})).rejects.toThrow();
+    await expect(
+      invoke('SAVE_DIAGNOSTICS', { ...payload, defaultFilename: '../x.json' }),
+    ).rejects.toThrow();
+    expect(mocks.save).not.toHaveBeenCalled();
+    mocks.save
+      .mockResolvedValueOnce({ canceled: true })
+      .mockResolvedValueOnce({ canceled: false, filePath });
+    expect(await invoke('SAVE_DIAGNOSTICS', payload)).toEqual({ saved: false, canceled: true });
+    expect(await invoke('SAVE_DIAGNOSTICS', payload)).toEqual({ saved: true, path: filePath });
+    const saved = await readFile(filePath, 'utf8');
+    expect(JSON.parse(saved).token).toBe('[REDACTED]');
+    expect(saved).not.toMatch(/arbitrary|sk-private|test/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it('keeps the ready process after a replacement handshake times out', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'neuro-switch-')));
+  const old = new PassThrough();
+  function processStub(stdout: PassThrough) {
+    const child = Object.assign(new EventEmitter(), {
+      stdout,
+      stdin: new PassThrough(),
+      stderr: new PassThrough(),
+      exitCode: null,
+      signalCode: null,
+      kill: vi.fn(() => {
+        queueMicrotask(() => child.emit('exit', null, 'SIGTERM'));
+        return true;
+      }),
+    });
+    return child;
+  }
+  const original = processStub(old);
+  const candidate = processStub(new PassThrough());
+  mocks.spawn.mockReturnValueOnce(original).mockReturnValueOnce(candidate);
+  const sidecar = new PythonServerSidecar({ workspace: root, startupTimeoutMs: 100 });
+  try {
+    const ready = sidecar.start();
+    old.write(
+      JSON.stringify({
+        event: 'ready',
+        host: '127.0.0.1',
+        pid: 123,
+        port: 3456,
+        api_version: 'v1',
+      }) + '\n',
+    );
+    const connection = await ready;
+    const next = path.join(root, 'next');
+    await mkdir(next);
+    await expect(sidecar.restart(next)).rejects.toThrow('Timed out');
+    expect(sidecar.getConnection()).toBe(connection);
+    expect(original.kill).not.toHaveBeenCalled();
+    expect(candidate.kill).toHaveBeenCalledOnce();
+    const snapshot = sidecar.getSidecarDiagnostics();
+    expect(snapshot.status).toBe('running');
+    expect(JSON.stringify(snapshot)).not.toContain(connection.token);
+  } finally {
+    await sidecar.stop();
+    await rm(root, { recursive: true, force: true });
+  }
 });

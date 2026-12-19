@@ -11,6 +11,8 @@ import type {
 } from './bridge';
 
 const IPC = {
+  DIAGNOSTICS: 'neuro:diagnostics',
+  SAVE_DIAGNOSTICS: 'neuro:save-diagnostics',
   GET_SERVER_CONNECTION: 'neuro:get-server-connection',
   SELECT_WORKSPACE_DIRECTORY: 'neuro:select-workspace-directory',
   SELECT_ATTACHMENT_FILES: 'neuro:select-attachment-files',
@@ -30,6 +32,8 @@ const IPC = {
 } as const;
 
 const bridge: NeuroDesktopBridge = {
+  getSidecarDiagnostics: () => ipcRenderer.invoke(IPC.DIAGNOSTICS),
+  saveDiagnosticsFile: (payload) => ipcRenderer.invoke(IPC.SAVE_DIAGNOSTICS, payload),
   platform: process.platform,
   openInEditor: (options) => ipcRenderer.invoke(IPC.EDIT, options),
   revealInFileManager: (path) => ipcRenderer.invoke(IPC.REVEAL, path),

@@ -38,7 +38,24 @@ export interface NotificationPayload {
   sessionId?: string;
 }
 
+export interface SidecarDiagnostics {
+  status: 'running' | 'starting' | 'stopped' | 'switching';
+  electron: string;
+  node: string;
+  platform: string;
+  osRelease: string;
+  logs: { timestamp: string; message: string }[];
+}
+export interface DiagnosticsFile {
+  defaultFilename: string;
+  content: string;
+}
+
 export interface NeuroDesktopBridge {
+  getSidecarDiagnostics: () => Promise<SidecarDiagnostics>;
+  saveDiagnosticsFile: (
+    payload: DiagnosticsFile,
+  ) => Promise<{ saved: boolean; canceled?: boolean; path?: string }>;
   openInEditor: (options: EditorOptions) => Promise<OpenResult>;
   revealInFileManager: (targetPath: string) => Promise<OpenResult>;
   workspaceInstructions: (root: string) => Promise<string[]>;

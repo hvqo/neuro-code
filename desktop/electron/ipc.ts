@@ -2,10 +2,12 @@
  * Strict allowlisted IPC handlers between renderer and Electron main process.
  */
 
-import { realpath } from 'node:fs/promises';
+import { diagnosticsJson } from './redaction';
+import { realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { type BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import type {
+  DiagnosticsFile,
   DesktopServerConnection,
   SelectAttachmentsResult,
   SelectWorkspaceResult,
@@ -15,6 +17,8 @@ import { trustedPath, launch, showNotification, type WorkspaceHistory } from './
 import type { PythonServerSidecar } from './sidecar';
 
 export const IPC_CHANNELS = {
+  DIAGNOSTICS: 'neuro:diagnostics',
+  SAVE_DIAGNOSTICS: 'neuro:save-diagnostics',
   GET_SERVER_CONNECTION: 'neuro:get-server-connection',
   SELECT_WORKSPACE_DIRECTORY: 'neuro:select-workspace-directory',
   SELECT_ATTACHMENT_FILES: 'neuro:select-attachment-files',
@@ -58,6 +62,33 @@ export function registerIpcHandlers(
     if (sidecar.getConnection() !== conn) throw new Error('Workspace changed');
     return target;
   }
+  ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS, (event) => {
+    sender(event);
+    return sidecar.getSidecarDiagnostics();
+  });
+  ipcMain.handle(IPC_CHANNELS.SAVE_DIAGNOSTICS, async (event, payload: DiagnosticsFile) => {
+    const win = sender(event);
+    if (
+      typeof payload?.defaultFilename !== 'string' ||
+      !/^neuro-code-diagnostics-\d{8}-\d{6}\.json$/.test(payload.defaultFilename) ||
+      typeof payload.content !== 'string' ||
+      Buffer.byteLength(payload.content) > 8 * 1024 * 1024
+    )
+      throw new Error('Invalid diagnostics payload');
+    const data: unknown = JSON.parse(payload.content);
+    if (!data || typeof data !== 'object' || Array.isArray(data))
+      throw new Error('Invalid diagnostics JSON');
+    const content = diagnosticsJson(data, sidecar.getConnection().token);
+    const result = await dialog.showSaveDialog(win, {
+      defaultPath: payload.defaultFilename,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    if (result.canceled || !result.filePath) return { saved: false, canceled: true };
+    if (path.extname(result.filePath).toLowerCase() !== '.json')
+      throw new Error('Expected JSON file');
+    await writeFile(result.filePath, content, { encoding: 'utf8', mode: 0o600 });
+    return { saved: true, path: result.filePath };
+  });
   let switching = false;
   async function change(root: string) {
     if (switching) throw new Error('Workspace switch in progress');
